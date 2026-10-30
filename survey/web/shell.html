@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Agentic RL 的交互式研究读本：从执行、观察、反馈到可靠学习，附八篇完整调研与来源。">
+<title>Agentic RL · 从经历到学习</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<a class="skip-link" href="#main">跳到正文</a>
+<aside class="sidebar" id="sidebar">
+  <a class="brand" href="#chapter-start"><span class="brand-mark" aria-hidden="true">a<span>→</span>r</span><span>Agentic RL<small>研究读本 · 2026.10</small></span></a>
+  <div class="side-label">沿着问题读</div>
+  <nav class="chapter-nav" aria-label="图解章节">
+    <a href="#chapter-start"><span>01</span>一次经历，怎样成为学习</a>
+    <a href="#chapter-systems"><span>02</span>计算与经验怎样流动</a>
+    <a href="#chapter-vision"><span>03</span>看见、行动与真实结果</a>
+    <a href="#chapter-frameworks"><span>04</span>把论文落到代码里</a>
+    <a href="#chapter-trends"><span>05</span>近三个月，什么在改变</a>
+    <a href="#chapter-directions"><span>06</span>我们该从哪个问题开始</a>
+    <a href="#chapter-essence"><span>07</span>本质、进度与下一步</a>
+  </nav>
+  <div class="side-label">保留完整论证</div>
+  <nav class="document-nav" aria-label="原文资料">
+    <a href="#library">八篇原文与来源</a>
+    <a href="#doc-taste">TASTE · 我愿意押注什么</a>
+    <a href="#doc-essence">本质与演进 · 完整正文</a>
+  </nav>
+  <p class="sidebar-note">演示用于理解机制。<br>证据、判断与设想分别标明。<br>资料快照截至 2026-10-30。</p>
+</aside>
+<div class="workspace">
+  <header class="topbar">
+    <button id="menu-toggle" class="quiet menu-button" aria-expanded="false" aria-controls="sidebar" type="button">目录</button>
+    <div id="breadcrumb">图解阅读 / 从经历到学习</div>
+    <div class="top-tools"><label class="search-label"><span class="sr-only">搜索全部调研正文</span><input id="site-search" type="search" placeholder="搜索全部正文…" autocomplete="off" aria-controls="search-results"></label><button id="print-page" class="quiet" type="button">打印本章</button></div>
+  </header>
+  <div id="search-results" class="search-results" hidden aria-live="polite"></div>
+  <main id="main">
+    @@MODULES@@
+    <section class="chapter" id="library" data-page hidden aria-labelledby="library-title">
+      <div class="kicker">原文资料 / 八篇完整收录</div><h1 id="library-title">图帮助理解，<br>论证仍然留在这里。</h1>
+      <p class="lede">图解按理解顺序重新组织内容。这一部分保留八份 Markdown 的完整正文、表格、版本记录与出处，方便回到细节，核查一个判断到底由什么支持。</p>
+      <div id="library-list" class="library-list"></div>
+      <aside class="takeaway"><strong>怎样读证据</strong><p>“证据”指所读论文、官方文档或固定源码直接支持的内容；“判断”是基于这些材料作出的取舍；“大胆设想”需要实验。源码存在、维护活跃与已经复现，是三个不同结论。本 HTML 没有重新测量论文结果，也没有运行训练。</p></aside>
+    </section>
+    @@DOCUMENTS@@
+    <nav class="page-turn" aria-label="章节翻页"><a id="prev-page" href="#chapter-start">上一章</a><a id="next-page" href="#chapter-systems">下一章 →</a></nav>
+    <footer>AgenticRL / 研究工作稿 <span>图解是模型，现实需要验收。</span><a href="#library">核查原文与出处 ↗</a></footer>
+  </main>
+</div>
+<noscript><div class="noscript-note">JavaScript 未开启：交互不可用，以下原文与章节仍可阅读。</div><style>[data-page][hidden]{display:block!important}.sidebar,.topbar,.page-turn{display:none}.workspace{margin:0}</style></noscript>
+<script id="source-manifest" type="application/json">@@DATA@@</script>
+<script>window.SurveyModules = {}; window.SurveyMath = {}; @@SCRIPTS@@</script>
+<script>@@APP@@</script>
+</body></html>

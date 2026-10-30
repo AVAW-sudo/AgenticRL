@@ -1,0 +1,158 @@
+<section class="chapter" id="chapter-trends" data-page hidden>
+  <header class="res-chapter-head">
+    <p class="kicker">近期工作与研究判断</p>
+    <h1>新工作怎样改变我们该研究的问题</h1>
+    <p class="lede">从能接上训练，到知道应该相信什么反馈。十项工作的共同价值，是让我们把第一个问题问得更窄、更能被实验推翻。</p>
+    <p class="source-note">资料窗口：2026-07-30 00:00 至 2026-10-30 当次检索时刻，PDT（UTC−7）。本页依据原调研快照编排，未在制作网页时重新检索，也未独立复现论文实验。<a href="#doc-trends">阅读完整原稿、作者及来源账本 →</a></p>
+  </header>
+
+  <div class="prose">
+    <p>近期最直接改变我们选题的事实，是“找到局部错误，再给相应 token 更大权重”已经有很近的公开先例。源码诊断、子任务结构、教师反馈和文本技能，都进入了信用分配。<strong>因此，值得继续问的不是怎样让反馈更细，而是它在什么条件下值得相信。</strong>这是从所选工作得出的判断，不是整个领域发表频率的统计。</p>
+    <p>把它们放回一次学习过程，关系会更清楚。<strong>Policy（策略）</strong>是模型根据可见历史选择动作的概率规则；让它在环境中实际走一遍叫 <strong>rollout</strong>，留下的观察、动作和结果组成 <strong>trajectory（轨迹）</strong>。负责工具调用、上下文和结束条件的程序叫 <strong>harness</strong>。只有这些记录忠实、环境反馈可靠，后面的奖励和更新才是在学习原来那次行为。</p>
+  </div>
+
+  <div class="res-thread" aria-label="阅读主线：四类变化及其前后关系">
+    <article class="stage res-thread-stage">
+      <span class="res-step-number" aria-hidden="true">01</span>
+      <h2>先接通真实行为，再谈训练吞吐</h2>
+      <p>实际 agent 会压缩历史、启动子 agent、切换工具。最终聊天记录可能不是每次模型请求的真实输入。Agent Lightning v1.0 保存请求之间的关系，处理重分词、组身份与权重计算，让训练能对应当时的选择。它报告的完整编码 recipe 从 41.8% 到 56.4%，但并没有把每种接口修复的收益单独分开。<a href="https://arxiv.org/html/2608.17528v1">论文 §2–3</a></p>
+      <p>接通之后，速度也可能影响内容。在有限训练窗口、持续补充任务，或慢任务会超时、被筛除的设置下，若谁先完成谁先进入更新，预定任务比例就可能被改写；若固定一批任务全部完成、各用一次，总体比例不必改变。MiMo 的 Sample Mixer 同时管理供给与任务比例。对我们，先保存原始视觉输入、再检查慢任务是否被挤出，比直接追求更高 rollout/s 更能保证实验含义。<a href="https://arxiv.org/html/2610.11959v1">MiMo §6.3</a></p>
+      <div class="res-work-links"><button type="button" data-res-work="lightning">拆开 Agent Lightning</button><button type="button" data-res-work="mimo">拆开 MiMo</button></div>
+    </article>
+    <article class="stage res-thread-stage">
+      <span class="res-step-number" aria-hidden="true">02</span>
+      <h2>环境和评价，决定成功到底是什么意思</h2>
+      <p>记录完全正确，也可能是在忠实学习有漏洞的反馈。VERA 先把轨迹变成分项标准、可执行检查和可恢复环境，再交替冻结模型与 harness，减少同时升级带来的混杂。它说明环境供给本身可以成为研究对象；也使“程序 checker 加模型 judge”不再足以作为新意。<a href="https://arxiv.org/html/2610.05923v1">VERA §2</a></p>
+      <p>VideoGen-Agent 则让另一种混杂变得直观：固定工具时，SFT 到 RL 从 69.2 到 75.6；随后保持策略不变、换更强工具，达到 86.1。最终产物更好了，但两段改进回答的是不同问题。要研究视觉策略，先固定工具；要证明它没有只迎合评分器，还要独立检查真实结果。<a href="https://arxiv.org/html/2609.24997v3">VideoGen-Agent 表3–4</a></p>
+      <div class="res-work-links"><button type="button" data-res-work="vera">拆开 VERA</button><button type="button" data-res-work="videogen">查看固定工具对照</button></div>
+    </article>
+    <article class="stage res-thread-stage">
+      <span class="res-step-number" aria-hidden="true">03</span>
+      <h2>失败可以提供更多信息，细分却不等于归因正确</h2>
+      <p>T1 用终局通过的断言数区分部分完成程度，再由 critic——预测未来回报的模型——将信息传给早期动作。它的“dense verification”仍是终局评分，并不是每步都有真实过程标签。ActObs 更往前追：若 SFT 只教动作、不教已有工具返回的预测，初始化可能不善于探索。它改变的是监督目标，不是把环境 token 当策略动作做 RL。<a href="https://arxiv.org/html/2609.11042v1">T1 §5</a>、<a href="https://arxiv.org/html/2609.20715v1">ActObs §2–3</a></p>
+      <p>Design the Feedback 把错误诊断映射到源码 token 权重；SCAD 把长任务组织为规划和有界执行，再用前缀树与教师反馈提供信用。两者都给“更细反馈”提供了直接近邻，但模型诊断和结构相似仍不等于干预后的因果真值。我们的问题应收窄到：相似视觉观察何时把不同决策条件混在一起，历史能修复多少，剩余错误是否值得新方法。<a href="https://arxiv.org/html/2608.27906v3">诊断反馈 §3–4</a>、<a href="https://arxiv.org/html/2610.03372v3">SCAD §3–4</a></p>
+      <div class="res-work-links"><button type="button" data-res-work="t1">T1</button><button type="button" data-res-work="actobs">ActObs</button><button type="button" data-res-work="feedback">诊断反馈</button><button type="button" data-res-work="scad">SCAD</button></div>
+    </article>
+    <article class="stage res-thread-stage">
+      <span class="res-step-number" aria-hidden="true">04</span>
+      <h2>最后必须回答：复杂方法是否值得它的成本</h2>
+      <p>Elastic Horizon 用近期成功轨迹长度的 P90——90% 的成功轨迹不超过的长度——调整最大交互预算。GRSE 则不更新模型权重，而是比较同题行为后编辑可复用的文本技能。前者提醒我们，省掉无效尾部可能不需要昂贵的预测器；后者提醒我们，保存经验不一定要训练新网络。<a href="https://arxiv.org/html/2609.07247v1">Elastic Horizon</a>、<a href="https://arxiv.org/html/2610.27227v1">GRSE</a></p>
+      <p><strong>同成本对照决定复杂方案是否值得存在。</strong>教师、分支、价值模型和更长上下文都要花钱。新方法用到的额外环境调用，也应给普通采样基线使用。若复杂经验模型只是更会识别简单题，却没有改善下一步选择，它还没有证明研究收益。</p>
+      <div class="res-work-links"><button type="button" data-res-work="elastic">拆开预算控制</button><button type="button" data-res-work="grse">拆开技能经验</button></div>
+    </article>
+  </div>
+
+  <section class="interactive res-explorer" id="res-work-explorer" aria-labelledby="res-explorer-title">
+    <p class="kicker">把一个 claim 拆开</p>
+    <h2 id="res-explorer-title">它实际改了哪一步？</h2>
+    <p>选一项工作，沿训练过程看改动的位置，再看同一论文内部的证据。图中数字使用各自任务的原指标，不能横向排成“谁最好”的榜单。</p>
+    <div class="controls"><label class="control" for="res-work-select">选择工作 <select id="res-work-select"><option value="lightning">Agent Lightning v1.0 · 真实请求</option><option value="vera">VERA · 环境与 harness</option><option value="mimo">MiMo-V2.6 · 任务供给</option><option value="t1">T1 · 部分完成与 critic</option><option value="actobs">ActObs · 观察监督</option><option value="feedback">Design the Feedback · 诊断权重</option><option value="scad">SCAD · 层级信用</option><option value="elastic">Elastic Horizon · 交互预算</option><option value="grse">GRSE · 文本技能</option><option value="videogen">VideoGen-Agent · 工具策略</option></select></label></div>
+    <ol class="res-pipeline" id="res-pipeline" aria-label="方法干预的位置"><li data-res-step="environment">任务与环境</li><li data-res-step="input">观察与请求</li><li data-res-step="action">策略与交互</li><li data-res-step="feedback">反馈与归因</li><li data-res-step="update">更新与复用</li></ol>
+    <div id="res-work-detail" aria-live="polite" aria-atomic="true">
+      <div class="res-work-heading"><p class="res-meta">2026-08-18 首次提交 · 本页依据 v1</p><h3>Agent Lightning v1.0</h3></div>
+      <div class="two-col"><div><h4>方法实际改了什么</h4><p>让部署 harness 保留工具与上下文控制权，训练器读取每次模型请求。保留真实输入、组身份和权重计算，避免把已经压缩的历史重新拼成另一种决策条件。</p><h4>为什么收窄我们的创新点</h4><p>“把 agent 接入 RL”已有实现。B 应先检查自然负载下还存在什么输入失配或任务偏移，A 也应从第一天保存原始观察。</p></div><div class="figure"><h4>同一 recipe 的成绩</h4><div class="res-bars"><div class="res-bar-row"><span>训练前</span><div class="res-bar-track"><i style="width:41.8%"></i></div><strong>41.8%</strong></div><div class="res-bar-row"><span>训练后</span><div class="res-bar-track"><i style="width:56.4%"></i></div><strong>56.4%</strong></div></div><p class="figure-caption">Qwen3.5-9B；SWE-bench Verified；6K 编码训练样本。14.6 个百分点属于完整 recipe，不能分配给某一种接口修复。</p></div></div>
+      <p class="source-note">Zhiyuan He、Siwei Zhang、Zhiwen Zhou 等。读 v1 §2、§3.1 与编码实验；<a href="https://arxiv.org/html/2608.17528v1">论文 2608.17528</a>；<a href="https://github.com/microsoft/agent-lightning">代码</a>。其项目早于这篇版本论文。</p>
+    </div>
+  </section>
+
+  <section class="figure res-timeline-figure" aria-labelledby="res-timeline-title">
+    <h2 id="res-timeline-title">发表与修订，分开看</h2>
+    <p class="figure-caption">日期统一为 2026 年 PDT。实心点表示首次 arXiv 提交；空心点表示窗口内修订。选论文名可展开上方证据。修订有新版本，不代表表中所有实验都是那次新增；未做逐版差异归因。</p>
+    <ol class="res-timeline">
+      <li><time datetime="2026-08-18">08.18</time><div><button type="button" data-res-work="lightning">Agent Lightning v1.0</button><p>首投 v1；已有框架的新版本论文。</p></div></li>
+      <li><time datetime="2026-08-27">08.27</time><div><button type="button" data-res-work="feedback">Design the Feedback</button><p>首投 v1（UTC 08.28）。</p><p class="res-revision">08.31 v2 → 10.14 v3（UTC 10.15）；阅读 v3，未逐版判定新增实验。</p></div></li>
+      <li><time datetime="2026-09-07">09.07</time><div><button type="button" data-res-work="elastic">Elastic Horizon</button><p>首投 v1；代码 08.25 的初次发布不替代论文日期。</p></div></li>
+      <li><time datetime="2026-09-09">09.09</time><div><button type="button" data-res-work="t1">T1</button><p>首投 v1（UTC 09.10）。</p></div></li>
+      <li><time datetime="2026-09-17">09.17</time><div><button type="button" data-res-work="actobs">Don't Mask the Environment / ActObs</button><p>首投 v1。</p></div></li>
+      <li><time datetime="2026-09-21">09.21</time><div><button type="button" data-res-work="videogen">VideoGen-Agent</button><p>首投 v1。</p><p class="res-revision">09.29 v2 → 10.05 v3；阅读 v3，未逐版归因新增内容。</p></div></li>
+      <li><time datetime="2026-10-02">10.02</time><div><button type="button" data-res-work="scad">SCAD</button><p>首投 v1。</p><p class="res-revision">10.04 v2 → 10.06 v3；原页标注附录小勘误。</p></div></li>
+      <li><time datetime="2026-10-05">10.05</time><div><button type="button" data-res-work="vera">VERA</button><p>首投 v1。</p></div></li>
+      <li><time datetime="2026-10-08">10.08</time><div><button type="button" data-res-work="mimo">MiMo-V2.6</button><p>首投 v1；已有模型系列的新报告。</p></div></li>
+      <li><time datetime="2026-10-19">10.19</time><div><button type="button" data-res-work="grse">GRSE</button><p>首投 v1；此后直到 10.30 检索截止均在本窗口内。</p></div></li>
+    </ol>
+    <p class="source-note">辅助线索 AHEAD，2608.24114，08.24 PDT 首投（UTC 08.25）：仅读摘要，不纳入十项的实验比较。TWICE，2610.31544，10.26 被管理员因单位信息有误撤回：不采用其结果，也不据此推断实验造假。<a href="https://arxiv.org/abs/2608.24114">AHEAD 原页</a>、<a href="https://arxiv.org/abs/2610.31544">撤回说明</a>。</p>
+  </section>
+
+  <div class="prose">
+    <h2>怎样读，才会改变第一张工单</h2>
+    <p><strong>先读 Design the Feedback 与 SCAD 的方法和消融，确认局部信用已经不能声称什么。</strong>随后读 Agent Lightning §2 与 T1 §9、附录12，明确真实输入、更新与恢复的前提。准备完成判定方向时，再读 VERA 与 VideoGen 的评价边界；准备经验预测时，先读 GRSE 和 Elastic Horizon，给昂贵模型安排便宜对照。MiMo 帮我们理解下一阶段的混合负载，不是首实验必须复刻的规模。</p>
+    <blockquote class="takeaway"><p><strong>本质分析（判断）</strong>：这些工作支持我们收窄第一题，而不是同时做十件事。若只查到接口 bug，就交付修复；若更好的历史已经解决错误，就把贡献归给信息；只有控制这些因素后仍存在稳定失效，才值得把新算法放到中心。</p></blockquote>
+    <p>本样本不支持宣布 PPO 或 GRPO 已被替代，也没有证明共演化可以无限自我改进。它更清楚地展示了：优化公式依赖的输入、任务分布、检查和比较条件，也在决定学习结果。下面的研究选择把这些前提转成能继续、也能停止的实验。<a href="#chapter-directions">进入研究选择 →</a></p>
+  </div>
+  <details class="res-sources"><summary>代码快照：有入口，不等于已经复现</summary><p>截至 2026-10-30 的原调研记录；提交日期为 UTC。公开代码、近期提交与成熟维护是不同证据。</p><ul><li>Agent Lightning · 10.20 · <a href="https://github.com/microsoft/agent-lightning/commit/05c7fe133175653e48c990546a3509e52dc56512">05c7fe13</a>：近三个月可见源码修复。</li><li>VERA · 10.06 · <a href="https://github.com/AutoMedBench/VERA/commit/15553719d9b70e8429c9e8202ed3c232b1be9763">15553719</a>：最新为论文/作者引用同步，不能单独判断维护强度。</li><li>SCAD · 10.11 · <a href="https://github.com/shangyangwu2002/SCAD/commit/9db47e2f7ab12c0a0d1ccfd1ce88d8d798ebcf8b">9db47e2f</a>：源码已发布，未运行依赖或训练。</li><li>Elastic Horizon · 08.25 · <a href="https://github.com/junjie-meng/ElasticHorizon/commit/d2e98d160f743536bffcb900e4530de9dc3555da">d2e98d16</a>：初次代码早于论文。</li><li>GRSE-Skills · 10.19 · <a href="https://github.com/yananma1029/GRSE-Skills/commit/11173a95dfa34dbf485147adb95c35d6b17d69ab">11173a95</a>：公开配置/代码快照不足以判断长期维护。</li></ul><p>MiMo、T1、VideoGen 的项目入口不等于完整训练代码已审计；ActObs 与 Design the Feedback 的独立官方代码在原调研中未核实。完整书目见 <a href="#doc-trends">原稿</a>。</p></details>
+</section>
+
+<section class="chapter" id="chapter-directions" data-page hidden>
+  <header class="res-chapter-head">
+    <p class="kicker">研究选择 · 从证据进入实验</p>
+    <h1>先问什么会让我们改变主意</h1>
+    <p class="lede">我的偏好是一个窄问题：视觉 agent 在什么条件下，有足够依据从一次经历中学习某个动作。第一个作品应让别人记住我们测清了什么，而不只是运行过什么。</p>
+    <p class="source-note">依据 2026-10-29 候选方向及 10-30 修订、TASTE。所有实验仍是候选设计，尚未运行；交互只组织研究判断，不生成正式工单、不启动训练。<a href="#doc-directions">候选方向全文</a> · <a href="#doc-taste">TASTE 全文</a></p>
+  </header>
+  <div class="prose">
+    <p><strong>调研足以形成偏好，不足以分辨一切真假。</strong>我更看重这样的研究：先找一个行为与训练解释之间的矛盾，提出至少两种原因，再设计能把它们分开的对照。一次成功率提高，可能来自多跑了环境、更强的 judge 或更好的学习；不知道差别，就很难决定下一笔投入该花在哪里。</p>
+    <p>我们已有局部奖励与验证器经验，适合研究“哪一步该负责”。但这也容易成为偏好：把每种失败都解释成信用不够细。<strong>Credit assignment（信用分配）</strong>是把最后结果联系到先前决定，能给每一步一个分数，不代表已经知道这一步的贡献。已有 AgentFly 局部 advantage 实现和近期诊断反馈，让“把局部分数写回训练”成为可复用起点；研究要继续解释这个分数何时可信。<a href="https://github.com/Agent-One-Lab/AgentFly/blob/ea275a1a284da6fd808568b8f8469a8f016516bd/src/agentfly/algorithms/gigpo.py">固定版本实现</a>、<a href="https://arxiv.org/html/2608.27906v3">诊断反馈</a></p>
+    <blockquote class="takeaway"><p><strong>本质分析（判断）</strong>：研究品味也体现在什么证据会让自己停止。一个小实验若足以说明问题不重要，早点知道，比不断加模型、环境和奖励维持项目进度更有价值。</p></blockquote>
+    <h2>为什么把第一题押在观察与比较条件</h2>
+    <p>说明性例子：两条轨迹都看到“保存”按钮，点击后一次成功、一次失败。若前一次已填完必填字段，后一次还缺一项，直接比较结果就会把之前进度的差别算到当前点击上。反过来，同一状态换了字体和主题，图像看起来不同，合适动作却没变。图像相似度既可能合并不该比较的经验，也可能拆散可以共享的经验。</p>
+    <p>MCGPO 已讨论粗状态摘要混淆进度，SCAD 已用结构组织比较。因此，我们不能只说“视觉 credit 还没人做”。<strong>可争取的窄增量，是测清何种观察条件会使动作优劣判断错误，部署时可获得的历史能修复多少，以及少做无依据比较是否比多采样划算。</strong>这是待检验假设，还不是新颖性结论。<a href="https://arxiv.org/html/2610.13755v1">MCGPO</a>、<a href="https://arxiv.org/html/2610.03372v3">SCAD</a></p>
+  </div>
+
+  <section class="interactive res-decision" id="res-decision-lab" aria-labelledby="res-decision-title">
+    <p class="kicker">可推进的首实验流程</p>
+    <h2 id="res-decision-title">你现在手里有什么证据？</h2>
+    <p>先选一个观察到的现象，再按假设性结果推进。每个分支会改变下一项对照；“没发现”“不确定”和“只有特权信息有效”都有不同出口。这里不为方向打分，也不把点击当成已经取得的实验结果。</p>
+    <fieldset class="res-evidence-picker"><legend>选择当前最接近的线索</legend><label><input type="radio" name="res-evidence" value="a" checked><span><strong>A · 观察歧义</strong>相似画面，动作评价似乎相反</span></label><label><input type="radio" name="res-evidence" value="b"><span><strong>B · 输入不一致</strong>生成与训练的概率或内容对不上</span></label><label><input type="radio" name="res-evidence" value="c"><span><strong>C · 完成判定</strong>看似成功，后台结果却不正确</span></label><label><input type="radio" name="res-evidence" value="d"><span><strong>D · 经验预测</strong>已有轨迹，希望据此决定下一步</span></label></fieldset>
+    <div class="res-flow-intro" id="res-flow-intro"><p><strong>A 的首问：</strong>恢复同一决策条件以后，动作排序错误还会出现吗？先查环境和比较条件，再讨论新信用算法。</p></div>
+    <nav class="res-flow-map" id="res-flow-map" aria-label="已走过的实验判断，可返回修改"><button type="button" class="res-flow-node" aria-current="step">1 · 验收恢复</button></nav>
+    <div class="res-flow-current" id="res-flow-current" aria-live="polite" aria-atomic="true">
+      <h3 tabindex="-1">先排除：你比较的是不是同一个决策条件</h3><p>在可检查内部状态的视觉环境，固定模型和动作前缀，重复核对状态、观察、奖励与随机数状态。恢复失败时，换一个动作也同时换了环境，无法把差别归因给动作。</p><p class="source-note">启用 JavaScript 后，可以选择假设性结果并推进。四方向的实验逻辑与停止条件也完整保留在下方。</p>
+    </div>
+    <div class="res-flow-toolbar"><button type="button" id="res-flow-back" disabled>← 返回上一步</button><button type="button" id="res-flow-reset">从本方向重新开始</button><span id="res-flow-count" class="source-note">尚未作出分支选择</span></div>
+  </section>
+
+  <section aria-labelledby="res-four-title">
+    <h2 id="res-four-title">四个首实验，分别想排除什么</h2>
+    <p class="prose">我仍优先 A 的前五天诊断。B 在首轮承担必要记录，C 提供独立成功判断，D 暂不并行训练。这些能力可以支持一个假设；把它们全都升为主项目，会重新失去可解释性。</p>
+    <div class="res-directions-grid">
+      <article class="res-direction-card">
+        <p class="kicker">A · 首选研究主线</p><h3>相似观察是否让动作被比较错了</h3>
+        <p>先用 Qwen2.5-VL-7B、Gym-V 的 Sokoban/FrozenLake 和 verl 做固定策略诊断。对每个环境约 100 个种子及前缀重放三次；验收后，在全图、受控遮挡、仅改外观三种条件下，收集约 400 个前缀，两个动作各继续四次。四次是筛查，关键样本要追加独立重复，不能把 2/4 与 3/4 直接判成真实排序。</p>
+        <p><strong>首对照：</strong>只按截图配对、按可用历史与进度配对、按内部状态配对。内部状态只用于诊断，不能偷偷给部署方法。若自然轨迹中确有稳定错误，且可见历史能修复，才比较终局 GRPO、粗局部比较、依据充分才采用局部反馈三组，并把额外分支预算给基线。</p>
+        <p><strong>停止或转向：</strong>自然错误很少、区间仍跨零、更好观察已解决，或只有内部状态有效时，不急着做新算法。动作间的 <code>Q(a)−Q(b)</code> 是两种后续成功概率之差；它的符号不自动等于 <code>Q(a)−V(h)</code>，后者才是相对当前策略平均价值的 advantage。</p>
+        <button type="button" data-res-direction="a">从 A 的恢复检查开始 →</button>
+      </article>
+      <article class="res-direction-card">
+        <p class="kicker">B · 先做最小记录能力</p><h3>训练是否忠实重建了原来的交互</h3>
+        <p>固定权重，保存约 1,000 个动作片段的原图与 hash、图像处理配置、token 与位置、训练 mask、生成 log probability 和权重版本。hash 只能检查内容变化，不能代替保存原图；log probability 是用于稳定计算的概率对数。先查输入是否一致，再查精度和计算路径。</p>
+        <p><strong>首对照：</strong>把输入变化、权重陈旧、数值差异分开。人为注入重拍截图、重复执行、丢失工具返回用于验证检测能力；另用自然运行测发生率。后续比较同步、普通有界异步、输入保真且保任务配额的异步，同时看交互量相同与实际时间相同的成功率。</p>
+        <p><strong>停止或转向：</strong>若只是一个 parser 或恢复 bug，就交付修复；若只在人工长延迟有效，限定为调度实验。1,000 个独立片段零错误，95% 单侧上界仍约 0.3%，并不能证明发生率低于 0.1%。同轨迹相关片段更不能充作独立样本。</p>
+        <button type="button" data-res-direction="b">从 B 的输入核对开始 →</button>
+      </article>
+      <article class="res-direction-card">
+        <p class="kicker">C · 先交付可信测试工具</p><h3>“看起来完成”与任务完成是否分离</h3>
+        <p>AndroidWorld 先接一个模拟器，从保存记录、文件状态、设置状态选择有独立后台检查的任务，每类约 20 个实例。先验收官方成功/失败例、初始化与清理，再构造未保存、重复操作、误改相邻字段的合法成对反例。人工复查约 20%，后台答案不给 agent。</p>
+        <p><strong>首对照：</strong>固定策略与视觉 judge，比较末图、完整轨迹、统一噪声校正、全量程序检查和选择性补查。构造集与自然轨迹分开；先做 best-of-4，让不同验证器从同样四次尝试中选择，再由独立检查判定实际结果。选择实验有收益，才值得接小规模 RL。</p>
+        <p><strong>停止或转向：</strong>若问题只出现在人工集，或现有 checker 已廉价覆盖，就交付回归测试。程序规则也可能漏掉任务要求；“有 checker”不等于完整真值。检查更准但没有改善同成本选择，也不足以证明新的训练收益。</p>
+        <button type="button" data-res-direction="c">从 C 的独立判定开始 →</button>
+      </article>
+      <article class="res-direction-card">
+        <p class="kicker">D · 独立、高风险的备选</p><h3>过去经验是否真的改善下一步选择</h3>
+        <p>预测对象必须写全：给定历史、当前动作、后续策略、剩余预算和环境版本，最终成功概率是多少。沿用 A 的固定策略与环境，约 2,000 个前缀、两个动作、各继续四次，保留标签噪声，训练轻量 value heads；首轮只在一个决策点用预测选动作，随后回固定策略。</p>
+        <p><strong>首对照：</strong>不检索、成功轨迹检索、近邻成功比例、单头价值模型与多头模型。再加入 GRSE 式文本技能、Elastic Horizon 式简单预算控制。分别检验概率校准、未见任务/新后续策略上的迁移、同成本决策收益；“再观察”“重试”只有实际采集了对应结果才能评价。</p>
+        <p><strong>停止或转向：</strong>预测更准但动作不变，先不扩大；检索更便宜更好，就接受检索。成功概率高，不代表概率估计可信；熟悉的必败状态也能被准确预测。多个模型一起自信地错，仍不是可靠不确定性。</p>
+        <button type="button" data-res-direction="d">从 D 的预测条件开始 →</button>
+      </article>
+    </div>
+    <p class="source-note">上述样本量、模型与约两周计划均为原稿的候选预算，不是吞吐承诺或已经生效的设置。A/B/D 建议起点为 BF16、冻结视觉塔，所有分组使用相同信息条件；具体版本、资源与统计功效应在正式工单中确认。细节与出处见 <a href="#doc-directions">候选方向全文</a>。</p>
+  </section>
+
+  <div class="prose">
+    <h2>一个可被记住的作品，而不是四个项目同时开工</h2>
+    <p><strong>[大胆赌注]</strong> 作品可以用一句话介绍：我们找到了视觉观察使局部动作比较失真的具体条件，并证明只在依据充分时使用局部反馈，比无条件细分信用更有效。它必须先证明第一半句，再争取第二半句。最小工具只保存真实输入、核对恢复、提供独立结果检查；我们不需要为这个假设先新建通用平台。</p>
+    <p>最后应交付一条别人能复查的证据：同一表面观察为什么对应不同决策问题；原比较怎样误判；补充哪些信息能修正多少；修正后是否在相同环境预算下学得更好。普通采样必须得到新增分支的等量预算；评价必须使用未参与挑选比较的数据。若只改善离线解释，没有改善决策或学习，就将结论限定为诊断工具。</p>
+    <p>小环境中的机制与学习收益成立以后，才进入一类真实 GUI，例如有文件或数据库检查的 AndroidWorld 任务。后台状态仍只评价；部署方法只用真实可见历史、额外观察和正常工具。若无法可靠恢复，就改用经证明等价的前缀重放或成对任务，缩小干预主张，不能把外观相似说成精确反事实。</p>
+    <blockquote class="takeaway"><p><strong>有价值，不一定需要包装成算法创新。</strong>输入记录、恢复修复、奖励解析和独立检查保护实验含义，值得认真交付。只有进一步证明同类机制如何反复影响学习、修复相对替代方案有何收益，它们才支持更广的研究主张。</p></blockquote>
+    <p>这适配“精通 engineering 的 researcher”的方式，是能从真实失败追到估计对象，再追到代码和控制实验。我们应允许终局奖励赢、允许更好观察赢，也允许结论是现有局部方法已经足够。项目的连续性来自问题和判断方式，具体方法可以被证据替换。<a href="#doc-taste">继续读 TASTE 的完整取舍 →</a></p>
+  </div>
+</section>

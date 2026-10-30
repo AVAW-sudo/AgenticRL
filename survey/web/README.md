@@ -1,0 +1,50 @@
+# 交互读本的维护
+
+交付文件为 [`../AgenticRL_交互阅读.html`](../AgenticRL_交互阅读.html)。所有样式、脚本、图解和八篇原文内置；可直接双击或拖进浏览器。外部论文、GitHub 链接需要联网，核心阅读与交互不需要网络。没有模型调用、训练、后台服务、用户跟踪或外部字体。
+
+## 从来源重建
+
+在仓库根目录执行，使用个人已有 Python 环境或新的虚拟环境：
+
+```bash
+python -m pip install -r scripts/survey/requirements.txt
+python scripts/survey/build.py
+python scripts/survey/build.py --check
+```
+
+`build.py` 只读取显式列出的八份 Markdown，不扫描用户的其他笔记。它渲染引用、表格和目录，给章节分配独立锚点，将正文互链改为文件内部导航，并记录原文 SHA256。现有少量公式用离线 HTML 数学排版；出现新公式时，构建会要求补充对应表达，避免默默损坏公式。原文 Mermaid 在资料页保留定义，同时链接到交互总览。
+
+- `shell.html`、`base.css`、`app.js`：页面外壳、路由、全文检索、资料目录和打印当前章节。
+- `core.*`：执行与学习、框架阅读入口、经典范式和多维进度。
+- `systems.*`：串行加速、固定任务调度、策略概率与 mask。
+- `vision.*`：隐藏状态、局部比较、验证器与例内任务真值。
+- `research.*`：近期工作时间线与四个研究方向的分支过程。
+
+各模块注册 `window.SurveyModules` 中的初始化函数，纯教学计算放在 `window.SurveyMath`。不通过 fetch 加载数据，不依赖 CDN。修改源文件后重新生成交付 HTML，不直接改生成文件。
+
+## 证据与演示
+
+论文和代码事实沿用 2026-10-29 / 30 的调研快照，阅读范围保留在原文。交互中的时间、概率和简化状态都是明确标注的教学设定；除非另行采集实验，不能改成“实测”。原文正文和图解有不同作用，不能只维护图解而让原文落后。
+
+## 验收
+
+```bash
+make test
+python scripts/survey/build.py --check
+node tests/survey_models.cjs
+```
+
+仓库测试检查单文件资源完整性、内链、ID、八份原文指纹、JS 语法与教学计算关键不变量。Node 不存在时只跳过 JS 一项，不影响其他 Python 测试；它不是阅读文件的依赖。
+
+如需 DOM 整合测试，可把测试依赖安装在忽略目录内：
+
+```bash
+npm install --prefix runs/survey-check jsdom@26.1.0 --ignore-scripts --no-audit --no-fund
+NODE_PATH="$PWD/runs/survey-check/node_modules" node tests/survey_dom.cjs
+```
+
+这个检查会以本地文件 URL 加载生成内容，验证导航、搜索、控件与状态变化；它不渲染布局，不能替代浏览器视觉验收。
+
+浏览器还需检查：桌面与 390px 视口、章节和原文导航、搜索定位、模型更新开关、调度时间窗、隐藏状态操作、检查器误判、研究流程的继续与停止分支。文字、图中标签和控制项不能重叠或靠缩小到难以辨认来适应屏幕。键盘应能触达所有控件，动态结果有文字说明。
+
+图表是原生 HTML / CSS / SVG，便于编辑与无损缩放；浏览器打印保留当前章节。本文本轮没有把 Markdown 原文中的论文结果重新复现。

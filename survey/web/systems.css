@@ -1,0 +1,60 @@
+/* Scoped teaching diagrams: labels stay outside the bars at every width. */
+#chapter-systems { --sys-blue: #3157a5; --sys-teal: #13746b; --sys-amber: #a66508; --sys-red: #a24040; }
+#chapter-systems .interactive { margin-block: 2rem; padding: clamp(1rem, 3vw, 2rem); border: 1px solid #d6dcd7; border-radius: 1rem; background: #fffef9; color: #24342e; }
+#chapter-systems .sys-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; margin-block: 1.3rem; }
+#chapter-systems .control { min-width: 0; }
+#chapter-systems .control label { display: block; font-size: 1rem; font-weight: 650; margin-bottom: .55rem; }
+#chapter-systems .control output { display: inline-block; margin-left: .5rem; color: var(--sys-blue); font-variant-numeric: tabular-nums; }
+#chapter-systems input[type="range"] { display: block; width: 100%; min-height: 36px; accent-color: var(--sys-blue); }
+#chapter-systems select { box-sizing: border-box; width: 100%; min-height: 44px; padding: .55rem .6rem; color: #24342e; background: #fff; border: 1px solid #89988e; border-radius: .45rem; font: inherit; }
+#chapter-systems input:focus-visible, #chapter-systems select:focus-visible, #chapter-systems summary:focus-visible { outline: 3px solid #cd8b2e; outline-offset: 4px; }
+#chapter-systems .control small { display: block; margin-top: .35rem; line-height: 1.65; color: #53645a; }
+#chapter-systems .sys-figure { margin: 1.2rem 0; }
+#chapter-systems .sys-legend { display: flex; flex-wrap: wrap; gap: .6rem 1.3rem; margin-bottom: 1rem; font-size: .95rem; }
+#chapter-systems .sys-legend > span { display: inline-flex; align-items: center; gap: .4rem; }
+#chapter-systems .sys-key { display: inline-block; width: 1.15rem; height: .7rem; border-radius: 2px; }
+#chapter-systems .sys-environment { background: #9cae9b; }
+#chapter-systems .sys-generation { background: var(--sys-blue); }
+#chapter-systems .sys-complete { background: var(--sys-teal); }
+#chapter-systems .sys-pending { background: var(--sys-amber); }
+#chapter-systems .sys-discard { background: repeating-linear-gradient(135deg, var(--sys-red) 0, var(--sys-red) 4px, #efd4d0 4px, #efd4d0 8px); }
+#chapter-systems .sys-bar-row { margin: 1rem 0; }
+#chapter-systems .sys-bar-row strong { display: block; margin-bottom: .45rem; font-variant-numeric: tabular-nums; }
+#chapter-systems .sys-duration { display: flex; width: 100%; height: 1.55rem; background: #edf0eb; border-radius: .35rem; overflow: hidden; }
+#chapter-systems .sys-duration > span { height: 100%; }
+#chapter-systems .sys-result { margin-block: 1.2rem; padding: 1rem 1.1rem; border-left: 4px solid var(--sys-teal); background: #eaf2ed; line-height: 1.85; }
+#chapter-systems .source-note { margin-top: 1rem; line-height: 1.8; font-size: .95rem; color: #4b5e53; overflow-wrap: anywhere; }
+#chapter-systems .figure-caption { margin-top: .85rem; font-size: .95rem; line-height: 1.75; color: #53645a; }
+#chapter-systems .sys-axis { display: flex; justify-content: space-between; margin-top: 1.4rem; color: #526258; font-size: .9rem; font-variant-numeric: tabular-nums; }
+#chapter-systems .sys-task-lane { margin: .8rem 0; }
+#chapter-systems .sys-lane-label { margin: 0 0 .4rem; font-size: .95rem; line-height: 1.7; font-variant-numeric: tabular-nums; }
+#chapter-systems .sys-track { position: relative; height: 1rem; margin-block: .4rem; background: repeating-linear-gradient(90deg, #e0e6df 0, #e0e6df 1px, transparent 1px, transparent 33.333%); border-bottom: 1px solid #dce3dc; }
+#chapter-systems .sys-planned, #chapter-systems .sys-fill { position: absolute; top: 0; height: 100%; box-sizing: border-box; border-radius: 3px; }
+#chapter-systems .sys-planned { background: #e0e5ec; border: 1px solid #c0c9d6; }
+#chapter-systems .sys-cutoff-marker { position: absolute; z-index: 2; top: -.3rem; height: 1.6rem; border-left: 2px dashed #263f34; }
+#chapter-systems .sys-update-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1.6rem; }
+#chapter-systems .stage { padding: 1rem; border: 1px solid #d4ded4; border-radius: .65rem; background: #f5f7f0; min-width: 0; }
+#chapter-systems .stage h3 { margin: 0 0 .8rem; font-size: 1.1rem; }
+#chapter-systems .sys-update { padding-block: .45rem; }
+#chapter-systems .sys-update + .sys-update { border-top: 1px solid #d4ded4; margin-top: .8rem; padding-top: .8rem; }
+#chapter-systems .sys-update-data { margin: .4rem 0 0; line-height: 1.7; font-size: .95rem; }
+#chapter-systems .sys-muted { color: #53645a; }
+#chapter-systems .sys-details > summary { cursor: pointer; padding-block: .3rem; font-size: 1.15rem; font-weight: 700; line-height: 1.7; }
+#chapter-systems .sys-details[open] > summary { margin-bottom: 1rem; }
+#chapter-systems .sys-checks { display: flex; gap: .85rem 1.5rem; flex-wrap: wrap; margin-block: 1.2rem; }
+#chapter-systems .sys-checks label { display: flex; align-items: center; gap: .55rem; min-height: 44px; line-height: 1.65; }
+#chapter-systems .sys-checks input { width: 1.2rem; height: 1.2rem; flex-shrink: 0; accent-color: var(--sys-blue); }
+#chapter-systems .sys-context-chain { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
+#chapter-systems .sys-context-chain .kicker { display: block; margin-bottom: .6rem; }
+#chapter-systems .sys-context-chain strong { display: block; line-height: 1.7; }
+#chapter-systems .sys-context-chain p { margin: .65rem 0 0; line-height: 1.8; font-size: .96rem; }
+#chapter-systems .sys-warning { background: #fff0dc; border-color: #c18a37; }
+@media (max-width: 650px) {
+  #chapter-systems .sys-controls, #chapter-systems .sys-update-grid, #chapter-systems .sys-context-chain { grid-template-columns: 1fr; }
+  #chapter-systems .interactive { margin-block: 1.3rem; }
+  #chapter-systems .sys-checks { display: grid; }
+  #chapter-systems .sys-context-chain .stage + .stage::before { content: '↓'; display: block; font-size: 1.2rem; color: #53645a; margin-bottom: .4rem; }
+}
+@media (prefers-reduced-motion: reduce) { #chapter-systems * { scroll-behavior: auto; } }
+
+#chapter-systems .sys-mini-axis { margin-top: .4rem; font-size: .88rem; }

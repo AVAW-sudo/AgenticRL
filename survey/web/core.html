@@ -1,0 +1,90 @@
+<section class="chapter" id="chapter-start" data-page aria-labelledby="start-title">
+<div class="kicker">01 / 从一个任务开始</div>
+<h1 id="start-title">一次经历，<br>怎样变成可靠的学习？</h1>
+<p class="lede">模型会调用工具以后，困难并没有消失。它需要知道自己看见了什么、操作是否真的发生、结果为什么得到这个分数，以及这次经历是否值得用来改变下一次决策。Agentic RL 的很多问题，就藏在这些连接处。</p>
+<div class="reading-intro"><span class="tag">交互研究读本</span><p>先沿一项网页任务理解机制，再看系统、视觉、代码与研究选择。七个图解章节与八篇完整原文相互连接；所有演示都在本地运行。</p></div>
+<div class="prose"><h2>先让任务发生，再谈模型学习</h2><p>假设我们要把一条记录的名称改为 <code>report.txt</code>，保存，并保留其他字段。模型根据可见信息选择动作的规则叫 <strong>policy（策略）</strong>；负责组织模型调用、真正执行点击、保留历史的程序叫 <strong>harness</strong>。一次尝试留下的观察、动作和反馈是 <strong>trajectory（轨迹）</strong>，产生轨迹的过程叫 <strong>rollout</strong>。</p><p>模型可以在固定权重下反复观察和行动。只有把经历转成学习信号、更新策略，才进入这里讨论的参数学习。下面将这两件事拆开：先关闭“学习更新”，把任务走完；再开启它，看多出来的步骤究竟做了什么。</p></div>
+<figure class="interactive core-loop" aria-labelledby="core-loop-title">
+  <div class="lab-header"><div><div class="lab-label">可操作过程 01</div><h3 id="core-loop-title">执行循环与学习循环</h3></div><span class="tag">说明性流程</span></div>
+  <div class="core-flow" aria-label="任务信息的流向">
+    <div data-loop-node="0"><span>环境</span><strong>页面与后台</strong><small>提供观察</small></div>
+    <div data-loop-node="1"><span>Policy</span><strong>选择动作</strong><small>生成编辑与保存指令</small></div>
+    <div data-loop-node="2"><span>Harness</span><strong>执行与记录</strong><small>实际调用工具</small></div>
+    <div data-loop-node="3"><span>环境</span><strong>新的结果</strong><small>返回下一次观察</small></div>
+    <div data-loop-node="4"><span>Verifier</span><strong>检查任务</strong><small>构造反馈</small></div>
+    <div data-loop-node="5"><span>Learner</span><strong>更新策略</strong><small>影响以后的动作</small></div>
+  </div>
+  <div class="controls"><label><input id="core-learning" type="checkbox"> 包含学习更新</label><span class="source-note">前五步不要求模型权重改变。</span></div>
+  <div class="two-col core-stage-wrap">
+    <div class="core-browser" aria-label="说明性网页与后台状态"><div class="core-window-bar"><span aria-hidden="true">● ● ●</span><span>示意页面 / 记录 042</span></div><div class="core-form"><small>名称</small><div id="core-name">draft.txt</div><small>责任人（应保持不变）</small><div>Lin</div><span id="core-page-status" class="tag">尚未修改</span></div><div class="core-backend"><span>审计者查看的后台记录</span><strong id="core-disk-name">draft.txt</strong><small id="core-version">当前策略 π₀</small></div></div>
+    <div class="core-step-copy" aria-live="polite"><div class="lab-label" id="core-step-kind">观察</div><h3 id="core-step-title"></h3><p id="core-step-text"></p><div class="core-trace"><span>这一步应留下什么</span><p id="core-trace-text"></p></div></div>
+  </div>
+  <div class="step-controls"><button id="core-prev" type="button">← 上一步</button><output id="core-step-count"></output><button id="core-next" type="button" class="primary">下一步 →</button><button id="core-reset" type="button">重置</button></div>
+  <figcaption class="figure-caption">教学流程：把编辑与保存合并成一次工具执行，省略实际任务中的多轮交互。π₀ → π₁ 只表示一次参数更新，不表示成功率已经提高。后台面板是读者的审计视角，不默认提供给策略。</figcaption>
+</figure>
+<aside class="takeaway"><strong>本质分析 · 判断</strong><p>先问哪个部分发生了学习。更新权重、检索旧轨迹、修改提示、增加工具和运行搜索，都可能有用，但改变的是不同东西。把它们全部叫作“自我进化”，会让人看不清进展究竟发生在哪里。</p></aside>
+<div class="prose"><p>ReAct 的主要设定说明冻结模型也能组织推理与行动；它不单凭这个交互循环证明 RL 已经发生。我们据此把执行和学习分开阅读，也就能定位下面八个问题各自影响哪一步。</p></div>
+<p class="source-note">依据：<a href="https://arxiv.org/html/2210.03629v3" target="_blank" rel="noopener noreferrer">ReAct §2–3</a>；完整论证见 <a href="#doc-essence">本质与演进 §1</a> 与 <a href="#doc-landscape">技术版图</a>。</p>
+<h2>八个核心问题，分别卡在哪里</h2>
+<div class="core-questions">
+<a href="#chapter-systems"><b>01 / 系统架构</b><span>计算、存储和环境等待怎样安排，哪些资源才是瓶颈？</span></a>
+<a href="#chapter-systems"><b>02 / Rollout 调度</b><span>慢任务还没结束时，快任务的经验要不要先用于更新？</span></a>
+<a href="#chapter-systems"><b>03 / Staleness</b><span>数据来自旧策略，当前策略如何解释当时的选择？</span></a>
+<a href="#chapter-frameworks"><b>04 / 训推不一致</b><span>权重相同后，输入、精度、路由和采样方式还会造成什么差异？</span></a>
+<a href="#doc-landscape"><b>05 / 优化粒度</b><span>优势基准、概率比、截断与损失聚合，分别在哪一层计算？</span></a>
+<a href="#chapter-vision"><b>06 / 信用分配</b><span>知道最后失败，还能否可靠比较中间两个动作？</span></a>
+<a href="#chapter-vision"><b>07 / Reward hacking</b><span>评分上涨时，用户真正要求的事情完成了吗？</span></a>
+<a href="#chapter-essence"><b>08 / 环境与上下文</b><span>重试、恢复和压缩历史之后，还是同一个决策条件吗？</span></a>
+</div>
+<p class="source-note">这张索引重新组织了工单的八个问题；逐项路线、团队与文献仍完整收录在 <a href="#doc-landscape">技术版图原文</a>。</p>
+</section>
+
+<section class="chapter" id="chapter-frameworks" data-page hidden aria-labelledby="frameworks-title">
+<div class="kicker">04 / 从应用到更新</div><h1 id="frameworks-title">沿一条真实轨迹，<br>读懂框架的承诺。</h1>
+<p class="lede">一个项目分别有视觉模型、异步采样和工具调用示例，不代表它们的组合已经验收。选框架的第一步，是把自己的任务从输入一路追到更新，看中间有没有改变含义。</p>
+<div class="prose"><h2>训练不是把对话拼成一个长字符串</h2><p>工具返回的截图是观察，模型生成的点击命令才是动作。训练数据要标出哪些 token 属于动作，还要保存采样时的概率、模型版本、原始视觉输入及预处理条件。否则张量形状虽然对得上，我们更新的却可能不是实际执行过的那次选择。</p><p><strong>Logprob</strong> 是模型给一个动作 token 的条件概率取对数；<strong>action mask</strong> 标出哪些 token 参与策略损失。一个用于比对“新旧策略有多不同”，另一个用于决定“哪里直接计算损失”。两者都不能代替任务真值。</p></div>
+<div class="prose"><p>输入相同还不够。训练与采样使用的精度、计算内核、MoE 专家路由或采样规则，也可能使概率不一致。修输入、记录行为概率、控制数值路径，是不同的工作，不能靠一个“对齐”按钮同时完成。</p><p>优化粒度也有几个独立选择：<strong>advantage</strong> 是相对某个基准的好坏信号，基准可以来自同任务的一组尝试；概率比可以按 token 或序列计算；<strong>clipping</strong> 会限制某些更新项；最后的损失还可以按 token、步骤或轨迹聚合。信用分配则进一步问，哪些动作应得到怎样的学习信号。即使 reward 完全相同，以上选择不同，也可能产生不同更新。</p></div>
+<figure class="figure core-trace-figure"><div class="core-data-pipeline"><div><small>交互现场</small><strong>观察 + 动作</strong><p>截图 / 历史 / 工具结果<br>真实执行的命令</p></div><div><small>不可丢失的条件</small><strong>身份 + 概率 + 版本</strong><p>同一轨迹的 uid<br>行为 logprob / processor</p></div><div><small>学习样本</small><strong>Mask + Reward</strong><p>动作的 token 区间<br>评价依据与失败分类</p></div><div><small>优化</small><strong>Loss → 更新</strong><p>比较哪些动作<br>保留与丢弃哪些经验</p></div></div><figcaption class="figure-caption">概念数据流，整理自 verl、Agent Lightning、AgentFly 等已读实现；各框架字段和计算方式不同。这幅图是核查路线，不是一个新的统一协议。</figcaption></figure>
+<div class="interactive"><div class="lab-header"><div><div class="lab-label">资料浏览 / 按任务追路径</div><h3>从当前问题选择要读的实现</h3></div><span class="tag">静态源码调研</span></div><p>切换任务，查看已有材料支持的选型理由。这里不做未经实测的排名；推荐的是下一步去核对哪条路径。</p><label for="core-framework-task">我们当前最需要什么？</label><select id="core-framework-task"><option value="visual">先建一个同步视觉交互基线</option><option value="async">研究慢轨迹与策略陈旧性</option><option value="media">训练图像 / 视频生成</option><option value="existing">将已有 agent 接入训练</option><option value="all">浏览全部八个训练框架</option></select><div id="core-framework-list" class="core-framework-list" aria-live="polite"></div><p class="source-note">快照沿用 2026-10-29 / 30 的调研。固定 SHA、精度与后端交集、论文阅读范围见 <a href="#doc-frameworks">训练框架完整比较</a>；本页没有安装或复现这些框架。</p></div>
+<h2>框架之外，还要检查执行与结果</h2><div class="prose"><p>应用适配器解决“已有调用怎样进入训练”；环境与验证器解决“这次尝试到底发生了什么、是否完成”。把这两层交给不同项目，并不会自动消除它们之间的边界。下面按这条数据链整理代码阅读入口。</p></div>
+<div class="core-code-map">
+<div><span class="lab-label">01 / 接通已有应用</span><h3>ART · Agent Lightning</h3><p>ART 的应用循环与轨迹存储让一次尝试怎样评分、训练和恢复变得可查；Lightning 追踪原始概率、样本身份和奖励映射。</p><p class="source-note">边界：运行日志不自动等于训练样本；视觉输入与概率还需在我们自己的路径上核对。</p></div>
+<div><span class="lab-label">02 / 规定奖励给哪里</span><h3>Trinity-RFT · AgentFly</h3><p>步骤奖励、终态广播和局部分组已经有实现。研究价值要继续问：这些步骤为什么可比，错误比较是否真的改变最终控制。</p><p class="source-note">边界：接口支持细粒度更新，不构成每一步因果贡献已被识别的证明。</p></div>
+<div><span class="lab-label">03 / 操作环境并检查状态</span><h3>BrowserGym · AndroidWorld</h3><p>初始化、动作执行、成功检查与清理都有可读路径。后台文件可以补足截图证据，reset 和评分器的副作用也要验收。</p><p class="source-note">边界：有 reset 不等于任意时刻都能精确恢复；程序 checker 只覆盖写出的任务条件。</p></div>
+<div><span class="lab-label">04 / 保存失败的含义</span><h3>NeMo Gym · Harbor</h3><p>区分环境失联与 agent 做错，避免读取旧 reward，恢复原来仍在执行的命令。这些处理保护一次尝试的真实含义。</p><p class="source-note">边界：排除环境失败也可能改变样本构成，不能只看保留下来的轨迹分数。</p></div>
+</div>
+<p class="source-note">以上均为原调研的选择性静态阅读；OpenWebRL 的视觉网页循环与训练 / 离线 judge 解析差异，以及各项目固定源码和维护记录，见 <a href="#doc-projects">开源项目代码调研</a>。原文明确区分构造输入上的解析差异与真实误判率。</p>
+<aside class="takeaway"><strong>本质分析 · 判断</strong><p>先复用已经存在的接线工作，把研究时间留给真正会改变结论的条件。维护日期、功能清单和 star 数不能替代数据路径；修一个参数或 parser 的错误很有必要，但更广泛的研究主张还需要跨任务证据。</p></aside>
+</section>
+
+<section class="chapter" id="chapter-essence" data-page hidden aria-labelledby="essence-title">
+<div class="kicker">07 / 把新名词放回老问题</div><h1 id="essence-title">经典范式，<br>帮助我们看清还缺什么。</h1>
+<p class="lede">Harness 遇到操作系统和运行时的问题，RL infra 遇到计算、通信和调度的问题，学习仍要面对不完整状态和有限反馈。对应到旧理论以后，更值得追问的是：它成立所需的条件，在我们的新任务上还成立吗？</p>
+<figure class="figure core-cycle-figure" id="core-cycle-figure" aria-labelledby="core-cycle-caption">
+<svg class="diagram" viewBox="0 0 520 490" role="img" aria-labelledby="core-cycle-title core-cycle-desc">
+<title id="core-cycle-title">执行循环与学习循环的责任关系</title><desc id="core-cycle-desc">环境把观察交给 harness，由 harness 组织模型实际可见的输入；策略输出动作，再由 harness 执行工具。Harness 保存轨迹，verifier 检查环境结果，学习器结合轨迹和奖励更新策略。策略可以固定，执行循环仍能运行。</desc>
+<defs><marker id="core-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#447b68"/></marker></defs>
+<path d="M 305 112 L 208 190 M 118 185 V 112" fill="none" stroke="#447b68" stroke-width="2.5" marker-start="url(#core-arrow)" marker-end="url(#core-arrow)"/>
+<path d="M 208 225 H 305 M 395 265 V 360 M 208 400 H 305" fill="none" stroke="#447b68" stroke-width="2.5" marker-end="url(#core-arrow)"/>
+<path d="M 48 75 H 15 V 400 H 48 M 468 400 H 505 V 75 H 468" fill="none" stroke="#9b764d" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#core-arrow)"/>
+<g fill="#e6efe7" stroke="#b8cbbb"><rect x="48" y="38" width="160" height="74" rx="6"/><rect x="305" y="38" width="163" height="74" rx="6"/><rect x="48" y="185" width="160" height="80" rx="6"/><rect x="305" y="185" width="163" height="80" rx="6"/></g>
+<g fill="#f6e7d7" stroke="#d8c4a8"><rect x="48" y="360" width="160" height="80" rx="6"/><rect x="305" y="360" width="163" height="80" rx="6"/></g>
+<g text-anchor="middle" font-size="20"><text x="128" y="68">环境</text><text x="128" y="96" font-size="17">页面与后台状态</text><text x="386" y="68">Policy</text><text x="386" y="96" font-size="17">根据观察选动作</text><text x="128" y="216">Harness</text><text x="128" y="246" font-size="17">执行工具并记录</text><text x="386" y="216">轨迹</text><text x="386" y="246" font-size="17">保存真实条件</text><text x="128" y="391">Verifier</text><text x="128" y="421" font-size="17">检查任务结果</text><text x="386" y="391">Learner</text><text x="386" y="421" font-size="17">依据经验更新</text></g>
+<g font-size="18"><text x="220" y="132">输入 ↗</text><text x="265" y="175">动作 ↙</text><text x="128" y="140">观察 ↓</text><text x="128" y="167">工具 ↑</text><text x="227" y="212">记录</text><text x="407" y="313">数据</text><text x="231" y="389">奖励</text><text x="43" y="304">检查真实结果</text><text x="260" y="473" text-anchor="middle">右侧虚线：新策略 → 以后行动</text></g>
+</svg>
+<figcaption class="figure-caption" id="core-cycle-caption">概念图：harness 组织实际输入并执行工具；执行可以在固定策略下持续运行，轨迹和任务检查共同支撑学习。把 verifier 单独画出来，只是区分职责，并不证明它的判断具有统计独立性。原图定义与论证见 <a href="#doc-essence">本质与演进 §1</a>。</figcaption>
+</figure>
+<div class="interactive"><div class="lab-header"><div><div class="lab-label">概念图 / 对应与边界</div><h3>选择一个新名词，沿经典问题追下去</h3></div></div><div id="core-paradigm-buttons" class="controls"></div><div id="core-paradigm-panel" class="core-paradigm" aria-live="polite"></div><p class="source-note">这是本文的分析框架，不是全部思想的首创史。经典来源与实际阅读范围详见 <a href="#doc-essence">本质与演进</a>。</p></div>
+<div class="prose"><h2>这一轮的新意，来自哪些条件改变</h2><p>基础模型让很多任务有了有用的初始策略，不必每次从近乎随机的动作开始；语言和代码使可表达行为范围扩大；长历史、视觉输入、工具等待和评分调用又改变了成本。旧原理可以在这些新条件下产生重要的新方法和新系统。</p><p>因此，我会分别看三种贡献：是否改变了估计或保证，是否更有效地处理了一种误差，是否让原本无法承受的学习过程变得可行。借用分页、调度或价值学习并不会让贡献失色；真正需要降低评价的是没有新增可验证能力，却只更换了叙述的工作。</p></div>
+<p class="source-note">相关实例：<a href="https://arxiv.org/html/2309.06180v1" target="_blank" rel="noopener noreferrer">PagedAttention</a>、<a href="https://arxiv.org/abs/2502.13923" target="_blank" rel="noopener noreferrer">Qwen2.5-VL</a>。这里对贡献层次的区分是作者判断。</p>
+<h2>不画一个虚构的“完成百分比”</h2><div class="prose"><p>可大量模拟、真实交互昂贵、只能使用固定日志，是三种不同学习条件。我们还需要分别验收执行、状态、反馈、学习和迁移。下面切换任务环境，看同一条进度线为什么会有不同的下一关。</p></div>
+<div class="interactive"><label for="core-maturity-context">在哪类任务里判断进度？</label><select id="core-maturity-context"><option value="code">可复位、具有测试的代码任务</option><option value="gui">依赖真实网站的视觉 GUI</option><option value="robot">需要真实物理动作的机器人</option></select><div id="core-maturity" aria-live="polite"></div><p class="figure-caption">定性分析，不是各领域统计或能力排名。某些代码任务不可完整复位，某些 GUI 可精确模拟；分类依据是实际条件，不能只按任务名称归类。</p></div>
+<h2>未来值得看四种变化</h2><div class="core-futures">
+<div><span>01</span><h3>执行机制更明确</h3><p>持久记录、权限、去重和恢复若能被独立系统共同复用，就会逐渐成为公共基础。若每次仍需重做专用流程，就应降低对统一层的预期。</p></div>
+<div><span>02</span><h3>学习进入自己会遇到的状态</h3><p>静态示范以外，还需覆盖错误动作之后的处境。教师、纠错、蒸馏和 RL 的组合是否值得采用，要连同反馈偏差和调用成本一起比较。</p></div>
+<div><span>03</span><h3>搜索先在条件合适处兑现</h3><p>能廉价分支、能验证后果时，搜索可以提供更好的学习目标。模拟越逼真不等于动作排序越准，最终仍要看真实执行的同成本收益。</p></div>
+<div><span>04</span><h3>环境与数据选择成为研究对象</h3><p>训练循环能复用之后，采什么任务、信什么反馈、哪些经验可共同更新就更关键。如果控制这些条件后收益很少，这条预测也需要收缩。</p></div>
+</div>
+<p class="source-note">以上是有条件的预测，非带年份的路线图。对应经典与近期依据、改判条件见 <a href="#doc-essence">本质与演进 §8</a>。</p>
+<aside class="takeaway"><strong>我们愿意押注的工作 · 判断</strong><p>把一类含糊失败变成有适用条件的知识：什么时候局部动作比较可信，保留哪些历史能修正误差，什么时候必须多看一次，修正是否值得成本。这样的作品可以被别人检验和复用。下一步由 <a href="#chapter-directions">候选方向的首实验</a> 来约束，而不是由一个宏大名字来决定。</p></aside>
+</section>
