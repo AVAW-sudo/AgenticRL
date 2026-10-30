@@ -4,7 +4,7 @@
 
 ## 需要用户处理
 
-请审读重写后的文字与 `survey/TASTE.md` 的取舍；内容认可后再另做互动 HTML。本轮没有执行阻塞，下一张正式工单仍需确定研究方向及同平台资源窗口。
+无执行阻塞。本质页已交付，供继续讨论研究判断；互动 HTML 留在后续任务。下一张正式工单仍需确定研究方向及同平台资源窗口。
 
 ## 正在跑
 
@@ -12,6 +12,9 @@
 
 ## 最近完成
 
+- **M0.0-01 本质与演进：ok**；[报告](20261030_M0.0-01-4.md)，[main 9c1cd37](https://github.com/AVAW-sudo/AgenticRL/commit/9c1cd37ad5caea1f793ed435b3156db4f7621d4c)。
+- [本质与演进](https://github.com/AVAW-sudo/AgenticRL/blob/9c1cd37ad5caea1f793ed435b3156db4f7621d4c/survey/2026-10-30_本质与演进.md)：系统与学习的经典对应、类比边界、三类 RL 学习条件、agentic RL 五条进度线，以及四个可被证据修正的未来判断；补充来源 20 项，阅读范围逐项标明。
+- 本轮已有 CPU 检查 `16 passed, 3 skipped`；本地链接、代码块配对、diff 检查通过，没有运行训练或制作互动 HTML。
 - **M0.0-01 可读性重写、skill 与 TASTE：ok**；[报告](20261030_M0.0-01-3.md)，[main 0d7dba9](https://github.com/AVAW-sudo/AgenticRL/commit/0d7dba9732534c5e364f65c24670498735fb23ec)。
 - [六篇入口](https://github.com/AVAW-sudo/AgenticRL/blob/0d7dba9732534c5e364f65c24670498735fb23ec/survey/README.md)：首次解释概念、展开机制与证据、保留有条件的尖锐判断。
 - [TASTE](https://github.com/AVAW-sudo/AgenticRL/blob/0d7dba9732534c5e364f65c24670498735fb23ec/survey/TASTE.md)：推荐研究视觉观察歧义与局部动作比较，先检验问题，再做同预算训练。
