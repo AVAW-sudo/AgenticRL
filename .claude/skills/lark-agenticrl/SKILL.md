@@ -7,7 +7,7 @@ description: 维护 AgenticRL 项目的飞书文档：首页（项目描述 / On
 
 AgenticRL 的研究记录以飞书为准。这个 skill 从 AutoCredit 的 `lark-autocredit` 搬过来：写法和改页面的流程是用户在 AutoCredit 上一条条确认过的，照用；页面结构见 [references/page-structures.md](references/page-structures.md)，可以按 AgenticRL 的需要改。用户对这些页面的要求是：**读起来有逻辑、有因果，只写研究需要的信息**。通用的研究写作原则见 `report` skill（`/Users/wangjing/code/WJ-Skills/skills/report`，Why → What → How → Evidence → Takeaway），写之前先读。
 
-研究方向还没定。用户确认方向以前，页面上只放结构和写法提示，不替用户写研究内容。
+研究方向还没定。用户确认方向以前，页面上只放结构和灰字的写法提示（2026-10-29 建页时写的），不替用户写研究内容；填正式内容时把对应的灰字提示删掉。
 
 ## 页面地图
 
@@ -15,13 +15,13 @@ wiki 空间 `7670536978357554148`。链接格式 `https://bcn8e71drq1u.feishu.cn
 
 |页面|wiki token|写什么|
 |---|---|---|
-|AgenticRL（首页）|`{HOME}`|项目描述、OnePage 介绍、预期 TimeLine、周报 LOGS|
-|AgenticRL OnePage|`{ONEPAGE}`|proposal：MetaData、总述块、问题定义、现有方法归纳、核心难点、整体方案、架构、数据 / 训练 / 测试方案|
-|AgenticRL Survey OnePage|`{SURVEY}`|相关工作：总结表 + 按路线分节|
-|AgenticRL Experiment OnePage|`{EXP}`|实验记录：每个里程碑、每个实验的 Metadata / Setting / 结果 + 分析 / TODO|
-|AgenticRL Coding / Writing OnePage|`{CODING}` / `{WRITING}`|代码设计 / 论文写作|
-|AgenticRL: Fable-HandOff|`{FABLE}`|和 Fable 的对接 prompt 记录|
-|AgenticRL: tmp（顶层）|`{TMP}`|用户手写的 rethinking 文档放在它下面|
+|AgenticRL（首页）|`LXB5wuyX5i3A0HkWnkGcyUTTn8d`|项目描述、OnePage 介绍、预期 TimeLine、周报 LOGS|
+|AgenticRL OnePage|`EPNNw6SxxiyOmZklhckcNUpNnkb`|proposal：MetaData、总述块、问题定义、现有方法归纳、核心难点、整体方案、架构、数据 / 训练 / 测试方案|
+|AgenticRL Survey OnePage|`BTfEwJRfZijUk5knFkucWSz4nef`|相关工作：总结表 + 按路线分节|
+|AgenticRL Experiment OnePage|`A3fXw9rJGiSeQ1kRXkxcceMmnQc`|实验记录：每个里程碑、每个实验的 Metadata / Setting / 结果 + 分析 / TODO|
+|AgenticRL Coding / Writing OnePage|`XbLGw8fh9iSv76kWyHHclmHFnkg` / `HjBbwK0Iui7pc4kxcOzcNZGonFd`|代码设计 / 论文写作|
+|AgenticRL: Fable-HandOff|`PDgXwJbaLiatp8k42lQcIq99n3d`|和 Fable 的对接 prompt 记录|
+|AgenticRL: tmp（顶层）|`CYc6w6y7JiGAPikMuzFcwXSLnOh`|用户手写的 rethinking 文档放在它下面|
 |背景阅读（顶层“Great RL Infra”下）|`O89kwdeZciitu4kQ48VccvvXnbf`（Agentic RL 算法及 Infra 全解读）、`Le5NwXkQHiBEMNkYXcnc8GdTnee`（RL 算法及 Infra 全解读）|用户之前写的综述，只读|
 
 ## 写法：语言平实直白，叙述有因果
