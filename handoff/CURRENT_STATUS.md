@@ -12,6 +12,7 @@
 
 ## 最近完成
 
+- **M0.0-01 交互调研 skill 补充：ok**；[报告](20261030_M0.0-01-6.md)，[main 4eebf1a](https://github.com/AVAW-sudo/AgenticRL/commit/4eebf1a6513e9be0c2ab14975c8859c7a69e2a14)。记录用户对交互读本的认可，新增四个具体例子及适用边界；skill 校验、引用与共享入口检查通过。
 - **M0.0-01 交互读本与文风记录：ok**；[报告](20261030_M0.0-01-5.md)，[main a3b93c5](https://github.com/AVAW-sudo/AgenticRL/commit/a3b93c5a91163f0c6515a16b5dd189c9512e445c)。
 - [单文件 HTML](https://github.com/AVAW-sudo/AgenticRL/blob/a3b93c5a91163f0c6515a16b5dd189c9512e445c/survey/AgenticRL_交互阅读.html)：七章图解与交互、八篇完整原文、来源互链与全文检索；浏览器离线阅读，无训练或外部发布。
 - CPU 检查 `19 passed, 3 skipped`；DOM 检查覆盖 10 项近期工作及 39 条研究流程终点路径。完整页面尚未完成浏览器视觉验收，详见报告。
