@@ -4,7 +4,7 @@
 
 ## 需要用户处理
 
-无执行阻塞。本质页已交付，供继续讨论研究判断；互动 HTML 留在后续任务。下一张正式工单仍需确定研究方向及同平台资源窗口。
+无研究设置上的阻塞。互动 HTML 已交付，可离线打开；完整页面的浏览器视觉验收因连接中断尚未完成，交互行为检查已通过。下一张正式工单仍需确定研究方向及同平台资源窗口。
 
 ## 正在跑
 
@@ -12,6 +12,10 @@
 
 ## 最近完成
 
+- **M0.0-01 交互读本与文风记录：ok**；[报告](20261030_M0.0-01-5.md)，[main a3b93c5](https://github.com/AVAW-sudo/AgenticRL/commit/a3b93c5a91163f0c6515a16b5dd189c9512e445c)。
+- [单文件 HTML](https://github.com/AVAW-sudo/AgenticRL/blob/a3b93c5a91163f0c6515a16b5dd189c9512e445c/survey/AgenticRL_交互阅读.html)：七章图解与交互、八篇完整原文、来源互链与全文检索；浏览器离线阅读，无训练或外部发布。
+- CPU 检查 `19 passed, 3 skipped`；DOM 检查覆盖 10 项近期工作及 39 条研究流程终点路径。完整页面尚未完成浏览器视觉验收，详见报告。
+- `survey-report` 已记录用户认可的整体写法、经典类比的边界和交互调研方法；不把整体风格认可扩大为逐条技术结论认可。
 - **M0.0-01 本质与演进：ok**；[报告](20261030_M0.0-01-4.md)，[main 9c1cd37](https://github.com/AVAW-sudo/AgenticRL/commit/9c1cd37ad5caea1f793ed435b3156db4f7621d4c)。
 - [本质与演进](https://github.com/AVAW-sudo/AgenticRL/blob/9c1cd37ad5caea1f793ed435b3156db4f7621d4c/survey/2026-10-30_本质与演进.md)：系统与学习的经典对应、类比边界、三类 RL 学习条件、agentic RL 五条进度线，以及四个可被证据修正的未来判断；补充来源 20 项，阅读范围逐项标明。
 - 本轮已有 CPU 检查 `16 passed, 3 skipped`；本地链接、代码块配对、diff 检查通过，没有运行训练或制作互动 HTML。
