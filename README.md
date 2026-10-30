@@ -55,5 +55,6 @@ make test
 |`docs/review/`|Fable 等审查模型的回答|
 |`docs/AIS_Usage.md`、`docs/Zenlayer_USAGE.md`|两个平台的通用指南（从 AutoCredit 带过来）|
 |`survey/`|调研笔记的工作稿（整理好的写进飞书 Survey OnePage）|
+|[survey/README.md](survey/README.md)|中文调研索引：技术版图、多模态进展、训练框架、候选方向、开源项目代码、近期工作与趋势|
 |`.claude/skills/lark-agenticrl/`|维护飞书页面的 skill：页面地图、写法、改页面的流程、lark-cli 用法|
 |`tests/`|仓库结构守门测试；集群脚本在本机 bash 上的测试|
