@@ -1,0 +1,26 @@
+# 运行产物和数据（集群上放在 cluster.env 指定的目录，不进仓库）。只忽略根目录下的，
+# 不能写成 data/：那样会把 agenticrl/data/、configs/data/ 也一起忽略掉
+/runs/
+/data/
+
+# 集群设置：每台机器各自填写，只提交 .example
+configs/cluster/cluster.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+dist/
+
+# 编辑器和系统
+.DS_Store
+.idea/
+.vscode/
+
+# 密钥文件（wandb、Hugging Face 等），任何时候都不进 git
+*API_KEY*
+*.key
+*.private

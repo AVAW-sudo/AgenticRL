@@ -1,0 +1,59 @@
+# AgenticRL
+
+多模态 agent 的 RL：算法、infra 和环境。具体方向还在定，定下来以后更新这里和飞书的 AgenticRL OnePage。
+
+这个仓库先把 AutoCredit 磨合出来的工作方式搬了过来，分工如下：
+
+- 本地 Claude Code 负责研究设计和代码；
+- Fable 在关键节点做独立审查；
+- 两个集群各有一个 Codex，负责工程和诊断实验；
+- 飞书记录研究本身。
+
+整个流程见 [docs/Workflow.md](docs/Workflow.md)。两边 agent 各有一份说明：[CLAUDE.md](CLAUDE.md)（本地）、[AGENTS.md](AGENTS.md)（集群 Codex）。
+
+## 本地（Mac，不需要 GPU）
+
+```bash
+git clone https://github.com/AVAW-sudo/AgenticRL.git && cd AgenticRL
+make env && conda activate agenticrl
+make test
+```
+
+## 集群
+
+1. 本地写工单 `ops/tasks/<编号>_<名字>.md`，push 到 main，给出一段直接粘贴给 Codex 的 prompt。
+2. Codex 在集群上 `git pull`，跑 `scripts/cluster/preflight.sh`，按工单执行。工程问题和诊断由它自己处理，修代码直接提交到 main。
+3. Codex 用 `scripts/cluster/report.sh` 生成报告，推到对应平台的 handoff 分支。
+4. 本地 `git fetch` 读报告，决定下一步。
+
+平台用法：AIS 见 [AgenticRL_AIS_Usage.md](AgenticRL_AIS_Usage.md) 和 [docs/AIS_Usage.md](docs/AIS_Usage.md)，Zenlayer 见 [AgenticRL_Zenlayer_Usage.md](AgenticRL_Zenlayer_Usage.md) 和 [docs/Zenlayer_USAGE.md](docs/Zenlayer_USAGE.md)。
+
+## 分支
+
+|分支|谁写|放什么|
+|---|---|---|
+|`main`|本地、两个 Codex、Fable|代码、配置、工单、文档、审查报告|
+|`cluster-handoff`|AIS Codex（`report.sh push`）|AIS 的报告和 `handoff/CURRENT_STATUS.md`|
+|`zenlayer-handoff`|Zenlayer Codex（`report.sh push`）|Zenlayer 的报告和 `handoff/CURRENT_STATUS.md`|
+|`fable-handoff`|本地|main 加上给 Fable 的交接文档（`docs/fable/`）|
+
+## 文件
+
+|路径|作用|
+|---|---|
+|`agenticrl/`|Python 包（研究代码，按需要加）|
+|`configs/cluster/cluster.env.example`|所有集群设置的模板（`cluster.env` 不进 git）|
+|`configs/cluster/zenlayer.env.example`|Zenlayer 上和 AIS 不同的几项（拼在 example 前面得到 `cluster.env`）|
+|`scripts/cluster/report.sh`|生成报告（自动填代码版本、机器、cluster.env 差异、各实例日志尾部，全部脱敏）并推到 handoff 分支，不动工作区|
+|`scripts/cluster/preflight.sh`|提交前体检：REQUIRE_COMMIT、未提交改动、共享盘剩余空间、GPU|
+|`scripts/cluster/local_launch.sh`|一台多卡机器上每张卡起一个进程，模拟 AIS 的单卡实例（Zenlayer 用）|
+|`scripts/cluster/_common.sh`|集群脚本的公共函数：读 cluster.env、平台变量映射、端口、脱敏、各实例日志|
+|`handoff/TEMPLATE.md`|报告模板（report.sh 跑不起来时手写用）|
+|`ops/tasks/`|集群工单（模板和进行中的工单；做完的删掉，历史在 git 里）|
+|`docs/Workflow.md`|工作流：角色、分支、一个任务怎么走、Fable 一轮怎么走、从 AutoCredit 带过来的经验|
+|`docs/fable/`|Fable 交接文档的模板（每一轮的交接文档放在 `fable-handoff` 分支上）|
+|`docs/review/`|Fable 等审查模型的回答|
+|`docs/AIS_Usage.md`、`docs/Zenlayer_USAGE.md`|两个平台的通用指南（从 AutoCredit 带过来）|
+|`survey/`|调研笔记的工作稿（整理好的写进飞书 Survey OnePage）|
+|`.claude/skills/lark-agenticrl/`|维护飞书页面的 skill：页面地图、写法、改页面的流程、lark-cli 用法|
+|`tests/`|仓库结构守门测试；集群脚本在本机 bash 上的测试|
