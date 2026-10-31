@@ -10,6 +10,13 @@
   Object.values(window.SurveyModules).forEach(init=>init(document));
   const searchIndex=manifest.map(d=>({...d,text:document.querySelector(`#doc-${d.id} .original-body`).textContent.replace(/\s+/g,' ')}));
   let current='chapter-start';
+  const selectDirectory=mode=>{
+    for(const name of ['guides','sources']){
+      document.getElementById('sidebar-'+name).hidden=name!==mode;
+      document.getElementById('nav-'+name+'-button').setAttribute('aria-pressed',String(name===mode));
+    }
+  };
+  document.querySelectorAll('[data-nav-mode]').forEach(button=>button.addEventListener('click',()=>selectDirectory(button.dataset.navMode)));
   const focusContent=target=>{if(!target)return;target.setAttribute('tabindex','-1');target.focus({preventScroll:true});};
   const route=()=>{
     let hash;
@@ -19,6 +26,7 @@
     if(hash==='main'){page=document.getElementById(current);target=page.querySelector('h1')||page;}
     if(!page){page=document.getElementById('chapter-start');target=page;}
     pageList.forEach(p=>p.hidden=p!==page);current=page.id;
+    selectDirectory(current.startsWith('doc-')||current==='library'?'sources':'guides');
     document.querySelectorAll('.sidebar nav a').forEach(a=>{if(a.hash==='#'+current)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');});
     const heading=page.querySelector('h1');
     document.getElementById('breadcrumb').textContent=(current.startsWith('doc-')?'原文资料 / ':'图解阅读 / ')+(heading?.textContent||'完整资料');
@@ -33,8 +41,16 @@
   };
   const closeMenu=()=>{document.getElementById('sidebar').classList.remove('open');document.getElementById('menu-toggle').setAttribute('aria-expanded','false');};
   document.querySelector('.skip-link').addEventListener('click',e=>{e.preventDefault();const heading=document.getElementById(current).querySelector('h1');focusContent(heading);heading?.scrollIntoView({block:'start'});});
-  document.getElementById('menu-toggle').addEventListener('click',()=>{const sidebar=document.getElementById('sidebar');const open=sidebar.classList.toggle('open');document.getElementById('menu-toggle').setAttribute('aria-expanded',String(open));if(open)sidebar.querySelector('nav a').focus();});
+  document.getElementById('menu-toggle').addEventListener('click',()=>{const sidebar=document.getElementById('sidebar');const open=sidebar.classList.toggle('open');document.getElementById('menu-toggle').setAttribute('aria-expanded',String(open));if(open)sidebar.querySelector('.nav-mode-button[aria-pressed="true"]').focus();});
   document.getElementById('print-page').addEventListener('click',()=>window.print());
+  document.querySelectorAll('[data-figure-zoom]').forEach(button=>{
+    button.addEventListener('click',()=>{
+      const frame=document.getElementById(button.dataset.figureZoom);
+      const expanded=frame.classList.toggle('is-zoomed');
+      button.setAttribute('aria-expanded',String(expanded));
+      button.textContent=expanded?'还原大小':'放大原图';
+    });
+  });
   window.addEventListener('hashchange',route);
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){const menuOpen=document.getElementById('sidebar').classList.contains('open');const searchOpen=!results.hidden;results.hidden=true;closeMenu();if(menuOpen)document.getElementById('menu-toggle').focus();else if(searchOpen)search.focus();}});
   document.addEventListener('click',e=>{if(!e.target.closest('.search-results,.search-label'))results.hidden=true;const link=e.target.closest('a[href]');if(link&&/^https?:/.test(link.getAttribute('href'))){link.target='_blank';link.rel='noopener noreferrer';}});

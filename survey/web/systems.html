@@ -1,16 +1,18 @@
 <section class="chapter" id="chapter-systems" data-page hidden>
   <header class="prose">
-    <p class="kicker">02 / 采集经历与更新模型</p>
-    <h1>网页还没返回，训练器要继续等吗？</h1>
+    <p class="kicker">02 / RL systems</p>
+    <h1>Async rollout 与 Staleness：<br>减少等待之后，数据会怎样变？</h1>
     <p class="lede">假设任务是在网页里把商品数量改成两件，再保存。模型生成点击命令可能很快，但它得等页面打开、表单提交、新截图返回，才能决定下一步。要让训练更快，我们首先得知道：时间究竟花在了哪里？</p>
     <p>让模型从头尝试一次任务，同时记录它看到了什么、做了什么、结果如何，这个采集过程叫 <strong>rollout</strong>；留下的有序记录叫 <strong>trajectory（轨迹）</strong>。模型根据已有信息选择下一步动作的概率规则，叫 <strong>policy（策略）</strong>。更新模型参数以后，同一个页面上各个动作被选中的概率就可能改变。</p>
-    <p>下面先算单次任务能省多少时间，再看多个任务为什么要边采集、边学习，最后解释这种做法为何需要保存旧模型的概率。三个交互都采用人为设定的数字，<strong>用于解释机制，不是论文结果，也没有运行训练</strong>。</p>
+    <p>下面用 <strong>Amdahl</strong> 计算局部提速的作用，用 <strong>Async rollout</strong> 解释采集和学习怎样重叠，再区分 <strong>Importance ratio、Staleness 与 Off-policy</strong> 各自在量什么。四个交互都采用人为设定的数字，<strong>用于解释机制，不是论文结果，也没有运行训练</strong>。</p>
   </header>
+  <nav class="sys-chapter-nav" aria-label="系统章节概念索引"><a href="#sys-amdahl-title">Amdahl</a><a href="#sys-timeline-title">Async rollout</a><a href="#sys-ratio-title">Importance ratio</a><a href="#sys-partial-title">Partial rollout / mask</a><a href="#sys-staleness-title">Staleness / Off-policy</a></nav>
 
   <article class="interactive" aria-labelledby="sys-amdahl-title">
     <div class="prose">
-      <p class="kicker">01 / 时间花在哪里</p>
-      <h2 id="sys-amdahl-title">模型快十倍，整项任务能快多少？</h2>
+      <p class="kicker">Lab 01 / 时间花在哪里</p>
+      <h2 id="sys-amdahl-title">Amdahl：模型快十倍，任务能快多少？</h2>
+      <aside class="sys-summary"><strong>Amdahl 的重点</strong><p>整体能省多少时间，取决于被加速的部分原来占多少。<b>模型生成更快，不会自动缩短网页等待。</b></p></aside>
       <p>先只看一次任务。假设它原来需要 100 秒，其中 20 秒用于模型生成，80 秒用于等待网页和工具。在这个简化例子里，两部分先后发生，不能重叠。把生成加速十倍，20 秒变成 2 秒，但网页仍然要等 80 秒；所以整项任务从 100 秒变成 82 秒。</p>
       <p>先保持“生成速度 10 倍”，把等待占比从 80% 调到 20%。蓝色部分同样被压缩到原来的十分之一，为什么这次省下的总时间更多？两条时间条使用同一刻度，可以直接比较。</p>
     </div>
@@ -31,10 +33,12 @@
 
   <article class="interactive" aria-labelledby="sys-timeline-title">
     <div class="prose">
-      <p class="kicker">02 / 有些任务还没做完，先用已有数据学习</p>
-      <h2 id="sys-timeline-title">训练器一定要等最慢的任务吗？</h2>
+      <p class="kicker">Lab 02 / 采集与更新重叠</p>
+      <h2 id="sys-timeline-title">Async rollout：训练器要等最慢的任务吗？</h2>
+      <aside class="sys-summary"><strong>Async rollout 的重点</strong><p>部分任务还在运行时，learner 可以先用完成的数据更新。<b>提前更新、最终使用哪些数据、数据来自哪个版本，是三个需要分别检查的问题。</b></p></aside>
       <p>分布式 RL 常把工作分给两种进程。<strong>Actor</strong> 执行策略，与环境交互并收集轨迹；<strong>learner</strong> 接收这些轨迹，根据反馈计算损失、更新模型参数。这里的 actor 指负责采集的进程。它们可以各用自己的设备，也可以按系统安排共享设备；下面先假设采集和训练互不争抢资源。</p>
       <p>一种简单安排是：同时启动一批任务，等所有轨迹收齐，再做更新。这叫<strong>同步训练</strong>。另一种安排是：先完成的轨迹攒够一小批，就开始更新，其他任务继续运行。这叫<strong>训练异步</strong>，目的是少等慢任务。仅仅并发发送工具请求，还不意味着训练异步；如果更新仍要等整批返回，等待边界依然存在。</p>
+      <aside class="concept-callout"><strong class="concept-name">Staleness · 采集版本落后了几次更新</strong><p>Learner 提前更新后，仍在运行的 actor 可能还在使用旧版本。本例用版本差计量这种延迟：π₀ 生成的数据交给 π₁ 使用，lag 就是 1 次更新。先在下面的时间线上看它怎样出现，再到 <a href="#sys-staleness-title">Lab 04</a> 亲手调整版本与阈值。</p></aside>
       <p>图里有 A、B、C、D 四个任务，分别需要 2、3、4、10 秒。四个 actor 同时开始，都用初始策略 π₀ 做到结束。同步方案收齐四条后更新；异步方案每收到两条就更新。为方便读图，每次更新都设为 1 秒；如果最后只剩一条，要等其余任务已结束或超时，才把它单独用于更新。</p>
       <p>先看完整过程：异步何时完成第一次更新？再选择“只看到第几秒”，把时间设为 6 秒；最后改成“到时丢弃没完成的任务”。后两种操作看起来都只剩快任务，但一种是<strong>暂时还没等到</strong>，另一种是<strong>以后也不用了</strong>。</p>
     </div>
@@ -59,16 +63,17 @@
   </article>
 
   <details class="interactive sys-details" open>
-    <summary id="sys-ratio-title">03 / 数据来自旧模型，还能怎样用来训练？</summary>
+    <summary id="sys-ratio-title">Lab 03 / Importance ratio 与 Partial rollout：旧数据怎样参与更新？</summary>
     <div class="prose">
-      <h2>为什么要记录“当时选中这个动作的概率”</h2>
+      <h2>Importance ratio：比较同一动作的新旧概率</h2>
+      <aside class="sys-summary"><strong>先区分 ratio 和 mask</strong><p><b>Importance ratio 改变一个样本在更新中的权重；loss mask 决定某个位置是否直接计损失。</b>把 mask 设为 0，不会删除后续动作读取的历史。</p></aside>
       <p>回到保存数量的任务。设在完全相同的截图和历史下，旧模型选择“保存”的概率是 0.2，现在的模型给它的概率是 0.4。如果反复让旧模型选择动作，采到的数据里，“保存”会比当前模型自己行动时更少见。要用旧数据估计当前模型的行为，一种基本办法是给这些记录重新分配权重。</p>
       <p><strong>Importance ratio</strong> 就是当前策略概率除以实际采样策略概率。这里是 0.4 ÷ 0.2 = 2，表示在这份输入下，“保存”在当前策略中是原来的两倍常见。这个比值可以参与损失计算；它不说明保存一定是好动作，也不表示整条轨迹的所有差异都被修好了。分母要记录当时实际采样的概率，拿新模型重算一次，得到的是新概率，不能替换旧事实。</p>
       <p>实际系统常保存 <strong>logprob</strong>，也就是概率的对数，因为一段输出的概率由许多小概率相乘得到，容易变得极小；取对数以后可以改为相加。本图直接显示概率，避免计算细节遮住分子、分母的含义。这里的“历史”包括任务、此前的文本、截图和工具结果：这些条件不同，两个概率回答的就不是同一个问题。</p>
-      <h3>暂停后续写，为什么还要区分前面的内容？</h3>
+      <h3 id="sys-partial-title">Partial rollout / loss mask：前缀保留，哪些位置学习？</h3>
       <p>一种节省重做成本的办法叫 <strong>partial rollout</strong>：把没生成完的内容留下，之后接着生成。例如 π₀ 已写出“已填入 2，尚未保存”，暂停后由 π₁ 接着选择“保存”。前面已经生成的内容叫<strong>前缀</strong>。这条记录里于是有两个模型版本的输出；续写动作的概率，应取 π₁ 当时的记录，不能笼统地把整条轨迹都标成 π₀。保留前缀只解决继续生成的问题，浏览器有没有真的提交、恢复时会不会重复点击，仍要由执行程序另行记录和处理。</p>
       <p>语言模型把文字拆成它使用的基本单位 <strong>token</strong>，一个 token 不一定等于一个汉字或英文单词。训练时，<strong>loss mask</strong> 给某些位置标 0 或 1，用来决定是否直接计算这些位置的损失。把旧前缀的 mask 设为 0，只是不再对它自己的输出位置计损失；模型决定下一步要不要保存时，仍然读着“尚未保存”这段话。<strong>不在这个位置学习，并不等于从输入中删除它。</strong></p>
-      <p>下面只算“保存”这一动作的简化损失。还需要一个信号说明是否值得鼓励它，这叫 <strong>advantage</strong>：相对某个基准，这次选择有多好。本例人为设为 +1，表示鼓励这个动作，并未证明它是成功的原因。先调当前动作概率，再分别勾选两个“不给它计算损失”的开关：为什么前缀开关不改变当前动作这一项，而动作开关会把它归零？</p>
+      <p>下面只算“保存”这一动作的简化损失。还需要一个信号说明是否值得鼓励它，这叫 <strong>advantage</strong>：相对某个 <strong>baseline</strong>，这次选择有多好。Baseline 是用来比较的参照，例如同一任务多次尝试的平均得分。本例人为设 advantage 为 +1，表示鼓励这个动作，并未证明它是成功的原因。先调当前动作概率，再分别勾选两个“不给它计算损失”的开关：为什么前缀开关不改变当前动作这一项，而动作开关会把它归零？</p>
     </div>
     <div class="controls sys-controls">
       <div class="control"><label for="sys-condition">这条记录是怎样来的？</label><select id="sys-condition"><option value="same">旧模型选择动作，训练时读取相同输入</option><option value="partial">旧模型写到一半，新模型接着写</option><option value="changed">动作没变，训练时却换了截图</option></select></div>
@@ -91,5 +96,53 @@
     <blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>如果训练器读到的已经是另一张截图，继续调一个更复杂的概率修正公式，解决不了最先发生的错误。我们应先把行动时的输入找回来；找不回来，就明确这条数据还能支持什么结论。把损失屏蔽到训练不再报错，是容错处理；它本身不是这条经验已经被正确学习的证据。</p></blockquote>
     <p class="source-note">以上机制依据固定版本的 <a href="https://github.com/THUDM/slime/blob/540ea919e45b8b929198abce008a103be9cfc779/docs/en/advanced/policy-mismatch.md" target="_blank" rel="noopener">slime：policy mismatch</a>、<a href="https://github.com/THUDM/slime/blob/540ea919e45b8b929198abce008a103be9cfc779/docs/en/advanced/rollout-scheduling.md" target="_blank" rel="noopener">partial rollout</a>。真实系统还要检查采样规则以及训练和推理的数值差异；同一权重、同一输入也不保证两端概率完全相同。本图没有模拟这些差异，完整讨论见 <a href="#doc-landscape">技术版图 §3–5</a>。</p>
   </details>
+  <article class="interactive sys-staleness" aria-labelledby="sys-staleness-title">
+    <div class="prose">
+      <p class="kicker">Lab 04 / 版本差、数据占比与概率比</p>
+      <h2 id="sys-staleness-title">Staleness：这一批数据究竟旧了几次更新？</h2>
+      <aside class="sys-summary"><strong>这一节先记住三个量</strong><p><b>Staleness 是延迟，旧版本数据占比是比例，importance ratio 是概率比。</b>它们可以同时被记录，但不是同一个参数，也不能从一个数直接算出另外两个。</p></aside>
+      <p><strong>Behavior policy</strong> 是实际生成这条数据的策略，记为 μ；<strong>learner policy</strong> 是现在要学习的策略，记为 π。Staleness 描述采集与学习之间的新旧差距。本图用<strong>版本差</strong>计量：<code>lag = learner version − behavior version</code>。例如 π₆ 生成的数据交给 π₈ 使用，lag 就是 2 次更新，不是 2 秒，也不是 2%。真实日志采用什么时刻和版本作参照，必须先说清。</p>
+      <h3 id="sys-offpolicy-title">Off-policy：采集数据的策略，与要学习的策略不同</h3>
+      <p>IMPALA 用 behavior policy μ 的经历学习 target policy π，讨论的正是这种关系。旧版本常使两者不同，但<strong>版本相同也不保证实际采样分布完全相同</strong>：采样规则和数值计算也会影响概率。因此，下面显示的是“lag &gt; 0 的旧版本记录占比”，作为这次教学里容易观察的指标；它不是所有系统通用的 off-policy 数据比例定义。</p>
+    </div>
+    <div class="sys-quantity-grid">
+      <div class="sys-quantity"><strong>Staleness / lag</strong><p>逐条看差了几个版本。单位：<b>次更新</b>。</p><small>本图一个版本对应一次 learner 更新。</small></div>
+      <div class="sys-quantity"><strong>旧版本数据占比</strong><p>数 lag &gt; 0 的记录，再除以集合大小。单位：<b>%</b>。</p><small>过滤前与过滤后，分母不同。</small></div>
+      <div class="sys-quantity"><strong>Importance ratio</strong><p>在同一输入下算 π(a|h) / μ(a|h)。它是<b>概率比</b>。</p><small>需要真实概率；仅有版本号算不出来。</small></div>
+    </div>
+    <div class="prose"><p>这是一批已经完成的教学轨迹，每条只来自一个 behavior version，统计时每条等权，不按 token 数或任务成本加权。默认 learner 是 π₈，允许的 <strong>max staleness</strong> 为 2：lag ≤ 2 才保留。先点“learner 更新一次”，看行为版本不变时，每条数据怎样变旧；再把阈值收紧到 0。最后切换到空队列，看看哪些统计量失去了分母。</p></div>
+    <div class="controls sys-controls">
+      <div class="control"><label for="sys-stale-scenario">这批数据由哪些版本采集？</label><select id="sys-stale-scenario"><option value="mixed">混合：π₈、π₇、π₆、π₄、π₂、π₀</option><option value="same">全部由 π₈ 采集</option><option value="old">全部由 π₇ 或更早版本采集</option><option value="empty">空队列：没有数据</option></select></div>
+      <div class="control"><label for="sys-stale-learner">Learner version <output id="sys-stale-learner-label" for="sys-stale-learner">π₈</output></label><input id="sys-stale-learner" type="range" min="8" max="12" step="1" value="8"><small>只移动比较时的 learner 版本，不改写已经记录的 behavior version。</small></div>
+      <div class="control"><label for="sys-stale-threshold">Max staleness <output id="sys-stale-threshold-label" for="sys-stale-threshold">2 次更新</output></label><input id="sys-stale-threshold" type="range" min="0" max="12" step="1" value="2"><small>本图按 lag ≤ 阈值保留；设为 0，只允许零版本差。</small></div>
+      <div class="control sys-stale-buttons"><button id="sys-stale-advance" type="button">Learner 更新一次 +1</button><button id="sys-stale-reset" type="button">重置这组教学数据</button><small>滑块是在比较假设快照；没有执行真实更新或回滚。</small></div>
+    </div>
+    <div class="sys-stale-metrics" aria-label="Staleness 汇总，数据变化的原因见图后说明">
+      <div><span>保留数量</span><strong id="sys-stale-retained">5 / 8</strong><small id="sys-stale-rejected">排除 3 条</small></div>
+      <div><span>输入集：旧版本占比</span><strong id="sys-stale-input-share">75.0%</strong><small id="sys-stale-input-count">6 / 8 条</small></div>
+      <div><span>保留集：旧版本占比</span><strong id="sys-stale-kept-share">60.0%</strong><small id="sys-stale-kept-count">3 / 5 条</small></div>
+      <div><span>保留集：平均 lag</span><strong id="sys-stale-mean">0.80 次</strong><small id="sys-stale-max">最大 lag = 2 次</small></div>
+    </div>
+    <figure class="figure sys-figure">
+      <div class="sys-legend"><span><i class="sys-key sys-complete"></i>保留</span><span><i class="sys-key sys-discard"></i>超过阈值，排除</span></div>
+      <div class="two-col sys-stale-charts">
+        <div><h3>每条轨迹：从哪个版本，到哪个版本</h3><ol id="sys-stale-rows" class="sys-version-list"></ol></div>
+        <div><h3>Lag 分布：每种延迟有多少条</h3><ul id="sys-stale-histogram" class="sys-lag-histogram"></ul><p class="figure-caption">直条长度表示记录数量，不表示概率差。颜色区分过滤后的去向，文字同时给出输入数和保留数。</p></div>
+      </div>
+      <figcaption class="figure-caption">左边每条长度按 0–12 次更新表示 lag，零 lag 用圆点标记；右边每条的满刻度始终是 8 条记录。把 learner 往前移，数据会变旧；只调过滤阈值，旧数据不会变新，只是部分数据不再被使用。</figcaption>
+    </figure>
+    <div class="takeaway sys-result" id="sys-stale-result" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div class="prose"><p><strong>Lag 不是 KL。</strong> KL 是衡量整个概率分布差异的一种量；一次很小的更新和一次很大的更新，在版本号里都只记作 +1。相同 lag 可以对应不同概率差，因此本图不从版本差推算 KL、importance ratio、学习效果或“安全阈值”。如果保留集为空，保留集的旧版本占比与平均 lag 显示“未定义”，而不是看起来很好的 0；输入集非空时，其占比仍然可以计算。</p><p>这个筛选演示也没有把现成框架简化成一个按钮。AReaL 的 <code>max_head_offpolicyness</code> 文档以 version steps 为单位；slime 的对应调度文档却用当前 serving version 减最老 token version，并明确排序不自动丢弃数据。<strong>本图只是对已完成的单版本轨迹作阈值过滤</strong>，不复现这些框架的任务准入、暂停、排队和 token 级版本处理。跨版本的 partial rollout 仍需回到上一节逐 token 核对。</p></div>
+    <p class="source-note">定义核查于 2026-10-31：<a href="https://github.com/areal-project/AReaL/blob/main/docs/en/algorithms/async.md" target="_blank" rel="noopener">AReaL：Asynchronous RL / Off-Policyness Control</a>、<a href="https://github.com/areal-project/AReaL/blob/main/docs/en/cli_reference.md" target="_blank" rel="noopener">AReaL：InferenceEngine 参数表</a>；behavior / target policy 的区别见 <a href="https://proceedings.mlr.press/v80/espeholt18a/espeholt18a.pdf" target="_blank" rel="noopener">IMPALA §3–4</a>；另一种版本参照与 partial rollout 处理见 <a href="https://thudm.github.io/slime/advanced/rollout-scheduling.html#staleness-and-throughput" target="_blank" rel="noopener">slime：Staleness and throughput</a>。框架网页会更新；上述单位不构成对当前任意配置的运行保证。概率比的条件见 <a href="https://github.com/THUDM/slime/blob/540ea919e45b8b929198abce008a103be9cfc779/docs/en/advanced/policy-mismatch.md" target="_blank" rel="noopener">slime 固定版本的 policy mismatch 推导</a>。</p>
+  </article>
+
+<figure class="source-figure" aria-labelledby="source-areal-title">
+  <div class="figure-heading"><h3 id="source-areal-title">AReaL · 从教学版本差看真实系统</h3><button type="button" data-figure-zoom="source-areal-view" aria-controls="source-areal-view" aria-expanded="false">放大原图</button></div>
+  <div class="figure-scroll" id="source-areal-view" tabindex="0" aria-label="AReaL 原图；放大后可以横向滚动"><img src="assets/areal-2505.24298-fig2.png" width="1397" height="512" alt="AReaL 架构：Rollout Worker 经 Controller 和 Replay Buffer 向 Trainer Worker 发送轨迹，训练端通过 Parameter Service 把新权重送回生成端。图例区分轨迹、参数、提示和中断信号。" loading="lazy"></div>
+  <div class="figure-reading"><p><strong>沿蓝线看 trajectory，沿紫线看 parameter。</strong>轨迹先产生，再进入更新；新参数还要送回 rollout 端。两条路径可以并行，因此 behavior policy 与训练端当前版本会有差距。</p><p><strong>红线解释 partial rollout 的来由。</strong>生成可以中断以装载新权重，一条长回答可能跨版本。图中的 Buffer 在论文该版本里每条数据只用一次；不能只凭名字当成无限重复使用经验的 replay。</p></div>
+  <figcaption class="figure-caption">Fu、Gao、Shen 等，<a href="https://arxiv.org/html/2505.24298v1#S4.F2">AReaL v1，2025-05-30，Figure 2</a> 对应的<a href="https://github.com/areal-project/AReaL/blob/d25f2929b2a1e962e9d366717fbf872ab46a4997/assets/figures/arch.png">官方仓库原图</a>。Copyright 2025-2026 AReaL Team；本仓库图文件按 Apache-2.0 发布，原图未改动。架构图不证明特定速度收益，也没有画出完整 off-policy 处理目标；不能据此认定版本限制已经消除了偏差。</figcaption>
+  <details class="figure-license"><summary>Apache-2.0 许可原文（随离线文件保留）</summary><p class="source-note">这份许可对应官方仓库图文件；不替换 arXiv 论文自身的许可。<a href="https://github.com/areal-project/AReaL/blob/d25f2929b2a1e962e9d366717fbf872ab46a4997/LICENSE">固定版本 LICENSE</a>。</p><pre>@@AREAL_LICENSE@@</pre></details>
+</figure>
+
   <div class="prose"><h2>我们会怎样开始检查一个真实系统</h2><p>先记录一次任务里生成、等待和更新各花多少时间，再决定要加速哪一段。若考虑异步，就把相同任务送入同步和异步流程，记清哪些完成、哪些超时、哪些真正进入了更新，以及它们来自哪个模型版本。然后抽取实际轨迹，核对行动时的输入、旧概率和训练时使用的输入。只有这些关系清楚了，成功率变化才有可能被解释；后续比较再把交互、算力和失败任务都计入成本。</p><p class="source-note">这是根据上述机制提出的检查顺序，不是本次已经完成的训练实验。各框架可以复用哪些实现、还缺哪些验收，见 <a href="#doc-frameworks">训练框架对比</a>。</p></div>
 </section>

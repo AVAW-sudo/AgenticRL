@@ -32,8 +32,46 @@ async function route(id){w.location.hash=id;await wait();assert.equal(d.querySel
   await wait();
   assert.deepEqual(errors,[],'Startup script errors');
   assert.equal(d.querySelectorAll('.library-row').length,8);
+  assert.equal($('sidebar-guides').hidden,false);
+  assert.equal($('sidebar-sources').hidden,true);
+  const beforeDirectorySwitch=d.querySelector('[data-page]:not([hidden])').id;
+  $('nav-sources-button').click();
+  assert.equal($('sidebar-guides').hidden,true);
+  assert.equal($('sidebar-sources').hidden,false);
+  assert.equal($('nav-sources-button').getAttribute('aria-pressed'),'true');
+  assert.equal(d.querySelector('[data-page]:not([hidden])').id,beforeDirectorySwitch,'Directory switch should not navigate away from the current article');
+  const sourceDocs=JSON.parse($('source-manifest').textContent);
+  const sourceLinks=[...d.querySelectorAll('.document-nav a[href^="#doc-"]')];
+  assert.equal(sourceLinks.length,8,'All eight original documents need direct sidebar links');
+  assert.deepEqual(sourceLinks.map(a=>a.hash).sort(),sourceDocs.map(doc=>'#doc-'+doc.id).sort());
+  for(const link of sourceLinks){
+    link.click();await wait();
+    assert.equal($(link.hash.slice(1)).hidden,false);
+    assert.equal(link.getAttribute('aria-current'),'page');
+    assert.equal($('sidebar-sources').hidden,false);
+  }
+  $('nav-guides-button').click();
+  assert.equal($('sidebar-sources').hidden,true);
+  assert.equal($('sidebar-guides').hidden,false);
+  for(const original of d.querySelectorAll('.original-body')){
+    const walker=d.createTreeWalker(original,w.NodeFilter.SHOW_TEXT);let node;
+    while((node=walker.nextNode()))if(!node.parentElement.closest('pre,code')){
+      assert.doesNotMatch(node.textContent,/\*\*[^\n]*\*\*/,'Original prose should render emphasis, not show Markdown delimiters');
+    }
+  }
+  const figureButtons=[...d.querySelectorAll('[data-figure-zoom]')];
+  assert.equal(figureButtons.length,2,'Both official figures should be inspectable at larger size');
+  for(const button of figureButtons){
+    const frame=$(button.dataset.figureZoom);
+    assert.match(frame.querySelector('img').src,/^data:image\//);
+    button.click();assert.equal(frame.classList.contains('is-zoomed'),true);
+    assert.equal(button.getAttribute('aria-expanded'),'true');
+    button.click();assert.equal(frame.classList.contains('is-zoomed'),false);
+  }
   for(const id of [...d.querySelectorAll('[data-page]')].map(p=>p.id))await route(id);
   await route('chapter-start');
+  assert.equal($('nav-guides-button').getAttribute('aria-pressed'),'true');
+  assert.equal($('sidebar-sources').hidden,true);
   assert.equal($('core-step-count').textContent,'1 / 5');
   for(let i=0;i<4;i++)$('core-next').click();
   assert.equal($('core-name').textContent,'report.txt');
@@ -52,6 +90,23 @@ async function route(id){w.location.hash=id;await wait();assert.equal(d.querySel
   assert.ok(parseFloat(asyncUpdates[0].querySelector('.sys-fill').style.width)>0);
   assert.equal(parseFloat(asyncUpdates[1].querySelector('.sys-fill').style.width),0);
   assert.equal(parseFloat($('sys-sync-lanes').querySelector('.sys-fill').style.width),0);
+  assert.equal($('sys-stale-retained').textContent,'5 / 8');
+  assert.equal($('sys-stale-input-share').textContent,'75.0%');
+  assert.equal($('sys-stale-kept-share').textContent,'60.0%');
+  assert.equal($('sys-stale-rows').children.length,8);
+  $('sys-stale-advance').click();
+  assert.equal($('sys-stale-learner').value,'9');
+  assert.equal($('sys-stale-retained').textContent,'4 / 8');
+  assert.equal($('sys-stale-input-share').textContent,'100.0%');
+  set('sys-stale-threshold','0','input');
+  assert.equal($('sys-stale-retained').textContent,'0 / 8');
+  assert.match($('sys-stale-kept-share').textContent,/未定义/);
+  set('sys-stale-scenario','empty');
+  assert.equal($('sys-stale-retained').textContent,'0 / 0');
+  assert.match($('sys-stale-input-share').textContent,/未定义/);
+  assert.match($('sys-stale-mean').textContent,/未定义/);
+  $('sys-stale-reset').click();
+  assert.equal($('sys-stale-retained').textContent,'5 / 8');
   await route('chapter-vision');
   d.querySelector('.skip-link').click();await wait();
   assert.equal($('chapter-vision').hidden,false,'Skip link must keep the current chapter');
@@ -71,6 +126,16 @@ async function route(id){w.location.hash=id;await wait();assert.equal(d.querySel
   assert.deepEqual(screenTitles(),['周四评审','周五评审']);
   set('vis-credit-mode','controlled','input');assert.equal($('vis-credit-fixed-controls').hidden,false);
   assert.deepEqual([...$('vis-credit-comparison').querySelectorAll('.vis-rate-head strong')].map(el=>parseFloat(el.textContent)),[90,80]);
+  const advantageValues=()=>[...$('vis-adv-results').querySelectorAll('dd')].map(el=>Number(el.textContent.replace('−','-')));
+  assert.deepEqual(advantageValues(),[0.6,0.64,-0.04,-0.2]);
+  set('vis-adv-prob-b','20','input');
+  assert.deepEqual(advantageValues(),[0.6,0.4,0.2,-0.2]);
+  assert.equal(parseFloat($('vis-adv-v-marker').style.left),40);
+  assert.equal(parseFloat($('vis-adv-q-marker').style.left),60);
+  set('vis-adv-q-a','100','input');
+  assert.deepEqual(advantageValues(),[1,0.48,0.52,0.2]);
+  $('vis-reset-advantage').click();
+  assert.deepEqual(advantageValues(),[0.6,0.64,-0.04,-0.2]);
   for(const failure of ['unsaved','collateral','duplicate']){
     set('vis-verifier-path',failure);$('vis-run-path').click();
     assert.match($('vis-verifier-status').textContent,/假阳性/);
@@ -134,6 +199,7 @@ async function route(id){w.location.hash=id;await wait();assert.equal(d.querySel
   set('site-search','<img src=x onerror=alert(1)>','input');assert.equal($('search-results').querySelectorAll('img').length,0);
   assert.match($('search-results').textContent,/0 篇/);
   $('menu-toggle').click();assert.equal($('menu-toggle').getAttribute('aria-expanded'),'true');
+  assert.equal(d.activeElement,$('nav-sources-button'),'Mobile menu must focus the visible directory controls');
   d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert.equal($('menu-toggle').getAttribute('aria-expanded'),'false');
   assert.equal(d.activeElement,$('menu-toggle'));
   assert.deepEqual(errors,[],'Unhandled integration errors');

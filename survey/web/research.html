@@ -1,50 +1,58 @@
 <section class="chapter" id="chapter-trends" data-page hidden>
   <header class="res-chapter-head">
     <p class="kicker">近期工作与研究判断</p>
-    <h1>任务失败以后，RL 到底能学到什么</h1>
+    <h1>Agentic RL：近期工作改变了哪些环节</h1>
     <p class="lede">最近这些工作值得注意，是因为它们开始分别处理几种不同的失败：训练记录变了、成功判错了、找错了负责的步骤，或者把预算花在了无效尝试上。分清它们，才知道我们该改哪一处。</p>
     <p class="source-note">资料窗口：2026-07-30 00:00 至 2026-10-30 当次检索时刻，PDT（UTC−7）。本页依据原调研快照编排，未在制作网页时重新检索，也未独立复现论文实验。<a href="#doc-trends">阅读完整原稿、作者及来源账本 →</a></p>
   </header>
 
   <div class="prose">
     <p>先想一个说明性例子：agent 修改一份文件，最后却没有通过检查。我们只给它一个零分，模型可以知道“这次尝试不好”，却不知道是改错了内容、忘了保存，还是检查程序读错了文件。若要用这次失败改进模型，至少要回答三件事：它当时看见了什么，任务到底做对了多少，哪些动作应该被鼓励或减少。</p>
-    <p>这里的 <strong>policy（策略）</strong>是模型根据当前信息选择动作的规则。同一输入下模型可能给几个动作不同概率，RL 更新这些概率。让模型实际执行一次任务并收集数据，叫 <strong>rollout</strong>；留下的观察、动作和结果叫 <strong>trajectory（轨迹）</strong>。另外还有一层执行程序，负责把模型输出交给工具、把工具结果送回来、整理历史并决定何时结束，这层程序通常叫 <strong>harness</strong>。模型和它共同完成任务。</p>
+    <aside class="concept-callout"><span class="concept-name">Policy · rollout · trajectory · harness</span><p><strong>Policy</strong> 是模型根据当前信息选择动作的规则；执行一次任务并收集数据叫 <strong>rollout</strong>；留下的观察、动作和结果叫 <strong>trajectory</strong>。<strong>Harness</strong> 则负责执行工具、返回结果和整理历史。下面沿着这个过程找每篇论文实际改了哪里。</p></aside>
+    <p>同一输入下，policy 可以给几个动作不同概率，RL 更新这些概率。任务能否完成，又同时受 harness 影响：模型想继续查询，执行程序可能已经按步数上限结束任务。因此模型和执行程序要分别记录，不能把整套系统变好都说成模型权重变好了。</p>
     <p>下面十项工作分别改变了这段过程中的不同部分。我们最关心的变化是：<strong>给失败分等级、定位局部错误、给不同步骤不同权重，都已经有直接先例。</strong>因此，“把奖励做得更细”本身还不足以成为我们的研究题。下一步应问：这些细分判断什么时候会错，错误是否真的影响学习，修正它值不值得付出额外成本。这个判断来自所选论文，不是对整个领域发表数量或热度的统计。</p>
   </div>
 
   <div class="res-thread" aria-label="阅读主线：四类变化及其前后关系">
     <article class="stage res-thread-stage">
       <span class="res-step-number" aria-hidden="true">01</span>
-      <h2>模型行动时看的是一份输入，训练时却可能换了另一份</h2>
+      <h2>Rollout–training consistency：行动与训练是否用了同一份输入</h2>
       <p>说明性例子：agent 做到第十轮时，把过去的历史压成摘要，再据此选择下一步。训练器如果把这个动作放回完整历史后计算概率，训练条件就变了。我们原本想学习“只看摘要时的那次选择”，实际算的却是“看过全部历史后，这样选择的概率”。动作文字一样，并不意味着训练样本一样。</p>
       <p>Agent Lightning v1.0 因此保留每次模型请求的真实输入、输出及相互关系。它还检查文本是否被重新切成了不同 token、哪些尝试属于同一个任务，以及长任务会不会因为调用次数多而得到更大训练权重。token 是模型处理文本的基本片段；片段或条件变了，动作概率和训练目标也会跟着变。作者的整套训练方案——通常称为 recipe，包含数据、算法和实现设置——把编码成绩从 41.8% 提高到 56.4%。这支持整套方案有效，不能单独说明每一项接口修复贡献多少。<a href="https://arxiv.org/html/2608.17528v1">论文 §2–3</a></p>
       <p>保存对了，还要看哪些任务实际进入了训练。短任务先完成、长任务仍在跑时，异步系统可以先用短任务更新。在有限训练窗口、持续补任务或丢弃超时任务的设置下，实际任务比例可能因此改变；若固定一批任务全部完成、各用一次，总体比例则不必改变。MiMo 的 Sample Mixer 要维护的就是预定的任务比例。对我们而言，记录原始图片和慢任务去向，是判断训练是否正确的必要条件；每秒收集多少条轨迹，单独回答不了这个问题。<a href="https://arxiv.org/html/2610.11959v1">MiMo §6.3</a></p>
+      <p class="key-point"><strong>动作文字相同，不代表训练条件相同；吞吐提高，也不代表实际学到的任务分布没变。</strong></p>
       <blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>程序跑得更快，可能是同样的任务更早完成，也可能是难而慢的任务被少做了。只有把这两种情况分开，“训练加速”才有明确含义。</p></blockquote>
       <div class="res-work-links"><button type="button" data-res-work="lightning">拆开 Agent Lightning</button><button type="button" data-res-work="mimo">拆开 MiMo</button></div>
     </article>
     <article class="stage res-thread-stage">
       <span class="res-step-number" aria-hidden="true">02</span>
-      <h2>得到高分，是任务完成了，还是工具和评分器变了</h2>
+      <h2>Verifier：高分来自任务改善，还是判定方式变化</h2>
+      <p><strong>Verifier</strong> 是检查任务要求是否满足的程序或模型。它决定哪些结果得到奖励，所以先检查它用了什么证据，再解释分数提高。</p>
       <p>即使记录无误，评分也可能有漏洞。截图里出现了新文件名，不等于文件已经存到正确位置。<strong>judge</strong>通常指用模型阅读截图或轨迹并给出判断；<strong>checker</strong>通常指直接检查文件、数据库或其他状态的程序。二者都可能漏看要求，只是出错方式不同。VERA 从轨迹生成分项评价标准、可执行检查和能回到中间阶段的环境，并先验收再用于训练。它已经把“生成环境、用程序和模型共同检查”做成具体方案，我们需要在此基础上找更明确的缺口。<a href="https://arxiv.org/html/2610.05923v1">VERA §2</a></p>
       <p>还有一种容易误判的进步：完成任务的工具变强了。VideoGen-Agent 训练模型去选择和调用视频工具，并不是同时训练视频生成器本身。它先做 <strong>SFT（监督微调）</strong>，也就是让模型模仿示范轨迹；随后做 RL，根据执行结果调整行为。固定工具时，SFT 到 RL 的成绩从 69.2 到 75.6；接着保持策略不变、换更强工具，成绩又到 86.1。前一段支持这个设置下 RL 有帮助，后一段说明工具本身也能带来很大变化。<a href="https://arxiv.org/html/2609.24997v3">VideoGen-Agent 表3–4</a></p>
       <p>这会直接影响我们的实验：如果想知道动作选择是否学得更好，就先固定工具；如果想知道 agent 是否更会完成任务，就用独立判定检查结果。否则同时换模型、工具和评分器，哪怕总分提高，也无法决定下一步该继续改哪里。</p>
+      <p class="key-point"><strong>把 policy、工具和 verifier 分开固定，才能知道分数变化支持哪一种进步。</strong></p>
       <div class="res-work-links"><button type="button" data-res-work="vera">拆开 VERA</button><button type="button" data-res-work="videogen">查看固定工具对照</button></div>
     </article>
     <article class="stage res-thread-stage">
       <span class="res-step-number" aria-hidden="true">03</span>
-      <h2>知道失败了，和知道哪一步错了，是两件事</h2>
+      <h2>Credit assignment：终局反馈怎样影响前面的动作</h2>
+      <p><strong>Credit assignment</strong> 关心如何根据得到的回报调整前面各个选择。反馈分得更细，可能提供更多信息；也可能只是把一个不可靠判断分摊到更多位置。下面几种方法增加的信息并不相同。</p>
       <p>只给成功 1、失败 0，会把“完全没做对”和“只差最后一步”合成一种反馈。T1 在结束时运行多项断言——例如检查输出是否满足某条明确条件——再按通过数量评分。它还训练一个 <strong>critic</strong>，预测当前历史下继续执行能得到多少回报。实际结果与预测的差别，可以帮助判断这次行动是否好于预期，并把反馈传给前面的动作。注意：critic 在估计，没有给每一步增加真实标签。T1 的“dense verification”仍是终局分级评分，不能读成已经知道每步责任。<a href="https://arxiv.org/html/2609.11042v1">T1 §5</a></p>
       <p>ActObs 则提出更早的一种原因：模型可能学会了模仿工具调用，却没充分学会预测调用后会发生什么。它在 SFT 中也监督轨迹里已有的工具返回，再进行 RL。模型因此多练了“这个动作通常带来什么结果”。这改变的是辅助监督目标；真实运行时观察仍由环境返回，并没有要求模型编造环境，也没有把环境返回当成它自己选择的动作。<a href="https://arxiv.org/html/2609.20715v1">ActObs §2–3</a></p>
       <p>如果问题确实出在局部，Design the Feedback 会从网页应用的错误报告追到可能负责的源码，对这些 token 施加不同训练权重。SCAD 则先把任务分成规划与局部执行，再比较共享规划前缀的后续结果，并引入教师反馈。两条路分别改了“怎样找错误”和“怎样组织任务”。它们都有实验收益，却都不能直接替我们证明：在视觉任务中，被判断为有害的那个动作，换掉后真的会更好。<a href="https://arxiv.org/html/2608.27906v3">诊断反馈 §3–4</a>、<a href="https://arxiv.org/html/2610.03372v3">SCAD §3–4</a></p>
+      <p class="key-point"><strong>Dense verification 可以把终局结果分等级；critic 可以估计未来回报；两者都不自动提供每一步的真实责任标签。</strong></p>
       <blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>如果一个方法声称找到了负责的步骤，就比“这次任务失败了”多作了一个需要验证的判断。若没有增加可靠信息，只是把不确定的解释分得更细，它可能给错误对象更大的惩罚权重。我们应先证明比较依据变好了，再争取训练收益。</p></blockquote>
       <div class="res-work-links"><button type="button" data-res-work="t1">T1</button><button type="button" data-res-work="actobs">ActObs</button><button type="button" data-res-work="feedback">诊断反馈</button><button type="button" data-res-work="scad">SCAD</button></div>
     </article>
     <article class="stage res-thread-stage">
       <span class="res-step-number" aria-hidden="true">04</span>
-      <h2>多一个模型，是否比把钱花在多试几次上更好</h2>
+      <h2>Compute budget：复杂方法能否胜过简单 baseline</h2>
+      <p><strong>Baseline</strong> 是用来比较的已有或简单方案。这里最关键的比较条件是总成本：采样、教师推理、检索和分支续跑都要算进去。只对齐主训练样本数，仍可能给复杂方案更多预算。</p>
       <p>我们也可以训练一个模型，预测“现在继续还有多大机会成功”，据此决定要不要再试。但在投入之前，应看看简单办法能做到多少。Elastic Horizon 统计近期成功任务用了多少步，取其 P90，即 90% 成功轨迹不超过的长度，再平滑并留出余量，调整交互上限。若成功通常较早发生，就减少失败轨迹后面漫长的无效尝试；若成功开始需要更多步，再放宽上限。它不需要先训练一个复杂预测器。<a href="https://arxiv.org/html/2609.07247v1">Elastic Horizon</a></p>
       <p>保存经验也有便宜的选择。GRSE 把经验写成可复用的文本技能，供以后执行时阅读，而不更新模型权重。它比较同题的多次行为，再判断哪些技能值得修改。难点仍然是归因：一次成功里出现过某条建议，并不说明成功是它带来的；坏建议也可能被后面的补救掩盖。<a href="https://arxiv.org/html/2610.27227v1">GRSE</a></p>
-      <p>这两项工作之所以影响我们的选题，是因为它们提供了应该认真比较的简单方法。新预测器要训练、教师要推理、同一状态的不同动作分支要多跑环境。<strong>若把同样的总成本给普通采样、轨迹检索或简单步数控制，它们也能得到相同收益，复杂方法就还没有证明自己更值得用。</strong>我们要比较的是整个方案花掉的预算，不只是主训练用了多少样本。</p>
+      <p>这两项工作之所以影响我们的选题，是因为它们提供了应该认真比较的简单方法。新预测器要训练、教师要推理、同一状态的不同动作分支要多跑环境。我们要比较的是整个方案花掉的预算，不只是主训练用了多少样本。</p>
+      <p class="key-point"><strong>若同成本的普通采样、轨迹检索或步数控制已经达到相同收益，复杂方法还没有证明自己更值得用。</strong></p>
       <div class="res-work-links"><button type="button" data-res-work="elastic">拆开预算控制</button><button type="button" data-res-work="grse">拆开技能经验</button></div>
     </article>
   </div>
@@ -52,7 +60,7 @@
   <section class="interactive res-explorer" id="res-work-explorer" aria-labelledby="res-explorer-title">
     <p class="kicker">逐项阅读方法与证据</p>
     <h2 id="res-explorer-title">它实际改了哪一步？</h2>
-    <p>先选工作，看上方哪几个步骤亮起：这表示它改动了训练过程的哪些部分。再看右侧数字和下方限制，判断实验究竟证明了什么。各论文的任务和指标不同，这些图只用于论文内部比较，不能互相排高低。</p>
+    <p>先选工作，看上方哪几个步骤亮起：这表示它改动了训练过程的哪些部分。再看右侧数字和下方限制，判断实验究竟证明了什么。<strong>各论文的任务和指标不同，这些图只用于论文内部比较，不能互相排高低。</strong></p>
     <div class="controls"><label class="control" for="res-work-select">选择工作 <select id="res-work-select"><option value="lightning">Agent Lightning v1.0 · 真实请求</option><option value="vera">VERA · 环境与 harness</option><option value="mimo">MiMo-V2.6 · 任务供给</option><option value="t1">T1 · 部分完成与 critic</option><option value="actobs">ActObs · 观察监督</option><option value="feedback">Design the Feedback · 诊断权重</option><option value="scad">SCAD · 层级信用</option><option value="elastic">Elastic Horizon · 交互预算</option><option value="grse">GRSE · 文本技能</option><option value="videogen">VideoGen-Agent · 工具策略</option></select></label></div>
     <ol class="res-pipeline" id="res-pipeline" aria-label="方法干预的位置"><li data-res-step="environment">任务与环境</li><li data-res-step="input">观察与请求</li><li data-res-step="action">策略与交互</li><li data-res-step="feedback">反馈与归因</li><li data-res-step="update">更新与复用</li></ol>
     <div id="res-work-detail" aria-live="polite" aria-atomic="true">
@@ -64,7 +72,7 @@
 
   <section class="figure res-timeline-figure" aria-labelledby="res-timeline-title">
     <h2 id="res-timeline-title">发表与修订，分开看</h2>
-    <p class="figure-caption">日期统一为 2026 年 PDT。实心点表示首次 arXiv 提交；空心点表示窗口内修订。选论文名可展开上方证据。修订有新版本，不代表表中所有实验都是那次新增；未做逐版差异归因。</p>
+    <p class="figure-caption">日期统一为 2026 年 PDT。实心点表示首次 arXiv 提交；空心点表示窗口内修订。选论文名可展开上方证据。<strong>出现新版本，不代表表中所有实验都是那次新增。</strong>本次未做逐版差异归因。</p>
     <ol class="res-timeline">
       <li><time datetime="2026-08-18">08.18</time><div><button type="button" data-res-work="lightning">Agent Lightning v1.0</button><p>首投 v1；已有框架的新版本论文。</p></div></li>
       <li><time datetime="2026-08-27">08.27</time><div><button type="button" data-res-work="feedback">Design the Feedback</button><p>首投 v1（UTC 08.28）。</p><p class="res-revision">08.31 v2 → 10.14 v3（UTC 10.15）；阅读 v3，未逐版判定新增实验。</p></div></li>
@@ -82,7 +90,7 @@
 
   <div class="prose">
     <h2>准备第一个实验时，先读哪几篇</h2>
-    <p><strong>先读 Design the Feedback 与 SCAD。</strong>前者让我们看到局部诊断已经做到哪里，后者让我们看到仅仅改变任务组织也可能改善学习；两者都应成为新信用方法的比较对象。再读 Agent Lightning §2 与 T1 §9、附录12，检查我们记录的输入和生成概率是否足以支持训练。若转做成功判定，读 VERA 和 VideoGen 的评价设置；若做经验预测，先用 GRSE 与 Elastic Horizon 设计便宜的基线。MiMo 则留到需要混合大量不同耗时任务时再深入。</p>
+    <p><strong>先读 Design the Feedback 与 SCAD。</strong>前者让我们看到局部诊断已经做到哪里，后者让我们看到仅仅改变任务组织也可能改善学习；两者都应成为新信用方法的比较对象。再读 Agent Lightning §2 与 T1 §9、附录12，检查我们记录的输入和生成概率是否足以支持训练。若转做成功判定，读 VERA 和 VideoGen 的评价设置；若做经验预测，先用 GRSE 与 Elastic Horizon 设计便宜的 baseline。MiMo 则留到需要混合大量不同耗时任务时再深入。</p>
     <blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>读完新论文，不一定应该增加一个方向。有时最有用的收获，是发现自己原先想做的步骤已经有人做了，于是把时间留给它们没有解释清楚的错误。如果更好的历史或一个接口修复已经解决问题，就不必强行保留新算法。</p></blockquote>
     <p>这些工作仍广泛使用已有更新办法。PPO 会用 critic 帮助估计动作相对预期的好坏，并限制一次更新的幅度；GRPO 则从同一道任务的多次尝试中比较相对结果，形成更新信号。本页证据没有说明哪一种已经被普遍替代，也没有证明模型与环境可以无限互相改进。它说明的是：算法使用的数据和反馈是否正确，值得单独检查。下一章把这些检查变成首实验。<a href="#chapter-directions">进入研究选择 →</a></p>
   </div>
@@ -92,19 +100,22 @@
 <section class="chapter" id="chapter-directions" data-page hidden>
   <header class="res-chapter-head">
     <p class="kicker">研究选择 · 从证据进入实验</p>
-    <h1>第一个项目：先查清动作有没有被评价错</h1>
+    <h1>Credit assignment：先查动作有没有被评价错</h1>
     <p class="lede">我建议先花几天检查一个问题：两张画面很相似时，我们会不会把不同处境里的动作放在一起比较，结果鼓励了不该鼓励的行为。问题确实存在、简单办法又不够时，再做新算法。</p>
     <p class="source-note">依据 2026-10-29 候选方向及 10-30 修订、TASTE。所有实验仍是候选设计，尚未运行；交互只组织研究判断，不生成正式工单、不启动训练。<a href="#doc-directions">候选方向全文</a> · <a href="#doc-taste">TASTE 全文</a></p>
   </header>
   <div class="prose">
     <p><strong>调研足以形成偏好，不足以分辨一切真假。</strong>我倾向于先找一种能反复观察到的错误，再设计方法。原因很实际：最终成功率提高，可能因为多试了几次、换了更强的工具，也可能因为模型真的学得更好。只有把这些原因分开，下一次投入才有依据。</p>
-    <p>在 agent RL 中，策略是模型根据可见历史选择动作的规则；模型实际执行一次任务，留下观察、动作和结果，称为一条轨迹。RL 用这些结果调整以后选择动作的概率。<strong>Credit assignment（信用分配）</strong>研究的是，最后的成败该怎样影响前面的动作。<strong>Advantage</strong>是这种学习信号的一种形式：动作相对某个参照有多好，决定它该被鼓励还是抑制。这里最容易混淆的是：能给某一步写入一个分数，并不等于这个分数判断对了责任。</p>
+    <p><strong>Policy（策略）</strong>是模型根据可见历史选择动作的规则；执行一次任务留下的观察、动作和结果，称为一条 <strong>trajectory</strong>。RL 用这些结果调整以后选择动作的概率。</p>
+    <aside class="concept-callout"><span class="concept-name">Credit assignment · advantage</span><p><strong>Credit assignment</strong> 研究回报该怎样影响前面的动作。<strong>Advantage</strong> 是一种相对学习信号：动作的预期回报比对应 baseline 好多少。给某一步写入一个分数，只完成了训练接口；这个分数是否比较对了对象，需要另外检查。</p></aside>
     <p>AgentFly 已有将局部 advantage 写回动作 token（模型输出被切分后的文本片段）的实现，近期论文也能把错误诊断变成不同位置的训练权重。我们可以复用这部分工程，把研究放在更前面：究竟凭什么判断这个动作更好。<a href="https://github.com/Agent-One-Lab/AgentFly/blob/ea275a1a284da6fd808568b8f8469a8f016516bd/src/agentfly/algorithms/gigpo.py">固定版本实现</a>、<a href="https://arxiv.org/html/2608.27906v3">诊断反馈</a></p>
     <blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>过去做过局部奖励，最需要防备的就是把所有失败都看成“奖励还不够细”。如果改善观察或普通多采样已经解决问题，接受那个结果，比继续发明局部权重更有研究价值。</p></blockquote>
-    <h2>两次都点了“保存”，为什么一次成功、一次失败</h2>
+    <h2>Observation aliasing：相似画面掩盖了不同状态</h2>
+    <p><strong>Observation aliasing</strong> 指不同状态给出了相同或难以区分的观察。模型只看眼前输入，可能分不清自己究竟在哪个状态；研究者如果也只按画面配对，就可能把这些状态的动作混在一起评价。</p>
     <p>这是一个说明性例子：两条轨迹里都有相似的“保存”按钮。第一条已填完必填字段，点击后成功；第二条还缺一项，点击后失败。如果只按截图相似度把它们放在一起，就可能把之前进度造成的差别算到当前点击上。我们表面上在比较动作，实际上还同时比较了两个不同状态。</p>
     <p>反过来，同一个状态换了字体和主题，画面看起来不同，合适动作却没变。一个只认图片相似度的方法，可能又把本来可以共享的经验拆开。分得粗，容易混淆；分得细，每组又没有足够尝试来判断动作好坏。这才是值得测的问题。</p>
     <p>MCGPO 已讨论粗状态摘要混淆任务进度，SCAD 已用任务结构改善比较条件，所以“视觉任务需要更细信用”不是空白。我们可以进一步检验：改变观察和历史后，错误比较是否按预期增减；真实运行中是否经常发生；在相同成本下，少用不可靠的局部反馈是否真的提高成功率。三件事都需要实验，不能由这段例子推出来。<a href="https://arxiv.org/html/2610.13755v1">MCGPO</a>、<a href="https://arxiv.org/html/2610.03372v3">SCAD</a></p>
+    <p class="key-point"><strong>先证明 observation aliasing 稳定地扭曲了动作比较，再讨论新的 advantage 估计是否值得训练。</strong></p>
   </div>
 
   <section class="interactive res-decision" id="res-decision-lab" aria-labelledby="res-decision-title">
@@ -125,39 +136,43 @@
     <p class="prose">我仍建议先做 A 的前五天诊断。A 需要 B 的输入记录和 C 的独立成功检查，但这不等于同时启动三条研究线；这些工具先服务于“动作是否被比较错了”这一个问题。D 要同时解决预测、迁移和决策，先保留为独立备选。</p>
     <div class="res-directions-grid">
       <article class="res-direction-card">
-        <p class="kicker">A · 首选研究主线</p><h3>相似观察是否让动作被比较错了</h3>
+        <p class="kicker">A · 首选研究主线</p><h3>Observation aliasing：相似观察是否混淆动作比较</h3>
         <p>先在 Gym-V 的 Sokoban/FrozenLake 视觉游戏里，用 Qwen2.5-VL-7B 和 verl 做固定策略诊断。游戏的内部状态较容易核对，适合先查原因；这不意味着游戏结果能直接代表真实 GUI。每个环境选约 100 个种子和动作前缀——即到当前时刻为止的操作序列——各重放三次，确认能恢复。</p>
         <p>然后只改变模型能看到的信息：给全图、遮住一部分、或仅改颜色字体。前两组检查“缺信息”是否造成错配，第三组检查无关外观是否误导方法。约 400 个前缀，每处试两个动作、各继续四次。后续模型和剩余步数相同，才有机会把成功率差联系到当前动作。2/4 与 3/4 可能只是随机波动，重要样本需要追加独立重复。</p>
         <p><strong>为什么比较三种配对办法：</strong>只看截图，是待检查的粗办法；加入可见历史，测试部署时能否改进；使用内部状态，检查信息完全时问题还剩多少。最后一组是诊断上界，不能把内部状态偷偷交给方法。若只有它有效，我们发现的是信息不足，还没有得到可用算法。</p>
-        <p>若真实采样中确有稳定错误，再比较三种训练：只按最终成败更新；粗糙地给步骤分信用；有足够依据才用局部信用。第一组可用 GRPO：同一任务尝试多次，用组内结果比较来鼓励更好的输出。新增动作分支花掉多少环境预算，普通基线也应拿到多少额外采样机会；否则收益可能只来自多试了几次。</p>
-        <p><strong>什么会让我们停：</strong>错误很少、差异仍无法分辨、加历史已解决，或同成本多采样一样好，都不足以支持新算法。还要区分两个量：<code>Q(a)−Q(b)</code> 比较两个动作；<code>Q(a)−V(h)</code> 比较动作与当前策略的平均表现，才是这里通常说的 advantage。说明性例子：两个动作成功率是 60% 和 70%，平均表现是 40%，则 a 比 b 差，却仍高于平均。不能把前一种负号直接当成后一种负号。</p>
+        <p>若真实采样中确有稳定错误，再比较三种训练：只按最终成败更新；粗糙地给步骤分信用；有足够依据才用局部信用。第一组可用 GRPO：同一任务尝试多次，用组内结果比较来鼓励更好的输出。新增动作分支花掉多少环境预算，普通 baseline 也应拿到多少额外采样机会；否则收益可能只来自多试了几次。</p>
+        <p><strong>什么会让我们停：</strong>错误很少、差异仍无法分辨、加历史已解决，或同成本多采样一样好，都不足以支持新算法。还要区分两个量：<code>Q(a)−Q(b)</code> 比较两个动作；<code>Q(a)−V(h)</code> 比较动作与当前策略的平均表现，才是这里通常说的 advantage。说明性例子：两个动作成功率是 60% 和 70%；若策略还会选择成功率更低的其他动作，平均表现可能只有 40%，则 a 比 b 差，却仍高于平均。不能把前一种负号直接当成后一种负号。</p>
+        <p class="key-point"><strong>核心判据：改善可见历史和同成本多采样都解决不了的稳定错配，才值得发展成新方法。</strong></p>
         <button type="button" data-res-direction="a">从 A 的恢复检查开始 →</button>
       </article>
       <article class="res-direction-card">
-        <p class="kicker">B · 先做最小记录能力</p><h3>训练是否忠实重建了原来的交互</h3>
+        <p class="kicker">B · 先做最小记录能力</p><h3>Training–inference mismatch：训练有没有重建原输入</h3>
         <p>训练时常要重算“模型选择这个动作的概率”。如果生成时看的是旧截图，训练时却重新读取了已变化的图片，算到的就不是原来那个条件。另有两种不同原因：输入没变、权重更新了；或输入和权重都没变，只是计算精度不同。三种情况不能用一句“训推不一致”带过。</p>
         <p>因此先固定权重，记录约 1,000 个动作片段：保存原图和检测内容变化的 hash、图像处理配置、实际 token 与位置、哪些位置参与训练的 mask，以及生成时的 log probability（概率的对数）和权重版本。逐项核对后，才能知道差异来自哪里。只存 hash 无法找回原图。</p>
         <p><strong>为什么同时做人工故障和自然运行：</strong>故意换截图、重复动作或丢返回，可以检查记录工具能否发现问题；但不能说明平时有多常发生。后者必须另采自然轨迹。如果只修到一个数据解析或恢复 bug，就交付修复，不直接推成普遍训练瓶颈。</p>
-        <p>自然问题足够明显，再比较同步、普通有界异步，以及保留原输入并维持任务比例的异步。有界异步指允许数据比当前模型旧一些，但设置明确上限。相同交互量看数据是否用得更好，相同实际时间看系统是否真的省时；两种成绩回答不同问题。</p>
+        <p>自然问题足够明显，再比较同步、普通有界异步，以及保留原输入并维持任务比例的异步。<strong>Staleness</strong> 描述采样权重比当前训练权重落后多少，具体按版本差、更新次数还是其他量计，必须随实现说清楚；有界异步为它设置上限。它不是 off-policy 样本占比：同样都算旧策略数据，落后一个版本和许多个版本仍不同。相同交互量看数据是否用得更好，相同实际时间看系统是否真的省时；两种成绩回答不同问题。</p>
         <p><strong>什么还不能下结论：</strong>1,000 个独立片段零错误，95% 单侧上界仍约 0.3%，所以不能说错误率低于 0.1%；同轨迹片段还可能相关。若只在人为拉长等待后有效，结论也应限于那个调度条件。我们需要真实负载下对学习的影响，才值得把 B 升为主线。</p>
+        <p class="key-point"><strong>核心判据：先分开 input mismatch、权重 staleness 和数值差异，再测各自怎样影响训练。</strong></p>
         <button type="button" data-res-direction="b">从 B 的输入核对开始 →</button>
       </article>
       <article class="res-direction-card">
-        <p class="kicker">C · 先交付可信测试工具</p><h3>“看起来完成”与任务完成是否分离</h3>
+        <p class="kicker">C · 先交付可信测试工具</p><h3>Verification：判定更准，能否选到更多成功</h3>
         <p>说明性例子：文本框里已经出现新内容，但文件没保存。看截图的模型 judge 可能给成功，读取文件的程序 checker 才能发现问题。checker 也只检查写进规则的条件，仍可能漏掉“不能修改其他字段”之类要求，所以它也需要验收。</p>
         <p>先在 AndroidWorld 接一个模拟器，选择保存记录、文件状态、设置状态三类有后台检查的任务，每类约 20 个实例。官方成功与失败例先跑通，再构造成对案例：两份截图看似都完成，一份真的保存、一份没保存。额外人工复查约 20%，并把后台答案与 agent 隔开。这样是在检查它如何判断，而不是给它答案。</p>
         <p><strong>为什么先做选择、后做 RL：</strong>让同一策略产生四次尝试，再让不同验证器选出最好的一次，这叫 best-of-4。比较只看末图、看全轨迹、根据已有标签校正 judge 的系统性误判、全量程序检查、遇到冲突才补查。最后都用独立 checker 评价所选结果。如果评分更可靠却选不出更多成功结果，暂时没有理由花钱做大训练。</p>
         <p>人工反例只能说明错误能发生；还要在未经人为设计的策略轨迹里查发生率。若自然错误也常见，并且计入额外检查后仍能在相同成本下选得更好，才考虑小规模 RL。</p>
         <p><strong>什么会让我们停：</strong>问题只出现在人工集，或现有程序检查已经便宜又够用，就把成果作为回归测试工具。让同一个 judge 更满意，不等于完成更多真实任务；这两件事必须始终分开。</p>
+        <p class="key-point"><strong>核心判据：先让 verifier 在独立检查下、同成本选出更多成功，再考虑 RL。</strong></p>
         <button type="button" data-res-direction="c">从 C 的独立判定开始 →</button>
       </article>
       <article class="res-direction-card">
-        <p class="kicker">D · 独立、高风险的备选</p><h3>过去经验是否真的改善下一步选择</h3>
+        <p class="kicker">D · 独立、高风险的备选</p><h3>Action-value estimation：预测能否改善下一步选择</h3>
         <p>这里想学的不是“这张图该得多少分”，而是“现在选这个动作，之后继续执行，最后有多大机会成功”。这更接近 action-value，也就是动作价值。它依赖谁接着执行、还剩几步、环境是什么版本：同一动作交给新手或熟练策略继续，成功率可能不同。</p>
         <p>先沿用 A 的固定策略和环境，收集约 2,000 个前缀，两个动作各继续四次。用这些有噪声的结果训练轻量 value heads，即读取模型表示并预测成功概率的小网络。用多个头组成 ensemble 可以观察它们是否意见一致，但共同偏差也可能让它们一起判断错。</p>
-        <p><strong>先查概率能不能信：</strong>calibration（校准）问的是，模型给出约 80% 成功概率的一批样本，实际是否约有八成成功。成功概率高和估计可靠是两回事：很熟悉的必败状态也可以被准确预测。还要换未见任务、外观和后续策略，检查旧经验能否继续用。</p>
+        <p><strong>Calibration（校准）：</strong>模型给出约 80% 成功概率的一批样本，实际是否约有八成成功？成功概率高和估计可靠是两回事：很熟悉的必败状态也可以被准确预测。还要换未见任务、外观和后续策略，检查旧经验能否继续用。</p>
         <p><strong>再查它是否帮助行动：</strong>首轮只让预测器选择一个决策点的动作，之后回到原固定策略。这样才与训练标签里的后续策略一致。比较不检索、成功轨迹检索、近邻成功比例、单头和多头预测，再加文本技能与简单步数控制；所有检索、预测和额外尝试都计成本。“重新观察”“重试”也要先采到对应结果，不能用两个普通动作的标签代替。</p>
         <p><strong>什么会让我们停：</strong>概率误差更小，却仍选同一个动作、最终成功率不变，说明预测改善尚未转成决策收益。若检索更便宜且一样好，就接受检索；若一换后续策略就失准，就先研究何时不用预测器，而不是把它每一步都当作奖励。</p>
+        <p class="key-point"><strong>核心判据：calibration 改善必须进一步变成同成本决策收益；更会预测，不自动等于更会行动。</strong></p>
         <button type="button" data-res-direction="d">从 D 的预测条件开始 →</button>
       </article>
     </div>
@@ -165,9 +180,9 @@
   </section>
 
   <div class="prose">
-    <h2>希望别人最后记住我们做清楚了什么</h2>
+    <h2>Credit assignment 的研究贡献：最后要证明哪件事</h2>
     <p><strong>[大胆赌注]</strong> 我希望项目最后能说明：哪些视觉条件让动作被比较错了，以及只在依据充分时使用局部反馈，能否比无条件细分信用更好。前半句是诊断，后半句是训练收益；先证明前半句，才值得投入后半句。保存真实输入、恢复环境和检查结果，都只做这项假设需要的部分。</p>
-    <p>作品应让别人能顺着一次错误看明白：两张相似图背后哪里不同，原方法为什么把动作判断反，补充哪段信息能修正，最后是否真的多完成了任务。用于挑选比较的数据与评价数据分开，新增分支成本也给普通基线使用。这样成功时知道方法帮了什么，失败时也知道哪一项设想没有成立。</p>
+    <p>作品应让别人能顺着一次错误看明白：两张相似图背后哪里不同，原方法为什么把动作判断反，补充哪段信息能修正，最后是否真的多完成了任务。用于挑选比较的数据与评价数据分开，新增分支成本也给普通 baseline 使用。这样成功时知道方法帮了什么，失败时也知道哪一项设想没有成立。</p>
     <p>小环境中成立之后，再选一类真实 GUI，例如 AndroidWorld 中有文件或数据库检查的任务。部署方法只能用真实可见历史、额外观察和正常工具；后台状态仍只评价。若无法恢复同一决策条件，就用经过核对的等价前缀重放或成对任务，并承认能作出的因果判断更有限。</p>
     <blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>把输入、恢复或奖励解析修正确，是值得交付的工程成果。它要支持更广的研究结论，还需说明同类问题在什么条件下反复出现，以及修复相对简单替代办法有什么收益。没有这层证据，就诚实地交付修复，不必给它起一个大名字。</p></blockquote>
     <p>这也能体现“精通 engineering 的 researcher”：看到失败后，既能追到代码，也能说明我们究竟想测什么、哪个对照可以排除另一种原因。最终奖励的方法赢了、更好观察赢了，甚至现有方法已经足够，都应是允许出现的结果。保持研究问题清楚，比坚持第一天想到的方法更重要。<a href="#doc-taste">继续读 TASTE 的完整取舍 →</a></p>

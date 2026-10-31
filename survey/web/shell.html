@@ -10,23 +10,37 @@
 <a class="skip-link" href="#main">跳到正文</a>
 <aside class="sidebar" id="sidebar">
   <a class="brand" href="#chapter-start"><span class="brand-mark" aria-hidden="true">a<span>→</span>r</span><span>Agentic RL<small>研究读本 · 2026.10</small></span></a>
-  <div class="side-label">沿着问题读</div>
-  <nav class="chapter-nav" aria-label="图解章节">
-    <a href="#chapter-start"><span>01</span>执行任务与训练模型</a>
-    <a href="#chapter-systems"><span>02</span>训练为什么慢，异步改变什么</a>
-    <a href="#chapter-vision"><span>03</span>截图、动作与实际结果</a>
-    <a href="#chapter-frameworks"><span>04</span>训练框架的代码怎样读</a>
-    <a href="#chapter-trends"><span>05</span>近三个月，什么在改变</a>
-    <a href="#chapter-directions"><span>06</span>我们该从哪个问题开始</a>
-    <a href="#chapter-essence"><span>07</span>经典问题与未来判断</a>
+  <div class="nav-mode" role="group" aria-label="选择要浏览的目录">
+    <button id="nav-guides-button" class="nav-mode-button" type="button" aria-pressed="true" aria-controls="sidebar-guides" data-nav-mode="guides">交互导读</button>
+    <button id="nav-sources-button" class="nav-mode-button" type="button" aria-pressed="false" aria-controls="sidebar-sources" data-nav-mode="sources">完整原文</button>
+  </div>
+  <div id="sidebar-guides">
+  <p class="nav-hint">七章图解，沿着问题理解机制</p>
+  <nav class="chapter-nav" aria-label="交互导读目录">
+    <a href="#chapter-start"><span>01</span>执行与学习</a>
+    <a href="#chapter-systems"><span>02</span>异步与 Staleness</a>
+    <a href="#chapter-vision"><span>03</span>观察、动作与评分</a>
+    <a href="#chapter-frameworks"><span>04</span>训练框架与代码</a>
+    <a href="#chapter-trends"><span>05</span>近期工作与趋势</a>
+    <a href="#chapter-directions"><span>06</span>候选方向与首实验</a>
+    <a href="#chapter-essence"><span>07</span>本质与未来</a>
   </nav>
-  <div class="side-label">保留完整论证</div>
+  </div>
+  <div id="sidebar-sources" hidden>
+  <p class="nav-hint">八篇全文，保留论证与出处</p>
   <nav class="document-nav" aria-label="原文资料">
-    <a href="#library">八篇原文与来源</a>
-    <a href="#doc-taste">TASTE · 我愿意押注什么</a>
-    <a href="#doc-essence">本质与演进 · 完整正文</a>
+    <a href="#doc-landscape">技术版图</a>
+    <a href="#doc-multimodal">多模态难点与进展</a>
+    <a href="#doc-frameworks">训练框架对比</a>
+    <a href="#doc-projects">开源项目代码调研</a>
+    <a href="#doc-trends">近期工作与趋势</a>
+    <a href="#doc-directions">候选研究方向</a>
+    <a href="#doc-taste">TASTE · 研究取舍</a>
+    <a href="#doc-essence">本质与演进</a>
+    <a href="#library" class="library-home">原文与来源总览 ↗</a>
   </nav>
-  <p class="sidebar-note">演示用于理解机制。<br>证据、判断与设想分别标明。<br>资料快照截至 2026-10-30。</p>
+  </div>
+  <p class="sidebar-note">教学演示与论文结果分开标注。<br>调研快照：2026-10-30。</p>
 </aside>
 <div class="workspace">
   <header class="topbar">

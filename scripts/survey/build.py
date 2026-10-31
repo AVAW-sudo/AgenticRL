@@ -12,6 +12,7 @@ import json
 import re
 
 from markdown_it import MarkdownIt
+from assets import inline_images
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / 'survey' / 'web'
@@ -101,12 +102,13 @@ def build():
     replacements = {'@@CSS@@': css, '@@MODULES@@': modules,
                     '@@DOCUMENTS@@': '\n'.join(x[0] for x in rendered),
                     '@@DATA@@': data, '@@SCRIPTS@@': scripts,
-                    '@@APP@@': (WEB / 'app.js').read_text()}
+                    '@@APP@@': (WEB / 'app.js').read_text(),
+                    '@@AREAL_LICENSE@@': html.escape((WEB / 'assets/AReaL-LICENSE.txt').read_text())}
     for key, value in replacements.items():
         template = template.replace(key, value)
     if re.search(r'@@[A-Z]+@@', template):
         raise ValueError('Unresolved template marker')
-    return template
+    return inline_images(template, WEB)
 
 
 def main():

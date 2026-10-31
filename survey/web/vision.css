@@ -78,6 +78,22 @@
 #chapter-vision .vis-trace { padding-left: 1.4rem; line-height: 1.75; }
 #chapter-vision .vis-trace li { margin-bottom: .5rem; }
 #chapter-vision .vis-closing { display: block; margin-block: 3rem; font-size: 1rem; color: inherit; }
+#chapter-vision .vis-adv-stage { margin-top: 1.2rem; padding: 1rem; border: 1px solid var(--vis-line); border-radius: 10px; background: #fff; min-width: 0; }
+#chapter-vision .vis-adv-stage h4 { margin-top: 0; line-height: 1.6; }
+#chapter-vision .vis-adv-mixture { display: flex; width: 100%; height: 18px; overflow: hidden; border-radius: 4px; background: #e6eeeb; }
+#chapter-vision .vis-adv-mixture > span { min-width: 0; }
+#chapter-vision .vis-adv-mix-a { background: #286d64; }
+#chapter-vision .vis-adv-mix-b { background: #6a778f; }
+#chapter-vision .vis-adv-mix-c { background: #b89964; }
+#chapter-vision .vis-adv-formula { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#chapter-vision .vis-adv-axis { position: relative; height: 8px; margin: 1.75rem .5rem .9rem; background: #dfeae6; border-radius: 4px; }
+#chapter-vision .vis-adv-q-marker { position: absolute; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; background: #17665e; box-shadow: 0 0 0 1px #17665e; z-index: 1; }
+#chapter-vision .vis-adv-v-marker { position: absolute; top: -9px; width: 3px; height: 26px; transform: translateX(-50%); background: #8b4c17; z-index: 2; }
+#chapter-vision .vis-adv-axis-scale { display: flex; justify-content: space-between; gap: .5rem; font-size: .8rem; color: var(--vis-muted); }
+#chapter-vision .vis-adv-results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin: 1rem 0 0; }
+#chapter-vision .vis-adv-results > div { min-width: 0; padding: .8rem; background: var(--vis-paper); border: 1px solid var(--vis-line); border-radius: 8px; }
+#chapter-vision .vis-adv-results dt { font-size: .84rem; line-height: 1.6; overflow-wrap: anywhere; }
+#chapter-vision .vis-adv-results dd { margin: .35rem 0 0; font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 @media (max-width: 620px) {
   #chapter-vision .vis-world-grid, #chapter-vision .vis-verifier-grid, #chapter-vision .vis-range-grid, #chapter-vision .vis-checkers { grid-template-columns: minmax(0, 1fr); }
   #chapter-vision .vis-world { padding: .8rem; }
@@ -90,4 +106,5 @@
   #chapter-vision .vis-fiction { margin-left: 0; display: block; }
   #chapter-vision .vis-table { font-size: .72rem; }
   #chapter-vision .vis-table th, #chapter-vision .vis-table td { padding-inline: .2rem; }
+  #chapter-vision .vis-adv-results { grid-template-columns: minmax(0, 1fr); }
 }

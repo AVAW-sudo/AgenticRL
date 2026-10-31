@@ -69,6 +69,22 @@
     throw new Error('Unknown vision credit mode: ' + mode);
   }
 
+  // Only the current action mixture rho changes; continuation stays fixed.
+  // Terminal reward is binary, with no discount or intermediate cost.
+  function advantageComparison(options) {
+    var qA = Number(options.qA);
+    var probabilityB = Number(options.probabilityB);
+    if (!Number.isFinite(qA) || qA < 0 || qA > 100 || !Number.isFinite(probabilityB) || probabilityB < 0 || probabilityB > 80) {
+      throw new RangeError('Advantage input out of range');
+    }
+    var values = { a: qA / 100, b: 0.8, c: 0.2 };
+    var policy = { a: 0.2, b: probabilityB / 100, c: (80 - probabilityB) / 100 };
+    var baseline = Object.keys(policy).reduce(function (sum, key) { return sum + policy[key] * values[key]; }, 0);
+    var advantage = {};
+    Object.keys(values).forEach(function (key) { advantage[key] = values[key] - baseline; });
+    return { values: values, policy: policy, baseline: baseline, advantage: advantage, differenceAB: values.a - values.b };
+  }
+
   function initialVerifier() {
     return { draft: ORIGINAL, draftTag: ORIGINAL_TAG, stored: ORIGINAL, storedTag: ORIGINAL_TAG, notifications: 0, trace: [] };
   }
@@ -132,6 +148,7 @@
     worldStep: worldStep,
     modelObservation: modelObservation,
     creditComparison: creditComparison,
+    advantageComparison: advantageComparison,
     initialVerifier: initialVerifier,
     verifierStep: verifierStep,
     verifierPath: verifierPath,
@@ -208,6 +225,33 @@
       find('vis-credit-status').textContent = ranking + ' ' + interpretation + ' 数字来自预设概率表，不是用真实样本估计的实验结果。';
     }
 
+    function renderAdvantage() {
+      var qA = Number(find('vis-adv-q-a').value);
+      var probabilityB = Number(find('vis-adv-prob-b').value);
+      var result = advantageComparison({ qA: qA, probabilityB: probabilityB });
+      var number = function (value) { return (Math.abs(value) < 1e-10 ? 0 : value).toFixed(2); };
+      var signed = function (value) { return (value > 1e-10 ? '+' : '') + number(value); };
+      find('vis-adv-q-a-output').textContent = number(result.values.a);
+      find('vis-adv-prob-b-output').textContent = probabilityB + '%';
+      find('vis-adv-q-a').setAttribute('aria-valuetext', 'Q 为 ' + number(result.values.a));
+      find('vis-adv-prob-b').setAttribute('aria-valuetext', '当前选择 b 的比例为 ' + probabilityB + '%');
+      find('vis-adv-mixture-label').textContent = '当前动作分布 ρ：a 占 20%，b 占 ' + probabilityB + '%，c 占 ' + (80 - probabilityB) + '%。后续 π_follow 固定。';
+      find('vis-adv-mixture').innerHTML = ['a', 'b', 'c'].map(function (key) {
+        return '<span class="vis-adv-mix-' + key + '" style="width:' + (result.policy[key] * 100) + '%"></span>';
+      }).join('');
+      find('vis-adv-formula').textContent = 'Vρ = 0.20 × ' + number(result.values.a) + ' + ' + number(result.policy.b) + ' × 0.80 + ' + number(result.policy.c) + ' × 0.20 = ' + number(result.baseline);
+      find('vis-adv-q-marker').style.left = (result.values.a * 100) + '%';
+      find('vis-adv-v-marker').style.left = (result.baseline * 100) + '%';
+      find('vis-adv-results').innerHTML = facts([
+        ['Q(a) · 固定后续下的预期回报', number(result.values.a)],
+        ['Vρ · 当前动作分布的 baseline', number(result.baseline)],
+        ['Aρ(a) = Q(a) − Vρ', signed(result.advantage.a)],
+        ['两动作之差 · Q(a) − Q(b)', signed(result.differenceAB)]
+      ]);
+      var relation = Math.abs(result.advantage.a) < 1e-10 ? '等于' : result.advantage.a > 0 ? '高于' : '低于';
+      find('vis-advantage-status').textContent = 'a 的预期回报为 ' + number(result.values.a) + '，' + relation + '当前 baseline ' + number(result.baseline) + '，所以 Aρ(a) = ' + signed(result.advantage.a) + '。a 与 b 的 Q 差是 ' + signed(result.differenceAB) + '。只拖动 ρ(b) 会改变 baseline，不改变这两个动作的 Q 差；若也拖动 Q(a)，两种比较都可能改变。这里的相对差值不是某次失败的因果责任，也不是训练器的实际梯度。';
+    }
+
     function renderVerifier() {
       var enabled = {};
       page.querySelectorAll('[data-vis-check]').forEach(function (input) { enabled[input.dataset.visCheck] = input.checked; });
@@ -222,7 +266,7 @@
       var truthDetails = evaluation.truth ? '标题已保存，标签未变，通知恰好发了 1 次。' : evaluation.missing.map(function (key) { return missingNames[key]; }).join('；') + '。';
       var rewardDetails = evaluation.reward === null ? '没有开启检查，本例不定义此时的奖励。' : '奖励只看你开启的 ' + evaluation.count + ' 项检查，' + (evaluation.reward === 1 ? '这些检查都通过了。' : '其中至少一项没通过。');
       find('vis-verifier-scores').innerHTML = '<div class="vis-score" data-tone="' + (evaluation.reward === 1 ? 'good' : 'neutral') + '"><span>检查器给出的 reward</span><strong>' + (evaluation.reward === null ? '未定义' : evaluation.reward) + '</strong><p>' + escape(rewardDetails) + '</p></div><div class="vis-score" data-tone="' + (evaluation.truth ? 'good' : 'bad') + '"><span>是否完成全部任务要求</span><strong>' + (evaluation.truth ? '完成' : '未完成') + '</strong><p>' + escape(truthDetails) + '</p></div>';
-      var conclusion = evaluation.reward === null ? '还没有指定按什么检查来评分。开启至少一项，才能比较奖励与任务完成情况。' : evaluation.reward === 1 && !evaluation.truth ? '检查器给了 1，但任务没有完成。这叫假阳性：开启的检查都通过了，却漏掉了右侧列出的任务要求。把相应检查打开，环境不变，奖励就会改变。' : evaluation.reward === 0 && evaluation.truth ? '检查器给了 0，但三项任务要求都已满足。这叫假阴性：检查所用的证据没有正确反映任务是否完成。' : evaluation.truth ? '这次奖励为 1，三项任务要求也都满足了。这只能说明当前这组操作通过了本例要求，不能保证检查器能发现其他所有错误。' : '这次奖励为 0，任务也确实没有完成。至少有一项已开启的检查发现了问题；其余遗漏仍要对照右侧要求检查。';
+      var conclusion = evaluation.reward === null ? '还没有指定按什么检查来评分。开启至少一项，才能比较奖励与任务完成情况。' : evaluation.reward === 1 && !evaluation.truth ? 'False positive（假阳性）：检查器给了 1，但任务没有完成。开启的检查都通过了，却漏掉了右侧列出的任务要求。把相应检查打开，环境不变，reward 就会改变。' : evaluation.reward === 0 && evaluation.truth ? 'False negative（假阴性）：检查器给了 0，但三项任务要求都已满足。检查所用的证据没有正确反映任务是否完成。' : evaluation.truth ? '这次 reward 为 1，三项任务要求也都满足了。这只能说明当前这组操作通过了本例要求，不能保证 verifier 能发现其他所有错误。' : '这次 reward 为 0，任务也确实没有完成。至少有一项已开启的检查发现了问题；其余遗漏仍要对照右侧要求检查。';
       find('vis-verifier-status').textContent = conclusion;
       find('vis-verifier-trace').innerHTML = verifier.trace.length ? verifier.trace.map(function (event) {
         return '<li><strong>' + escape(event.label) + '</strong>。此时画面标题是“' + escape(event.draft) + '”，后台标题是“' + escape(event.stored) + '”，后台标签是“' + escape(event.storedTag) + '”，累计发出 ' + event.notifications + ' 次通知。</li>';
@@ -254,12 +298,19 @@
       Object.keys(defaults).forEach(function (id) { find(id).value = defaults[id]; });
       renderCredit();
     });
+    ['vis-adv-q-a', 'vis-adv-prob-b'].forEach(function (id) { find(id).addEventListener('input', renderAdvantage); });
+    find('vis-reset-advantage').addEventListener('click', function () {
+      find('vis-adv-q-a').value = '60';
+      find('vis-adv-prob-b').value = '60';
+      renderAdvantage();
+    });
     find('vis-run-path').addEventListener('click', function () { verifier = verifierPath(find('vis-verifier-path').value); renderVerifier(); });
     find('vis-reset-verifier').addEventListener('click', function () { verifier = initialVerifier(); renderVerifier(); });
     page.querySelectorAll('[data-vis-verifier-action]').forEach(function (button) { button.addEventListener('click', function () { verifier = verifierStep(verifier, button.dataset.visVerifierAction); renderVerifier(); }); });
     page.querySelectorAll('[data-vis-check]').forEach(function (input) { input.addEventListener('change', renderVerifier); });
     renderWorlds();
     renderCredit();
+    renderAdvantage();
     renderVerifier();
   };
 }());

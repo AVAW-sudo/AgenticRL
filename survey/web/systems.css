@@ -58,3 +58,46 @@
 @media (prefers-reduced-motion: reduce) { #chapter-systems * { scroll-behavior: auto; } }
 
 #chapter-systems .sys-mini-axis { margin-top: .4rem; font-size: .88rem; }
+
+/* Concept anchors and the version-lag lab share the chapter's local palette. */
+#chapter-systems .sys-chapter-nav { display: flex; flex-wrap: wrap; gap: .55rem; margin: 1.5rem 0 2rem; }
+#chapter-systems .sys-chapter-nav a { padding: .6rem .8rem; border: 1px solid #a8bcb0; border-radius: .4rem; background: #edf3ee; color: #174d42; text-decoration: none; line-height: 1.5; }
+#chapter-systems .sys-chapter-nav a:focus-visible, #chapter-systems button:focus-visible { outline: 3px solid #cd8b2e; outline-offset: 3px; }
+#chapter-systems .sys-summary { border-left: 5px solid var(--sys-blue); background: #edf2fc; padding: 1rem 1.15rem; margin: 1.25rem 0; border-radius: 0 .5rem .5rem 0; }
+#chapter-systems .sys-summary > strong { display: block; color: #274a8a; font-size: 1rem; margin-bottom: .4rem; }
+#chapter-systems .sys-summary p { margin: 0; line-height: 1.85; }
+#chapter-systems .sys-summary b { color: #243f67; }
+#chapter-systems .sys-quantity-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .8rem; margin: 1.3rem 0; }
+#chapter-systems .sys-quantity { padding: 1rem; border: 1px solid #b6c8d9; border-top: 4px solid var(--sys-blue); border-radius: .5rem; background: #f3f6fb; }
+#chapter-systems .sys-quantity strong { display: block; font-size: 1.05rem; color: #254c88; }
+#chapter-systems .sys-quantity p { line-height: 1.8; margin: .7rem 0; }
+#chapter-systems .sys-quantity small { font-size: .92rem; color: #4e5f68; line-height: 1.7; }
+#chapter-systems .sys-stale-buttons { display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: .6rem; }
+#chapter-systems .sys-stale-buttons button { min-height: 44px; padding: .65rem .8rem; border: 1px solid #3157a5; border-radius: .4rem; font: inherit; color: #24457f; background: #f0f4fc; cursor: pointer; }
+#chapter-systems .sys-stale-buttons button:disabled { cursor: default; color: #66727b; border-color: #c2cbd1; background: #edf0f1; }
+#chapter-systems .sys-stale-buttons small { flex-basis: 100%; }
+#chapter-systems .sys-stale-metrics { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: .7rem; margin: 1.5rem 0; }
+#chapter-systems .sys-stale-metrics > div { padding: 1rem; border: 1px solid #c1d1c7; border-radius: .5rem; background: #edf4ee; min-width: 0; }
+#chapter-systems .sys-stale-metrics span { display: block; font-size: .95rem; line-height: 1.6; }
+#chapter-systems .sys-stale-metrics strong { display: block; font-size: 1.6rem; line-height: 1.5; color: #155e55; margin: .35rem 0; font-variant-numeric: tabular-nums; }
+#chapter-systems .sys-stale-metrics small { display: block; font-size: .9rem; line-height: 1.65; color: #4b6056; }
+#chapter-systems .sys-stale-charts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.5rem; }
+#chapter-systems .sys-stale-charts h3 { font-size: 1.05rem; line-height: 1.7; margin-top: .5rem; }
+#chapter-systems .sys-version-list, #chapter-systems .sys-lag-histogram { list-style: none; padding: 0; margin: .8rem 0; }
+#chapter-systems .sys-version-row { padding: .85rem 0; border-bottom: 1px solid #d9e1d8; }
+#chapter-systems .sys-version-heading { display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: baseline; line-height: 1.7; }
+#chapter-systems .sys-version-heading > strong { font-size: 1.05rem; }
+#chapter-systems .sys-version-heading > span { font-size: .94rem; font-variant-numeric: tabular-nums; }
+#chapter-systems .sys-lag-track { background: #e5eae4; height: .65rem; margin: .5rem 0; border-radius: 4px; }
+#chapter-systems .sys-lag-track > span { display: block; height: 100%; border-radius: 4px; }
+#chapter-systems .sys-lag-track .sys-lag-zero { border-radius: 50%; }
+#chapter-systems .sys-version-status { margin: .3rem 0 0; font-size: .94rem; line-height: 1.7; color: #31584d; }
+#chapter-systems .sys-version-rejected .sys-version-status { color: #843d3d; }
+#chapter-systems .sys-lag-bin { padding: .8rem 0; }
+#chapter-systems .sys-hist-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .3rem; font-size: .94rem; line-height: 1.7; }
+#chapter-systems .sys-hist-track { display: flex; height: 1.2rem; margin-top: .45rem; background: #edf0eb; border-radius: 3px; overflow: hidden; }
+#chapter-systems .sys-hist-track > span { height: 100%; }
+#chapter-systems .sys-empty { padding: 1rem; border: 1px dashed #8eaaa0; border-radius: .4rem; line-height: 1.85; background: #f3f6f2; color: #475c52; }
+@media (max-width: 1000px) { #chapter-systems .sys-stale-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+@media (max-width: 700px) { #chapter-systems .sys-quantity-grid, #chapter-systems .sys-stale-charts { grid-template-columns: 1fr; } }
+@media (max-width: 430px) { #chapter-systems .sys-stale-metrics { grid-template-columns: 1fr; } }

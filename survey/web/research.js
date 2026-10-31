@@ -55,7 +55,7 @@
     ],
     "method": "如果一个任务的评分本来就不可靠，多采集它只会得到更多不可靠标签。VERA 从已有轨迹生成分项评价标准（rubric）、程序检查和可回到中间阶段的隔离环境（sandbox），经过模型 judge 与检查验收，才放入 9,000+ 环境库。这里 judge 是读材料作判断的模型，程序检查则直接测试指定条件。",
     "change": "接下来分开改两个东西：训练模型权重时，不改执行程序 harness；编辑 harness 中的文本技能时，不改模型。新版本要通过开发集上的接受条件才继续使用。这样即使系统变好，也较容易知道这一轮改动发生在哪里；但通过开发集仍不能证明诊断出了唯一的失败原因。",
-    "scope": "9B 系统在 AutoCoWork 的 Overall 得分为 31.0，最强基线为 20.7；在 AutoMed 为 69.1 对 56.1，分别相差 10.3 和 13.0 分。Overall 是该测试自己的组合指标，不是所有任务都能通用的成功率。",
+    "scope": "9B 系统在 AutoCoWork 的 Overall 得分为 31.0，最强 baseline 为 20.7；在 AutoMed 为 69.1 对 56.1，分别相差 10.3 和 13.0 分。Overall 是该测试自己的组合指标，不是所有任务都能通用的成功率。",
     "limit": "部分昂贵工具由 LLM 代为模拟，所以环境通过检查，不等于完全重现真实工具的成本与行为。最后成绩也包含编辑后的 harness，不能把全部差值说成模型权重或奖励设计的单独贡献。",
     "impact": "“生成环境，再加程序检查和模型判断”已经有直接先例。C 更值得问的是：画面与后台结果冲突时，现有检查漏掉什么；少量补查能否在相同成本下选出更多真正成功的尝试。",
     "chart": {
@@ -65,7 +65,7 @@
           "title": "AutoCoWork Overall · 轴 0–100",
           "rows": [
             [
-              "最强基线",
+              "最强 baseline",
               20.7,
               "20.7"
             ],
@@ -80,7 +80,7 @@
           "title": "AutoMed · 轴 0–100",
           "rows": [
             [
-              "最强基线",
+              "最强 baseline",
               56.1,
               "56.1"
             ],
@@ -110,8 +110,8 @@
       "update"
     ],
     "method": "说明性例子：代码任务一分钟完成，视觉操作十分钟完成。若持续补入任务，并把先返回的数据立即用于更新，有限时间内可能主要学到短任务；若还丢弃超时任务，慢任务会被进一步减少。但固定一批任务全部完成、各用一次时，总体比例不必改变。MiMo 的 Sample Mixer 根据各类任务的完成时间、接受率和缺额调整供给，维护原来想训练的比例。",
-    "change": "系统还使用 partial rollout：没完成的任务先保留，之后续跑，而不是每次更新都等待全部任务结束。任务跨过参数更新时，数据可能来自较旧的策略，所以训练端记录它相对当前权重有多旧。维护计算资源的利用率和维护训练内容，是两个同时要做的工作。",
-    "scope": "报告配置每步 1,568 个 prompt，也就是输入任务；每个任务采 16 条轨迹，共 25,088 条，约 25K。每步总计 2.7–3.7B tokens，允许的数据陈旧度配置为 4。这些数量解释了作者为什么要处理复杂的任务供给。",
+    "change": "Partial rollout 指先保留未完成的尝试、稍后续跑，因此每次更新不必等待全部任务结束。任务跨过参数更新时，数据可能来自较旧的策略，所以训练端记录 staleness，即它相对当前训练权重落后多少。Staleness 与 off-policy 样本占比是不同量：前者度量旧到什么程度，后者计数有多少数据来自不同策略。维护计算资源的利用率和维护训练内容，是两个同时要做的工作。",
+    "scope": "报告配置每步 1,568 个 prompt，也就是输入任务；每个任务采 16 条轨迹，共 25,088 条，约 25K。每步总计 2.7–3.7B tokens，允许的 staleness 配置为 4。这些数量解释了作者为什么要处理复杂的任务供给。",
     "limit": "报告同时处理评分器、MoE 路由和训推数值差异。MoE 会在多个专家子网络之间分配计算，路由也会影响运行结果。因此最终成绩不能归给一个调度技巧；这些规模更不是我们小实验的资源承诺。",
     "impact": "不必先复现这个规模。B 可以固定两类耗时不同的任务及其比例，比较谁先完成谁先训练，与按配额补齐两类任务。再看达到同一成功率用了多久、慢任务有没有退步；只看每秒轨迹数，会漏掉训练题目变化。",
     "chart": {
@@ -130,7 +130,7 @@
           "2.7–3.7B"
         ],
         [
-          "陈旧度配置",
+          "Staleness 配置",
           "4"
         ]
       ],
@@ -428,9 +428,62 @@
   }
 };
 
+  const workConcepts = {
+    lightning: {
+      name: 'Model request · 训练时还原真实请求',
+      definition: '一次 model request 包含模型当时实际读取的输入。保留这份请求，才能在训练时对同一条件下的动作重新计算概率；事后重新拼接聊天历史可能改变这个条件。',
+      point: '整套 recipe 的增益支持系统有效，不单独证明每项接口修复贡献多少。'
+    },
+    vera: {
+      name: 'Rubric · checker · sandbox',
+      definition: 'Rubric 列出逐项要求，checker 运行指定检查，sandbox 提供隔离的执行环境。三者分别回答查什么、怎么查、在哪里执行；存在这些部件，还要验收它们是否一致。',
+      point: '环境通过检查与真实工具完全等价，是两种不同主张。'
+    },
+    mimo: {
+      name: 'Sample Mixer · 保持任务分布',
+      definition: 'Sample Mixer 根据各类任务的完成情况调整供给，避免在有限时间里只训练先返回的任务。它处理训练题目比例，和旧数据程度 staleness 是两个问题。',
+      point: '吞吐更高时，仍要核对慢任务是否得到原定训练份额。'
+    },
+    t1: {
+      name: 'Dense verification 与 critic',
+      definition: 'T1 的 dense verification 在终局按多项断言给部分分数；critic 则预测当前历史后的未来回报。评分分得更细与更早预测到回报，不等于每步都获得真实责任标签。',
+      point: '终局分级、价值估计和训练稳定化同时改变，不能只凭总增益挑出其中一个原因。'
+    },
+    actobs: {
+      name: 'Observation supervision · 学习动作后果',
+      definition: 'ActObs 在 SFT 中要求模型预测已有轨迹里的工具返回。它增加对动作后果的监督；实际执行时，观察仍由工具提供。',
+      point: '把 observation 用作 SFT 标签，不意味着它是 agent 的动作、可以直接对它做策略梯度。'
+    },
+    feedback: {
+      name: 'Diagnostic feedback · 从错误追到输出位置',
+      definition: 'Diagnostic feedback 先检查失败类型，再把可能负责的源码位置变成训练权重。它比终局零分多作了一个判断：哪些输出应当承担更多反馈。',
+      point: '整体训练收益支持方法有用，但定位合理并不自动证明已验证局部因果责任。'
+    },
+    scad: {
+      name: 'Hierarchical credit · 先规划，再局部执行',
+      definition: 'SCAD 分开规划与执行，再利用共享规划前缀组织比较。结构、上下文和教师反馈一起改变，因此更清楚的任务分解也可能贡献收益。',
+      point: '共享规划前缀改善了比较组织，却没有直接提供每个动作的反事实真值。'
+    },
+    elastic: {
+      name: 'Horizon · 允许多少步交互',
+      definition: 'Horizon 是任务允许继续交互的步数范围。Elastic Horizon 用近期成功轨迹的长度来调上限，减少无效续跑，同时为较长成功留出余量。',
+      point: '成功长度的 P90 是预算控制信号，不是超过这个长度就必然无用的证明。'
+    },
+    grse: {
+      name: 'Textual skills · 以文本保存经验',
+      definition: '这里的 skill 是以后执行时可以读取的文本经验。修改 skill 库会改变可用指引，但不更新模型权重；也仍要判断哪条指引真的帮助了成功。',
+      point: '文本经验是应当认真比较的 baseline，复杂价值模型必须证明额外决策收益。'
+    },
+    videogen: {
+      name: 'Tool policy · 学习选择与调用工具',
+      definition: 'Tool policy 决定调用哪个视频工具、怎样调用。训练这个策略与改进视频生成器是两种变化，必须固定其中一个才容易解释另一个的增益。',
+      point: '固定工具下的 SFT→RL 增量，与固定策略下的工具升级增量，应分别报告。'
+    }
+  };
+
   const flows = {
   "a": {
-    "name": "A · 观察歧义与步骤信用",
+    "name": "A · Observation aliasing 与 credit assignment",
     "start": "a0",
     "source": "https://arxiv.org/html/2610.13755v1",
     "sourceLabel": "近邻：MCGPO",
@@ -438,7 +491,7 @@
     "nodes": {
       "a0": {
         "short": "先查恢复",
-        "title": "换动作之前，先确认能回到同一个地方",
+        "title": "State restoration：换动作前先恢复同一条件",
         "text": "我们想只改变当前动作，比较之后的结果。因此开始位置、模型权重、之前的历史和随机数条件都要核对。两次游戏截图看起来一样，后台状态却可能不同；如果直接比较，结果差别就可能来自环境，而非动作。",
         "control": "每个环境选约 100 个随机种子及动作前缀，各重放三次。前缀是到当前为止的操作序列。核对状态、观察、奖励和随机数状态；Gym-V 没有可以直接假定通用的 snapshot/restore，需要逐环境验收自己的恢复适配器。",
         "choices": [
@@ -456,7 +509,7 @@
       },
       "a1": {
         "short": "重复比较动作",
-        "title": "多次试同一个动作，结果差别够稳定吗",
+        "title": "Sampling uncertainty：结果差别够稳定吗",
         "text": "先固定模型，不训练。比较全图、受控遮挡、仅改颜色字体三种输入：遮挡减少信息，外观变化不应改变内部任务状态。这样能分开“看不全”与“被无关外观误导”。每个候选动作之后，都由相同策略、在相同剩余步数下继续。",
         "control": "约 400 个前缀，两个动作各继续四次。四次只用来找值得细查的样本：2/4 对 3/4 很可能是随机波动。重要样本追加独立重复；差异的不确定区间若仍包含零，就不能判定谁更好。人工遮挡与自然轨迹的错误率分开报。",
         "choices": [
@@ -479,7 +532,7 @@
       },
       "a2": {
         "short": "检查信息来源",
-        "title": "加历史就能解决，还是只有后台答案才行",
+        "title": "Observation aliasing：可见历史能否消除错配",
         "text": "现在比较三种办法：只用当前截图配对，加入 agent 真正能看到的历史和进度，以及直接按模拟器内部状态配对。第二种问部署时能否改善；第三种问如果信息足够，错误是否会消失。后台状态是诊断参考，不能偷偷提供给部署方法。",
         "control": "这里先估计 Q(a)−Q(b)，即两个动作之后的成功概率差。它不等于 Q(a)−V(h)，后者与当前策略平均表现比较。说明性例子：a 成功率 60%、b 为 70%、策略平均为 40%，则 a 比 b 差，却仍高于平均。训练前必须写明使用哪个参照。",
         "choices": [
@@ -503,9 +556,9 @@
       },
       "a3": {
         "short": "同成本训练",
-        "title": "比较更准以后，是否用同样的钱学得更好",
+        "title": "Equal-cost baseline：比较更准，是否学得更好",
         "text": "接下来才做三组训练：只看最终成败的 GRPO、无条件采用粗局部比较、依据足够才采用局部反馈。GRPO 会对同题采多次尝试，根据组内相对结果更新输出概率。后两组要证明自己从步骤比较中获得了额外价值。",
-        "control": "固定模型、任务、harness（执行工具和管理历史的程序）及独立成功检查。局部方法多跑的分支全部记账，普通基线获得等量额外采样。挑选可信比较与检验比较质量使用不同数据，避免挑出偶然成功的样本再拿它证明自己选对了。",
+        "control": "固定模型、任务、harness（执行工具和管理历史的程序）及独立成功检查。局部方法多跑的分支全部记账，普通 baseline 获得等量额外采样。挑选可信比较与检验比较质量使用不同数据，避免挑出偶然成功的样本再拿它证明自己选对了。",
         "choices": [
           {
             "label": "排序错误减少，同成本真实成功率也提高",
@@ -584,14 +637,14 @@
         "short": "多采样已足够",
         "title": "同样的预算，多采样已经能达到相同结果",
         "text": "这说明目前新增机制的收益，还没有超过它消耗的额外环境调用。普通采样是合理选择；我们没有必要因为方法更复杂就保留它。",
-        "control": "保留简单基线和完整成本记录。只有找到普通采样无法解释的、稳定影响学习的错误，才值得继续扩大局部机制。",
+        "control": "保留简单 baseline 和完整成本记录。只有找到普通采样无法解释的、稳定影响学习的错误，才值得继续扩大局部机制。",
         "kind": "stop",
         "choices": []
       }
     }
   },
   "b": {
-    "name": "B · 视觉轨迹与异步训练",
+    "name": "B · Training–inference mismatch",
     "start": "b0",
     "source": "https://arxiv.org/html/2608.17528v1",
     "sourceLabel": "近邻：Agent Lightning §2",
@@ -599,7 +652,7 @@
     "nodes": {
       "b0": {
         "short": "核对输入",
-        "title": "先看图片和历史是否相同，再比较概率",
+        "title": "Input identity：先对齐图片与历史，再比较概率",
         "text": "训练器重算动作概率时，应当知道模型原来看到什么。若当时是旧截图，现在却通过同一个 URL 读到新图，就在计算另一个条件下的概率。即使动作文字相同，这也不是普通的参数变化。先固定权重，才能把输入错误与权重变化分开。",
         "control": "记录约 1,000 个动作片段的原图、检测内容变化的 hash、图像处理设置、token 和位置，以及训练 mask（哪些位置计入损失）、生成 log probability（概率的对数）和版本。逐项改变 batch 形状或处理路径，看差异从哪一步开始。",
         "choices": [
@@ -650,7 +703,7 @@
       },
       "bNumeric": {
         "short": "查数值影响",
-        "title": "浮点计算有差别，是否足以改变训练",
+        "title": "Numerical mismatch：计算差异是否改变训练",
         "text": "输入和权重相同仍算出不同概率，才去查推理与训练的精度、算子或 batch 形状。计算不完全相等本身，不等于方法有实质问题；我们要看差异是否改变更新，再看是否影响学习。",
         "control": "先用官方或已知正确输入排除自己的处理错误。固定同一批数据，比较概率比被限制的情况、梯度和后续结果。这样能排除“换了一批更容易的数据”，而不把每个浮点误差都叫瓶颈。",
         "choices": [
@@ -673,7 +726,7 @@
       },
       "bStale": {
         "short": "查策略版本",
-        "title": "旧策略采来的数据，能否用于当前模型",
+        "title": "Off-policy correction：旧策略数据怎样用于当前模型",
         "text": "off-policy 指产生数据的策略，与正在更新的策略不同。importance sampling 用“当前策略的动作概率 ÷ 采样策略的动作概率”调整样本影响，试图修正部分分布差别。两边要针对同样的观察和动作；它不会把丢掉的旧图片补回来。",
         "control": "在同一批已采集数据上比较概率校正开关，再单独比较同步与有界异步调度。有界异步限制数据比当前权重落后多少。把更新规则与调度分开，才能知道收益来自哪一个改动。",
         "choices": [
@@ -748,7 +801,7 @@
     }
   },
   "c": {
-    "name": "C · 完成判定与假进展",
+    "name": "C · Verification 与真实成功",
     "start": "c0",
     "source": "https://arxiv.org/html/2610.05923v1",
     "sourceLabel": "近邻：VERA 的环境准入",
@@ -756,7 +809,7 @@
     "nodes": {
       "c0": {
         "short": "核对最终标签",
-        "title": "截图说完成了，谁来核对实际结果",
+        "title": "Verifier：谁来核对实际完成情况",
         "text": "judge 是阅读截图或轨迹并评分的模型；checker 是检查文件、数据库等条件的程序。文件存在还可能内容不对，内容正确也可能改错目录，所以 checker 也必须覆盖用户要求并经过核对。初始化和清理错误同样可能让标签失真。",
         "control": "AndroidWorld 三类有后台检查的任务各约 20 个实例，先核对官方成功与失败例，人工复查约 20%。把待测 judge 与最终判定分开，后台答案不给 agent。只有这样，后续才能判断是 agent 没完成，还是评分器看错。",
         "choices": [
@@ -797,7 +850,7 @@
       },
       "c2": {
         "short": "四次里选一次",
-        "title": "评分更准确，会不会真的选出更好的尝试",
+        "title": "Best-of-4：评分更准，能否选出更好的尝试",
         "text": "先不训练新策略。让原策略做四次尝试，分别交给不同验证器挑一个，这叫 best-of-4。最后用独立 checker 看被挑中的结果是否真的成功。所有方法面对同样四次尝试，就能把选择能力与生成能力分开。",
         "control": "比较只看末图、看全轨迹、按已标注误判校正 judge、全部做程序检查，以及只在冲突时补查。阈值用开发数据确定，在未见任务评价，所有额外调用都计成本。这样才能知道补查是否值得。",
         "choices": [
@@ -822,7 +875,7 @@
       "c3": {
         "short": "比较便宜检查",
         "title": "如果现成规则已经够便宜，还需要新模型吗",
-        "text": "选择性补查想省下检查成本，同时少漏掉失败。若全部任务都能用廉价、覆盖充分的程序检查，直接全量运行可能更好。复杂方法需要在这个强基线面前证明额外价值。",
+        "text": "选择性补查想省下检查成本，同时少漏掉失败。若全部任务都能用廉价、覆盖充分的程序检查，直接全量运行可能更好。复杂方法需要在这个强 baseline 面前证明额外价值。",
         "control": "保留未见任务模板，比较全量与选择性检查的假阳性（失败被判成功）、真实成功率和总调用成本，并报告不确定区间。只减少一个误判比例、却让成功任务大量被拒绝，也未必值得。",
         "choices": [
           {
@@ -872,7 +925,7 @@
     }
   },
   "d": {
-    "name": "D · 经验价值与不确定性",
+    "name": "D · Action-value 与 uncertainty",
     "start": "d0",
     "source": "https://arxiv.org/html/2610.27227v1",
     "sourceLabel": "低成本近邻：GRSE",
@@ -880,7 +933,7 @@
     "nodes": {
       "d0": {
         "short": "定义预测对象",
-        "title": "这个成功概率，是谁接着做任务时的概率",
+        "title": "Action-value：这个概率以什么后续策略为条件",
         "text": "同一动作之后，熟练策略可能完成任务，新手策略可能失败；剩两步和剩二十步也不同。因此 action-value（动作价值）要写清历史、当前动作、后续策略、剩余预算和环境版本。把这些条件混在一起，可能只学到一批旧数据的平均成功率。",
         "control": "固定后续策略，采约 2,000 个前缀，每处两个动作、各继续四次，保留成功与失败以及版本。四次的样本比例很粗，不能当精确真值；先确认标签在预测同一个对象。",
         "choices": [
@@ -898,7 +951,7 @@
       },
       "d1": {
         "short": "查概率可信度",
-        "title": "预测“八成能成”，实际是否真的接近八成",
+        "title": "Calibration：预测八成能成，实际是否接近八成",
         "text": "calibration（校准）就是检查这种对应关系。另一个问题是估计有多不确定：充分试过的 50% 与从未见过只能猜的 50%，数值相同，可信程度却不同。用多个预测头组成 ensemble 可以看分歧，但它们也可能因为相同偏差而一致判断错。",
         "control": "比较近邻成功比例、单头和多头 value（成功概率预测器）。用 Brier score 衡量预测与最终 0/1 结果的平方差；按估计不确定性逐渐接纳样本，观察覆盖更多样本时误差怎样变化，称为 risk–coverage。还要保留新任务、外观、预算与策略版本来查迁移。",
         "choices": [
@@ -921,7 +974,7 @@
       },
       "d2": {
         "short": "只改一次决定",
-        "title": "只让它改一个决定，看看结果是否真的变好",
+        "title": "Decision quality：只改一次决定，结果是否变好",
         "text": "概率预测更准，可能只是更会识别简单题，也可能两个模型仍然选择同一个动作。因此首轮只在一个决策点按预测选动作，后面回到原固定策略。若从这一步起处处都由新控制器指挥，后续策略已经变了，就不再是原标签预测的条件。",
         "control": "比较不检索、成功轨迹检索、近邻、单头和多头预测；再保留文本技能和简单步数控制。预测、检索、额外尝试全部计成本。“重试”“再观察”必须先采到对应动作的结果，不能拿两个普通游戏动作的标签替它们作证明。",
         "choices": [
@@ -936,7 +989,7 @@
             "note": "预测指标通过，不代表决策指标通过。"
           },
           {
-            "label": "多花调用才赢，便宜基线同成本追平",
+            "label": "多花调用才赢，便宜 baseline 同成本追平",
             "next": "dSimple",
             "note": "把全部调用计入后，便宜方法可能更合适。"
           }
@@ -945,7 +998,7 @@
       },
       "d3": {
         "short": "换策略再检验",
-        "title": "后续策略换了，旧预测还能便宜地继续用吗",
+        "title": "Policy shift：后续策略换了，旧预测还能用吗",
         "text": "换 checkpoint，就是换一份模型权重，也改变了后面完成任务的能力。旧价值模型可能随之失准。若必须用大量新尝试重新校准，预测服务本身再便宜，整体方案也可能不划算。",
         "control": "新策略的数据不提前混入原校准集。分别报告不重校准时的误差、重校准花掉的样本与调用，再重复单点选择实验。不要直接把每步预测成功率相加当奖励，否则停留在高分状态也可能累计得分。",
         "choices": [
@@ -997,7 +1050,7 @@
         "short": "再研究多步控制",
         "title": "可以继续研究多步控制，但要重新查预测条件",
         "text": "现在概率可信度、换条件后的适用性和单次决策收益已经联系起来。多步控制仍是新问题：连续使用预测器会改变后续策略与数据分布，旧的校准不自动继续成立。",
-        "control": "下一阶段明确这些新条件，再评估多步干预和重校准。保留检索、技能与预算规则作基线，正式实验另定设置。",
+        "control": "下一阶段明确这些新条件，再评估多步干预和重校准。保留检索、技能与预算规则作 baseline，正式实验另定设置。",
         "kind": "continue",
         "choices": []
       }
@@ -1023,13 +1076,14 @@
       function showWork(key, scroll) {
         const w = works[key];
         if (!w) return;
+        const concept = workConcepts[key];
         select.value = key;
         trends.querySelectorAll('[data-res-step]').forEach(item => {
           const active = w.steps.includes(item.dataset.resStep);
           item.classList.toggle('res-active', active);
           item.setAttribute('aria-label', item.textContent + (active ? '：本工作改动位置' : ''));
         });
-        detail.innerHTML = '<div class="res-work-heading"><p class="res-meta">' + esc(w.date) + '</p><h3 tabindex="-1">' + esc(w.name) + '</h3></div><div class="two-col"><div><h4>它怎样处理这个问题</h4><p>' + esc(w.method) + '</p><p>' + esc(w.change) + '</p><h4>这对我们的选题意味着什么</h4><p>' + esc(w.impact) + '</p></div>' + chartHTML(w.chart) + '</div><div class="res-evidence-range"><h4>实验实际比较了什么</h4><p>' + esc(w.scope) + '</p><p class="res-chart-caveat"><strong>读这些结果时要分清：</strong>' + esc(w.limit) + '</p></div>' + (w.editorial ? '<blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>' + esc(w.editorial) + '</p></blockquote>' : '') + '<p class="source-note">' + esc(w.authors) + '。' + esc(w.read) + ' <a href="https://arxiv.org/html/' + esc(w.paper + w.version) + '">论文 ' + esc(w.paper + w.version) + '</a>' + (w.code ? ' · <a href="' + esc(w.code) + '">' + esc(w.codeLabel || '官方代码') + '</a>' : '') + '。这是原调研阅读记录，未新增检索或独立复现。</p>';
+        detail.innerHTML = '<div class="res-work-heading"><p class="res-meta">' + esc(w.date) + '</p><h3 tabindex="-1">' + esc(w.name) + '</h3></div><aside class="concept-callout"><span class="concept-name">' + esc(concept.name) + '</span><p>' + esc(concept.definition) + '</p></aside><div class="two-col"><div><h4>它怎样处理这个问题</h4><p>' + esc(w.method) + '</p><p>' + esc(w.change) + '</p><h4>这对我们的选题意味着什么</h4><p>' + esc(w.impact) + '</p></div>' + chartHTML(w.chart) + '</div><div class="res-evidence-range"><h4>实验实际比较了什么</h4><p>' + esc(w.scope) + '</p><p class="res-chart-caveat"><strong>读这些结果时要分清：</strong>' + esc(w.limit) + '</p></div><p class="key-point"><strong>' + esc(concept.point) + '</strong></p>' + (w.editorial ? '<blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>' + esc(w.editorial) + '</p></blockquote>' : '') + '<p class="source-note">' + esc(w.authors) + '。' + esc(w.read) + ' <a href="https://arxiv.org/html/' + esc(w.paper + w.version) + '">论文 ' + esc(w.paper + w.version) + '</a>' + (w.code ? ' · <a href="' + esc(w.code) + '">' + esc(w.codeLabel || '官方代码') + '</a>' : '') + '。这是原调研阅读记录，未新增检索或独立复现。</p>';
         if (scroll) {
           detail.querySelector('h3').focus({preventScroll: true});
           trends.querySelector('#res-work-explorer').scrollIntoView({behavior: 'auto', block: 'start'});

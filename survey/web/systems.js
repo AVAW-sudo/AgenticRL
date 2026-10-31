@@ -48,8 +48,58 @@
     return { scenario: scenario, sameCondition: sameCondition, behaviorProbability: 0.2, currentProbability: currentProbability, ratio: sameCondition ? quotient : null, quotient: quotient, prefixMask: prefixMasked ? 0 : 1, actionMask: actionMasked ? 0 : 1, loss: actionMasked ? 0 : (sameCondition ? -quotient : null), behaviorVersion: scenario === 'partial' ? 1 : 0, trainingVersion: scenario === 'partial' ? 2 : 1 };
   }
 
+  // A fixed snapshot, with one behavior-policy version per sample. The threshold
+  // is an illustrative completed-sample filter, not an AReaL scheduler replica.
+  function stalenessSummary(learnerVersion, behaviorVersions, maxStaleness) {
+    function version(value) { return Number.isSafeInteger(value) && value >= 0; }
+    if (!version(learnerVersion) || !version(maxStaleness) || !Array.isArray(behaviorVersions) ||
+        behaviorVersions.some(function (value) { return !version(value) || value > learnerVersion; })) {
+      throw new RangeError('Versions and maximum lag must be nonnegative integers; behavior cannot be ahead of the learner.');
+    }
+    var bins = {};
+    var rows = behaviorVersions.map(function (behaviorVersion, index) {
+      var lag = learnerVersion - behaviorVersion;
+      var retained = lag <= maxStaleness;
+      if (!bins[lag]) bins[lag] = { lag: lag, total: 0, retained: 0 };
+      bins[lag].total++;
+      if (retained) bins[lag].retained++;
+      return { index: index, behaviorVersion: behaviorVersion, learnerVersion: learnerVersion, lag: lag, retained: retained };
+    });
+    var retainedRows = rows.filter(function (row) { return row.retained; });
+    var oldCount = rows.filter(function (row) { return row.lag > 0; }).length;
+    var retainedOldCount = retainedRows.filter(function (row) { return row.lag > 0; }).length;
+    return {
+      learnerVersion: learnerVersion, maxStaleness: maxStaleness, rows: rows,
+      totalCount: rows.length, retainedCount: retainedRows.length, rejectedCount: rows.length - retainedRows.length,
+      inputOldCount: oldCount, retainedOldCount: retainedOldCount,
+      retainedFraction: rows.length ? retainedRows.length / rows.length : null,
+      inputOldVersionShare: rows.length ? oldCount / rows.length : null,
+      retainedOldVersionShare: retainedRows.length ? retainedOldCount / retainedRows.length : null,
+      retainedMeanLag: retainedRows.length ? retainedRows.reduce(function (sum, row) { return sum + row.lag; }, 0) / retainedRows.length : null,
+      retainedMaxLag: retainedRows.length ? Math.max.apply(null, retainedRows.map(function (row) { return row.lag; })) : null,
+      histogram: Object.keys(bins).map(function (key) { return bins[key]; }).sort(function (a, b) { return a.lag - b.lag; })
+    };
+  }
+
+  function stalenessSamples(scenario) {
+    var samples = {
+      mixed: [8, 8, 7, 7, 6, 4, 2, 0],
+      same: [8, 8, 8, 8, 8, 8, 8, 8],
+      old: [7, 7, 6, 6, 4, 4, 2, 0],
+      empty: []
+    };
+    if (!Object.prototype.hasOwnProperty.call(samples, scenario)) throw new RangeError('Unknown staleness snapshot.');
+    return samples[scenario];
+  }
+
+  function stalenessDefaults() { return { scenario: 'mixed', learnerVersion: 8, maxStaleness: 2 }; }
+  function advanceStaleness(state) {
+    return { scenario: state.scenario, learnerVersion: Math.min(12, state.learnerVersion + 1), maxStaleness: state.maxStaleness };
+  }
+
   global.SurveyMath = global.SurveyMath || {};
-  global.SurveyMath.systems = { amdahl: amdahl, rolloutSchedule: rolloutSchedule, probabilityCase: probabilityCase };
+  global.SurveyMath.systems = { amdahl: amdahl, rolloutSchedule: rolloutSchedule, probabilityCase: probabilityCase,
+    stalenessSummary: stalenessSummary, stalenessSamples: stalenessSamples, stalenessDefaults: stalenessDefaults, advanceStaleness: advanceStaleness };
   global.SurveyModules = global.SurveyModules || {};
   global.SurveyModules.systems = function (root) {
     var page = root.matches && root.matches('#chapter-systems') ? root : root.querySelector('#chapter-systems');
@@ -168,7 +218,7 @@
         result.push(state.discarded.length ? '到第 ' + cutoff + ' 秒，任务 ' + names(state.discarded) + ' 被丢弃，以后也不会进入更新。这次最终使用的任务确实变少了。' + (state.accepted.length ? '剩余数据的更新到第 ' + number(state.end) + ' 秒结束。' : '没有任务被保留，所以两种方案都不更新。') + '这里没有把丢弃当成模型做错，也没有自动给它零奖励。' : '四个任务都赶在设定时间内完成，没有任务被丢弃。两种方案都在第 ' + number(state.end) + ' 秒处理完数据。');
       }
       if (state.async.length > 1) {
-        result.push('再看第二次异步更新：等它开始时，learner 已经更新到 π₁，但交来的轨迹仍由 π₀ 产生。这就是图里可以直接看到的策略新旧差距。版本号只标出这件事，没有算出它会让学习变好还是变坏。');
+        result.push('再看第二次异步更新：等它开始时，learner 已经更新到 π₁，但交来的轨迹仍由 π₀ 产生。这里的 Staleness 是 1 次更新：behavior version π₀ 落后 learner version π₁。版本号只标出这件事，没有算出它会让学习变好还是变坏。');
       }
       explain('timeline-result', result);
     }
@@ -193,6 +243,84 @@
       explain('ratio-result', result);
     }
 
+    function readStalenessState() {
+      return { scenario: el('stale-scenario').value, learnerVersion: Number(el('stale-learner').value), maxStaleness: Number(el('stale-threshold').value) };
+    }
+
+    function renderStaleness() {
+      var settings = readStalenessState();
+      var result = stalenessSummary(settings.learnerVersion, stalenessSamples(settings.scenario), settings.maxStaleness);
+      function percent(value) { return value === null ? '未定义' : (value * 100).toFixed(1) + '%'; }
+      write('stale-learner-label', 'π' + settings.learnerVersion);
+      write('stale-threshold-label', settings.maxStaleness + ' 次更新');
+      el('stale-advance').disabled = settings.learnerVersion >= 12;
+      write('stale-retained', result.retainedCount + ' / ' + result.totalCount);
+      write('stale-rejected', '排除 ' + result.rejectedCount + ' 条');
+      write('stale-input-share', percent(result.inputOldVersionShare));
+      write('stale-input-count', result.totalCount ? result.inputOldCount + ' / ' + result.totalCount + ' 条' : '输入集为空，没有分母');
+      write('stale-kept-share', percent(result.retainedOldVersionShare));
+      write('stale-kept-count', result.retainedCount ? result.retainedOldCount + ' / ' + result.retainedCount + ' 条' : '保留集为空，没有分母');
+      write('stale-mean', result.retainedMeanLag === null ? '未定义' : result.retainedMeanLag.toFixed(2) + ' 次');
+      write('stale-max', result.retainedMaxLag === null ? '最大 lag 也未定义' : '最大 lag = ' + result.retainedMaxLag + ' 次');
+
+      var rows = el('stale-rows');
+      var histogram = el('stale-histogram');
+      rows.replaceChildren();
+      histogram.replaceChildren();
+      if (!result.totalCount) {
+        rows.appendChild(node('li', 'sys-empty', '没有轨迹，无法列出 behavior version 或逐条 lag。'));
+        histogram.appendChild(node('li', 'sys-empty', '没有 lag 分布。空集合不是“全部 lag 为零”。'));
+      }
+      result.rows.forEach(function (sample) {
+        var item = node('li', 'sys-version-row' + (sample.retained ? '' : ' sys-version-rejected'));
+        var heading = node('div', 'sys-version-heading');
+        heading.appendChild(node('strong', '', String.fromCharCode(65 + sample.index)));
+        heading.appendChild(node('span', '', 'behavior π' + sample.behaviorVersion + ' → learner π' + sample.learnerVersion));
+        item.appendChild(heading);
+        var bar = node('div', 'sys-lag-track');
+        bar.setAttribute('aria-hidden', 'true');
+        var fill = node('span', (sample.retained ? 'sys-complete' : 'sys-discard') + (sample.lag === 0 ? ' sys-lag-zero' : ''));
+        fill.style.width = sample.lag === 0 ? '.6rem' : sample.lag / 12 * 100 + '%';
+        bar.appendChild(fill);
+        item.appendChild(bar);
+        item.appendChild(node('p', 'sys-version-status', 'lag = ' + sample.learnerVersion + ' − ' + sample.behaviorVersion + ' = ' + sample.lag + ' 次；' + (sample.retained ? '≤ ' + settings.maxStaleness + '，保留' : '> ' + settings.maxStaleness + '，排除')));
+        rows.appendChild(item);
+      });
+      result.histogram.forEach(function (bin) {
+        var item = node('li', 'sys-lag-bin');
+        var label = node('div', 'sys-hist-label');
+        label.appendChild(node('strong', '', 'lag ' + bin.lag + ' 次'));
+        label.appendChild(node('span', '', bin.total + ' 条输入 / ' + bin.retained + ' 条保留'));
+        item.appendChild(label);
+        var bar = node('div', 'sys-hist-track');
+        bar.setAttribute('aria-hidden', 'true');
+        var kept = node('span', 'sys-complete');
+        kept.style.width = bin.retained / 8 * 100 + '%';
+        var rejected = node('span', 'sys-discard');
+        rejected.style.width = (bin.total - bin.retained) / 8 * 100 + '%';
+        bar.appendChild(kept); bar.appendChild(rejected); item.appendChild(bar); histogram.appendChild(item);
+      });
+
+      var paragraphs = [];
+      if (!result.totalCount) {
+        paragraphs.push('当前输入集为空，没有记录可用于过滤。旧版本占比没有分母，平均 lag 也没有样本，所以都显示“未定义”；这不表示 Staleness 已被消除。');
+        paragraphs.push('切换一批数据，或点“重置这组教学数据”，可恢复 learner π8、阈值 2 和原来的 8 条记录。');
+      } else {
+        paragraphs.push('Learner 当前是 π' + settings.learnerVersion + '。逐条用它减去 behavior version，得到图中的 lag；阈值 ' + settings.maxStaleness + ' 包含边界本身，所以保留 ' + result.retainedCount + ' / ' + result.totalCount + ' 条，排除 ' + result.rejectedCount + ' 条。');
+        paragraphs.push('输入集中，' + result.inputOldCount + ' / ' + result.totalCount + ' 条来自较旧版本，占 ' + percent(result.inputOldVersionShare) + '。' + (result.retainedCount ? '过滤后要重新用保留集作分母：' + result.retainedOldCount + ' / ' + result.retainedCount + ' = ' + percent(result.retainedOldVersionShare) + '。保留集的平均 lag 是 ' + result.retainedMeanLag.toFixed(2) + ' 次。' : '现在没有任何记录被保留，过滤后的占比与平均 lag 都未定义；不能把空集当成“0% off-policy”。'));
+        var distinction = result.inputOldVersionShare === 1 ? '现在所有输入记录都是旧版本，占比已经是 100%；继续推进 learner，lag 还能增加，而这个比例仍是 100%。这直接说明占比不能替代 Staleness。' : result.inputOldVersionShare === 0 ? '旧版本占比为 0%，只说明这些记录的版本号与 learner 相同；采样规则或数值差异仍可能造成分布不一致。' : '只调阈值，已有记录的 lag 和输入集的旧版本占比不会改变，改变的是哪些记录被保留。点 learner +1 才会让这批固定记录整体增加一次 lag。';
+        paragraphs.push(distinction + ' 本图没有动作概率，因此不计算 importance ratio 或 KL，也不预测哪个阈值学得最好。');
+      }
+      explain('stale-result', paragraphs);
+    }
+
+    function applyStalenessState(state) {
+      el('stale-scenario').value = state.scenario;
+      el('stale-learner').value = state.learnerVersion;
+      el('stale-threshold').value = state.maxStaleness;
+      renderStaleness();
+    }
+
     listen('wait', 'input', renderAmdahl);
     listen('speed', 'input', renderAmdahl);
     listen('timeline-mode', 'change', renderSchedule);
@@ -201,9 +329,15 @@
     listen('new-prob', 'input', renderProbability);
     listen('prefix-mask', 'change', renderProbability);
     listen('action-mask', 'change', renderProbability);
+    listen('stale-scenario', 'change', renderStaleness);
+    listen('stale-learner', 'input', renderStaleness);
+    listen('stale-threshold', 'input', renderStaleness);
+    listen('stale-advance', 'click', function () { applyStalenessState(advanceStaleness(readStalenessState())); });
+    listen('stale-reset', 'click', function () { applyStalenessState(stalenessDefaults()); });
     renderAmdahl();
     renderSchedule();
     renderProbability();
+    renderStaleness();
     page.__systemsCleanup = function () { listeners.forEach(function (remove) { remove(); }); delete page.__systemsCleanup; };
     return page.__systemsCleanup;
   };

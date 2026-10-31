@@ -1,5 +1,6 @@
 """Contract checks for the portable reader; no browser or Markdown package needed."""
 from collections import Counter
+import base64
 from hashlib import sha256
 from html.parser import HTMLParser
 import json
@@ -19,6 +20,7 @@ class Reader(HTMLParser):
         self.ids = []
         self.anchors = []
         self.assets = []
+        self.images = []
         self.manifest = ''
         self.scripts = []
         self.script_type = None
@@ -31,7 +33,10 @@ class Reader(HTMLParser):
         if tag == 'a' and attrs.get('href', '').startswith('#'):
             self.anchors.append(attrs['href'][1:])
         if tag in ('script', 'img', 'iframe', 'source', 'video', 'audio') and attrs.get('src'):
-            self.assets.append(attrs['src'])
+            if tag == 'img' and attrs['src'].startswith('data:image/'):
+                self.images.append(attrs)
+            else:
+                self.assets.append(attrs['src'])
         if tag == 'link' and attrs.get('rel') == 'stylesheet':
             self.assets.append(attrs.get('href'))
         if tag == 'script':
@@ -53,6 +58,11 @@ class Reader(HTMLParser):
 def test_reader_is_portable_and_navigation_targets_exist():
     reader = Reader(READER.read_text())
     assert not reader.assets, 'Reader must not load external or sibling assets'
+    for picture in reader.images:
+        assert picture.get('alt'), 'Source figures need a useful textual description'
+        path = (ROOT / 'survey/web' / picture['data-source-file']).resolve()
+        assert path.is_relative_to((ROOT / 'survey/web/assets').resolve())
+        assert base64.b64decode(picture['src'].split(',', 1)[1], validate=True) == path.read_bytes()
     assert not [key for key, count in Counter(reader.ids).items() if count > 1]
     assert not set(reader.anchors).difference(reader.ids)
 
@@ -77,3 +87,5 @@ def test_reader_javascript_and_teaching_invariants(tmp_path):
         path.write_text(script)
         subprocess.run([node, '--check', str(path)], check=True, capture_output=True)
     subprocess.run([node, str(ROOT / 'tests' / 'survey_models.cjs')], check=True, capture_output=True)
+    for script in ('survey_staleness.cjs', 'survey_feedback.cjs'):
+        subprocess.run([node, str(ROOT / 'tests' / script)], check=True, capture_output=True)
