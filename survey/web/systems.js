@@ -66,6 +66,11 @@
       if (text !== undefined) item.textContent = text;
       return item;
     }
+    function explain(id, paragraphs) {
+      var container = el(id);
+      container.replaceChildren();
+      paragraphs.forEach(function (text) { container.appendChild(node('p', '', text)); });
+    }
     function listen(id, event, callback) {
       var input = el(id);
       input.addEventListener(event, callback);
@@ -84,8 +89,9 @@
       width('before-gen', result.generation);
       width('after-wait', result.waiting);
       width('after-gen', result.afterGeneration);
-      var reason = waiting === 100 ? '所有时间都在环境等待，本模型中加速生成不会节省时间。' : waiting === 0 ? '没有环境等待，全部时间都能被这次加速覆盖。' : '等待的 ' + waiting + ' 秒保持不变；只有生成部分被加速。';
-      write('amdahl-result', '原生成 ' + number(result.generation) + ' 秒 → ' + number(result.afterGeneration) + ' 秒。总时间 ' + number(result.total) + ' 秒，省下 ' + number(result.saved) + ' 秒，整体加速 ' + result.speedup.toFixed(2) + ' 倍。' + reason);
+      var reason = waiting === 100 ? '你把全部 100 秒都设成了等待，没有模型生成时间可缩短。因此，无论把生成速度调到多少，这次任务都仍需 100 秒。' : waiting === 0 ? '你把等待时间设成了零，100 秒全用于生成。因此，这次任务能完整获得生成提速的收益。' : '网页和工具仍要等 ' + waiting + ' 秒，这一段没有被加速。等待占比越大，只提速模型生成能省下的时间就越少。';
+      if (speed === 1 && waiting < 100) reason = '生成速度仍是原来的 1 倍，所以生成和等待都没有缩短。提高第二个滑块，才会开始节省生成时间。';
+      explain('amdahl-result', ['模型生成从 ' + number(result.generation) + ' 秒变成 ' + number(result.afterGeneration) + ' 秒。整项任务现在需要 ' + number(result.total) + ' 秒，比原来少 ' + number(result.saved) + ' 秒；整体速度是原来的 ' + result.speedup.toFixed(2) + ' 倍。', reason]);
     }
 
     function track(start, end, progressEnd, color, cutoff) {
@@ -111,7 +117,7 @@
       var container = el(id);
       container.replaceChildren();
       if (!updates.length) {
-        container.appendChild(node('p', 'sys-muted', '没有保留的轨迹，不执行更新。'));
+        container.appendChild(node('p', 'sys-muted', '没有任务在规定时间内完成，因此没有轨迹可用于更新。'));
         return;
       }
       var axis = node('div', 'sys-axis sys-mini-axis');
@@ -123,7 +129,7 @@
         var row = node('div', 'sys-update');
         row.appendChild(node('p', 'sys-lane-label', '更新 ' + (i + 1) + ' · ' + update.start + '–' + update.end + ' 秒 · ' + status));
         row.appendChild(track(update.start, update.end, state.horizon, 'sys-generation', state.mode === 'all' ? null : state.cutoff));
-        row.appendChild(node('p', 'sys-update-data', '数据：' + update.ids.join(' + ') + '；完成后 π' + i + ' → π' + (i + 1)));
+        row.appendChild(node('p', 'sys-update-data', '使用轨迹 ' + update.ids.join(' + ') + '；更新完成后，策略从 π' + i + ' 变为 π' + (i + 1) + '。'));
         container.appendChild(row);
       });
     }
@@ -135,17 +141,17 @@
       var state = rolloutSchedule(mode, cutoff);
       el('cutoff').disabled = mode === 'all';
       write('cutoff-label', cutoff + ' 秒');
-      write('cutoff-help', mode === 'all' ? '完整运行使用全部任务；切换规则后可调时间。' : mode === 'window' ? '只统计此刻已经完成的更新，不把排队或运行中的轨迹记成失败。' : '阈值处停止未完成任务；剩余数据的更新可继续，所以总耗时可能超过阈值。');
+      write('cutoff-help', mode === 'all' ? '现在会等完四个任务；换一种规则后，可以调节时间。' : mode === 'window' ? '把过程暂停在这一秒观察。任务以后仍会继续，没赶上这一刻不等于失败。' : '到这一秒还没完成的任务会被丢弃。已完成任务的数据仍要训练，因此更新可能稍后才结束。');
       var container = el('task-lanes');
       container.replaceChildren();
       var accessible = [];
       state.tasks.forEach(function (task) {
         var dropped = state.discarded.indexOf(task.id) >= 0;
         var done = !dropped && task.duration <= state.horizon;
-        var text = dropped ? cutoff + ' 秒超时排除' : done ? '完成' : '尚未完成';
+        var text = dropped ? '第 ' + cutoff + ' 秒被丢弃' : done ? '已完成' : '仍在执行';
         var row = node('div', 'sys-task-lane');
         row.setAttribute('aria-hidden', 'true');
-        row.appendChild(node('p', 'sys-lane-label', task.id + ' · 原需 ' + task.duration + ' 秒 · ' + text + ' · π₀'));
+        row.appendChild(node('p', 'sys-lane-label', task.id + ' · 需要 ' + task.duration + ' 秒 · ' + text + ' · 全程使用 π₀'));
         row.appendChild(track(0, task.duration, dropped ? cutoff : state.horizon, dropped ? 'sys-discard' : done ? 'sys-complete' : 'sys-pending', mode === 'all' ? null : cutoff));
         container.appendChild(row);
         accessible.push(task.id + ' 需 ' + task.duration + ' 秒，' + text);
@@ -153,40 +159,38 @@
       container.setAttribute('aria-label', accessible.join('；'));
       renderUpdates('sync-lanes', state.sync, state);
       renderUpdates('async-lanes', state.async, state);
-      var result = '已完成更新所用的数据：同步 ' + names(state.syncUsed) + '（' + state.syncUsed.length + '/4）；异步 ' + names(state.asyncUsed) + '（' + state.asyncUsed.length + '/4）。';
+      var result = ['到第 ' + number(state.horizon) + ' 秒，已经完成的参数更新用到了这些轨迹：同步方案为 ' + names(state.syncUsed) + '（共 ' + state.syncUsed.length + ' 条），异步方案为 ' + names(state.asyncUsed) + '（共 ' + state.asyncUsed.length + ' 条）。正在进行的更新还不计入这里。'];
       if (mode === 'all') {
-        result += '两者都在第 11 秒结束。异步在第 4 秒完成第一次更新，同步在第 11 秒完成；早更新 7 秒不等于全部工作完成得更快，也不证明学习更好。最终四条都被使用，任务数量比例没有改变。';
+        result.push('异步方案在第 4 秒就完成第一次更新，同步方案要到第 11 秒。但两者把全部数据处理完，都是第 11 秒：异步提前开始了学习，并没有在本例中提前完成全部工作。最后四条轨迹各用一次，没有因为异步而永久少掉某个任务。');
       } else if (mode === 'window') {
-        result += '这里只观察前 ' + cutoff + ' 秒。窗口中未用到的数据可能仍在运行、排队或更新中，并未被丢弃。若继续到第 11 秒，两者最终都会各用四条一次；不能把暂时的数量差写成永久任务偏差。';
+        result.push('你只是把观察停在第 ' + cutoff + ' 秒，没有丢掉任何任务。此刻还没用于完成更新的轨迹，可能仍在执行、等待训练，或正在更新中。沿时间线继续看到第 11 秒，两种方案都会把四条轨迹各用一次。因此，这一刻看不到某个任务，并不表示训练永远不学它。');
       } else {
-        result += '超时排除：' + names(state.discarded) + '。在这个规则下，保留的数据处理到第 ' + number(state.end) + ' 秒结束。' + (state.discarded.length ? '这次最终数据构成真的改变了；“被排除”没有被本演示自动算成零奖励或策略失败。' : '所有任务都在阈值内完成，没有产生数据筛选。');
+        result.push(state.discarded.length ? '到第 ' + cutoff + ' 秒，任务 ' + names(state.discarded) + ' 被丢弃，以后也不会进入更新。这次最终使用的任务确实变少了。' + (state.accepted.length ? '剩余数据的更新到第 ' + number(state.end) + ' 秒结束。' : '没有任务被保留，所以两种方案都不更新。') + '这里没有把丢弃当成模型做错，也没有自动给它零奖励。' : '四个任务都赶在设定时间内完成，没有任务被丢弃。两种方案都在第 ' + number(state.end) + ' 秒处理完数据。');
       }
       if (state.async.length > 1) {
-        result += ' 所有任务仍由 π₀ 产生；异步第二次更新使用这些轨迹时，学习器已发布 π₁。这里只标出版本差，没有计算它对学习的影响。';
+        result.push('再看第二次异步更新：等它开始时，learner 已经更新到 π₁，但交来的轨迹仍由 π₀ 产生。这就是图里可以直接看到的策略新旧差距。版本号只标出这件事，没有算出它会让学习变好还是变坏。');
       }
-      result += ' 任务耗时不是难度，不能由这四个数字断言快任务更容易。';
-      write('timeline-result', result);
+      explain('timeline-result', result);
     }
 
     function renderProbability() {
       var state = probabilityCase(el('condition').value, Number(el('new-prob').value), el('prefix-mask').checked, el('action-mask').checked);
       write('new-prob-label', state.currentProbability.toFixed(2));
-      write('prefix-status', state.prefixMask === 0 ? '前缀 mask = 0：自己的损失不计入，内容仍在。' : '前缀 mask = 1：自己的损失保留，内容仍在。');
-      write('input-status', state.sameCondition ? '采样与训练都读截图 S₀' : '采样读 S₀；训练却读新截图 S₁');
-      write('version-status', '动作实采概率来自 π' + state.behaviorVersion + '；用 π' + state.trainingVersion + ' 重算。');
-      write('ratio-value', state.currentProbability.toFixed(2) + ' ÷ 0.20 = ' + state.quotient.toFixed(2) + (state.sameCondition ? '（同条件动作比率）' : '（仅是数值商，条件不匹配）'));
-      write('loss-value', state.loss === null ? '不解释为有效更新：输入条件不同。' : '当前动作的说明性损失项 = ' + state.loss.toFixed(2) + (state.sameCondition ? '' : '；置零没有修复输入。'));
+      write('prefix-status', state.prefixMask === 0 ? '前缀 mask = 0：不计它自己的损失，这段话仍是输入。' : '前缀 mask = 1：计入它自己的损失，这段话也是输入。');
+      write('input-status', state.sameCondition ? '行动和训练都读原截图 S₀' : '行动时读 S₀，训练却读了另一张 S₁');
+      write('version-status', 'π' + state.behaviorVersion + ' 选了“保存”，当时概率为 0.20；现在由 π' + state.trainingVersion + ' 重新计算。');
+      write('ratio-value', state.currentProbability.toFixed(2) + ' ÷ 0.20 = ' + state.quotient.toFixed(2) + (state.sameCondition ? '（同一输入下的新旧概率比）' : '（能做除法，但不是这里所需的概率比）'));
+      write('loss-value', state.loss === null ? '输入已改变，不把这个数用于图中的损失计算。' : '“保存”的简化损失 = ' + state.loss.toFixed(2) + (state.sameCondition ? '' : '；只是不使用这一项，截图仍然不对。'));
       el('input-status').closest('.stage').classList.toggle('sys-warning', !state.sameCondition);
-      var result;
+      var result = [];
       if (!state.sameCondition) {
-        result = '分母是 μ(a|h₀)，分子却是 π(a|h₁)。截图改变了输入，数字相除并没有补回采样时的观察。应先核对并恢复真实输入，再决定能否使用这条经验。';
+        result.push('两个概率现在来自不同页面：分母 0.20 是旧模型看原截图时的概率，分子 ' + state.currentProbability.toFixed(2) + ' 是当前模型看另一张截图时的概率。数字能相除，但无法据此分清差异来自模型更新，还是页面已经变了。要使用上面讲的概率比，先得找回行动时的真实输入。');
       } else {
-        result = '同一历史下，当前概率' + (state.ratio > 1 ? '更高' : state.ratio < 1 ? '更低' : '相同') + '，因此动作比率为 ' + state.ratio.toFixed(2) + '。这只是给定历史下的一个动作权重，不是整条轨迹分布已经校正的证明。';
-        if (state.scenario === 'partial') result += ' 旧前缀来自 π₀，续写动作实际由 π₁ 产生，所以分母必须取 π₁ 当时保存的 0.20。屏蔽旧前缀并不会让它从后续条件中消失，也不会使整条轨迹都变成 π₁ 生成。';
+        result.push('截图和历史相同。行动时，“保存”的概率是 0.20；现在是 ' + state.currentProbability.toFixed(2) + '，' + (state.ratio > 1 ? '比当时更常被选中' : state.ratio < 1 ? '比当时更少被选中' : '与当时一样') + '，所以比值为 ' + state.ratio.toFixed(2) + '。滑块改变的是这个动作在当前模型中的概率，没有改变记录中的旧概率。');
+        if (state.scenario === 'partial') result.push('在续写情景中，π₀ 写了前缀，π₁ 才选择“保存”，之后 π₂ 用它训练。因此分母 0.20 来自 π₁ 当时的记录。旧前缀仍来自 π₀；不计算它自己的损失，并不会让这条轨迹都变成 π₁ 生成的。');
       }
-      result += state.actionMask === 0 ? ' 当前动作 mask=0，所展示的损失项归零；这只取消该项的直接贡献，没有恢复输入或改变历史。' : ' 当前动作 mask=1，未屏蔽这一个损失项。';
-      result += ' 前缀开关只改变未在此计算的前缀自身损失；当前动作依然读取同样的前缀。当前项不变，不表示总损失不变。';
-      write('ratio-result', result);
+      result.push((state.actionMask === 0 ? '你关掉了“保存”这个动作的直接损失，因此图中这一项是 0。概率和输入都没有因此改变。' : state.sameCondition ? '你保留了“保存”这一项，按 −1 × ' + state.ratio.toFixed(2) + ' × 1 计算，损失为 ' + state.loss.toFixed(2) + '。' : '你没有关闭“保存”的损失，但由于截图不一致，图中不把这个数解释为有效的更新。') + ' 前缀开关决定前面那些位置是否计损失；无论开关怎样，当前动作都仍读到同一段前缀，所以图中当前这一项不会因它而改变。前缀自己的损失未在此展示，不能据此说总损失也不变。');
+      explain('ratio-result', result);
     }
 
     listen('wait', 'input', renderAmdahl);

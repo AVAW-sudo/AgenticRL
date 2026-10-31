@@ -1,9 +1,16 @@
 <section class="chapter" id="chapter-start" data-page aria-labelledby="start-title">
 <div class="kicker">01 / 从一个任务开始</div>
-<h1 id="start-title">一次经历，<br>怎样变成可靠的学习？</h1>
-<p class="lede">模型会调用工具以后，困难并没有消失。它需要知道自己看见了什么、操作是否真的发生、结果为什么得到这个分数，以及这次经历是否值得用来改变下一次决策。Agentic RL 的很多问题，就藏在这些连接处。</p>
-<div class="reading-intro"><span class="tag">交互研究读本</span><p>先沿一项网页任务理解机制，再看系统、视觉、代码与研究选择。七个图解章节与八篇完整原文相互连接；所有演示都在本地运行。</p></div>
-<div class="prose"><h2>先让任务发生，再谈模型学习</h2><p>假设我们要把一条记录的名称改为 <code>report.txt</code>，保存，并保留其他字段。模型根据可见信息选择动作的规则叫 <strong>policy（策略）</strong>；负责组织模型调用、真正执行点击、保留历史的程序叫 <strong>harness</strong>。一次尝试留下的观察、动作和反馈是 <strong>trajectory（轨迹）</strong>，产生轨迹的过程叫 <strong>rollout</strong>。</p><p>模型可以在固定权重下反复观察和行动。只有把经历转成学习信号、更新策略，才进入这里讨论的参数学习。下面将这两件事拆开：先关闭“学习更新”，把任务走完；再开启它，看多出来的步骤究竟做了什么。</p></div>
+<h1 id="start-title">Agent 能完成任务，<br>怎样才能从中学到东西？</h1>
+<p class="lede">一个模型会看网页、点击按钮，甚至能根据报错重试，并不意味着它正在接受强化学习。我们先看它怎样完成一次任务，再看训练怎样利用这次经历改变以后的选择。分清这两件事，后面的调度、奖励和信用分配才有具体含义。</p>
+<div class="reading-intro"><span class="tag">从例子开始读</span><p>前七章用网页任务解释问题，并提供可以亲手操作的例子。需要核查论文结果或代码细节时，可以跳到八篇完整原文。演示在本地运行，里面的教学设定不是真实实验结果。</p></div>
+<div class="prose"><h2>先看模型怎样把一条记录改好</h2>
+<p>假设用户要求：把网页中一条记录的名称从 <code>draft.txt</code> 改成 <code>report.txt</code>，保存，其他字段不要动。这是下文用来解释概念的例子。模型收到任务和截图，决定先编辑名称，再点击保存；浏览器执行之后，把新页面交回来，模型再决定是否需要继续检查。</p>
+<p>给定当前能看到的信息，模型怎样选择下一步动作，这个选择规则叫 <strong>policy（策略）</strong>。在语言模型中，它通常表现为生成一段操作指令的概率，例如生成“在名称框输入 report.txt”，或生成“点击保存”。模型输出这段文字，还不等于浏览器真的执行了它。</p>
+<p>实际调用浏览器、把结果交回模型、保留之前操作记录的程序，通常叫 <strong>harness</strong>。你可以把它理解为负责运行这个 agent 的程序：模型决定做什么，harness 负责把决定变成工具调用，并组织下一次交给模型的信息。任务失败时，模型选错了动作与程序没把动作执行成功，是需要分别检查的两种原因。</p>
+<h2>任务做完以后，训练还要多做什么</h2>
+<p>把这次尝试中的截图、动作、工具返回和结果按顺序保存下来，就得到一条 <strong>trajectory（轨迹）</strong>；实际运行模型和环境、产生这条记录的过程叫 <strong>rollout</strong>。所以“多跑一些 rollout”就是让 agent 多尝试一些任务，不等于这些经验已经用于训练。</p>
+<p>强化学习还需要评价结果，并据此更新策略。负责检查结果的 <strong>verifier</strong>，在本例中要确认新名称确实写入后台，而且其他字段保持原样。检查结果可以变成 <strong>reward（奖励）</strong>，例如完成要求记为 1，否则记为 0。随后，<strong>learner（训练器）</strong>使用轨迹和奖励计算如何调整模型参数，希望类似处境下更容易选到有效的动作。这个希望是否实现，还要用另一些任务检验。</p>
+<p>下面先不要勾选“包含学习更新”，一步步把任务走完：你会看到任务可以成功，而策略仍是 π₀，也就是更新前的版本。再勾选开关，走到第六步，观察训练额外改变了什么。这里演示的是流程，没有运行真实模型或计算梯度。</p></div>
 <figure class="interactive core-loop" aria-labelledby="core-loop-title">
   <div class="lab-header"><div><div class="lab-label">可操作过程 01</div><h3 id="core-loop-title">执行循环与学习循环</h3></div><span class="tag">说明性流程</span></div>
   <div class="core-flow" aria-label="任务信息的流向">
@@ -22,44 +29,56 @@
   <div class="step-controls"><button id="core-prev" type="button">← 上一步</button><output id="core-step-count"></output><button id="core-next" type="button" class="primary">下一步 →</button><button id="core-reset" type="button">重置</button></div>
   <figcaption class="figure-caption">教学流程：把编辑与保存合并成一次工具执行，省略实际任务中的多轮交互。π₀ → π₁ 只表示一次参数更新，不表示成功率已经提高。后台面板是读者的审计视角，不默认提供给策略。</figcaption>
 </figure>
-<aside class="takeaway"><strong>本质分析 · 判断</strong><p>先问哪个部分发生了学习。更新权重、检索旧轨迹、修改提示、增加工具和运行搜索，都可能有用，但改变的是不同东西。把它们全部叫作“自我进化”，会让人看不清进展究竟发生在哪里。</p></aside>
-<div class="prose"><p>ReAct 的主要设定说明冻结模型也能组织推理与行动；它不单凭这个交互循环证明 RL 已经发生。我们据此把执行和学习分开阅读，也就能定位下面八个问题各自影响哪一步。</p></div>
+<blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>看到一个 agent 反复尝试、终于成功，先别急着叫它“自我进化”。如果模型权重没变，它可能只是获得了新观察，或者多用了几次工具。这些能力当然有用，但要声称 RL 带来了改进，就需要指出训练改了什么，并在相同工具和尝试预算下比较更新前后。</p></blockquote>
+<div class="prose"><p>这一区分有具体先例：ReAct 的主要设定使用冻结模型，通过提示组织推理和行动，模型也能根据工具返回调整后续操作。它说明反馈可以帮助当前任务继续执行，却不能仅凭这一过程证明参数学习已经发生。下面八个问题，分别出现在执行、收集经验、评价和更新的不同位置。</p></div>
 <p class="source-note">依据：<a href="https://arxiv.org/html/2210.03629v3" target="_blank" rel="noopener noreferrer">ReAct §2–3</a>；完整论证见 <a href="#doc-essence">本质与演进 §1</a> 与 <a href="#doc-landscape">技术版图</a>。</p>
 <h2>八个核心问题，分别卡在哪里</h2>
 <div class="core-questions">
 <a href="#chapter-systems"><b>01 / 系统架构</b><span>计算、存储和环境等待怎样安排，哪些资源才是瓶颈？</span></a>
 <a href="#chapter-systems"><b>02 / Rollout 调度</b><span>慢任务还没结束时，快任务的经验要不要先用于更新？</span></a>
-<a href="#chapter-systems"><b>03 / Staleness</b><span>数据来自旧策略，当前策略如何解释当时的选择？</span></a>
-<a href="#chapter-frameworks"><b>04 / 训推不一致</b><span>权重相同后，输入、精度、路由和采样方式还会造成什么差异？</span></a>
-<a href="#doc-landscape"><b>05 / 优化粒度</b><span>优势基准、概率比、截断与损失聚合，分别在哪一层计算？</span></a>
-<a href="#chapter-vision"><b>06 / 信用分配</b><span>知道最后失败，还能否可靠比较中间两个动作？</span></a>
-<a href="#chapter-vision"><b>07 / Reward hacking</b><span>评分上涨时，用户真正要求的事情完成了吗？</span></a>
+<a href="#chapter-systems"><b>03 / 旧策略产生的数据</b><span>模型已更新几次，慢任务才结束。还能怎样用这条旧策略产生的经验？这通常称为 staleness 问题。</span></a>
+<a href="#chapter-frameworks"><b>04 / 训练与生成是否一致</b><span>同一个模型，训练时重新计算的动作概率，为什么可能与当时生成时不同？</span></a>
+<a href="#chapter-frameworks"><b>05 / 怎样计算一次更新</b><span>一次任务只有一个分数，训练要怎样把它用于一串动作？不同算法具体改了哪部分计算？</span></a>
+<a href="#chapter-vision"><b>06 / 哪些动作值得奖励</b><span>最后失败了，是刚才的动作不好，还是更早就出了错？这就是信用分配需要处理的问题。</span></a>
+<a href="#chapter-vision"><b>07 / 得分与实际完成</b><span>模型可能学会取得高分，却没有完成用户要求。Reward hacking 指的就是利用评分规则的漏洞。</span></a>
 <a href="#chapter-essence"><b>08 / 环境与上下文</b><span>重试、恢复和压缩历史之后，还是同一个决策条件吗？</span></a>
 </div>
 <p class="source-note">这张索引重新组织了工单的八个问题；逐项路线、团队与文献仍完整收录在 <a href="#doc-landscape">技术版图原文</a>。</p>
 </section>
 
 <section class="chapter" id="chapter-frameworks" data-page hidden aria-labelledby="frameworks-title">
-<div class="kicker">04 / 从应用到更新</div><h1 id="frameworks-title">沿一条真实轨迹，<br>读懂框架的承诺。</h1>
-<p class="lede">一个项目分别有视觉模型、异步采样和工具调用示例，不代表它们的组合已经验收。选框架的第一步，是把自己的任务从输入一路追到更新，看中间有没有改变含义。</p>
-<div class="prose"><h2>训练不是把对话拼成一个长字符串</h2><p>工具返回的截图是观察，模型生成的点击命令才是动作。训练数据要标出哪些 token 属于动作，还要保存采样时的概率、模型版本、原始视觉输入及预处理条件。否则张量形状虽然对得上，我们更新的却可能不是实际执行过的那次选择。</p><p><strong>Logprob</strong> 是模型给一个动作 token 的条件概率取对数；<strong>action mask</strong> 标出哪些 token 参与策略损失。一个用于比对“新旧策略有多不同”，另一个用于决定“哪里直接计算损失”。两者都不能代替任务真值。</p></div>
-<div class="prose"><p>输入相同还不够。训练与采样使用的精度、计算内核、MoE 专家路由或采样规则，也可能使概率不一致。修输入、记录行为概率、控制数值路径，是不同的工作，不能靠一个“对齐”按钮同时完成。</p><p>优化粒度也有几个独立选择：<strong>advantage</strong> 是相对某个基准的好坏信号，基准可以来自同任务的一组尝试；概率比可以按 token 或序列计算；<strong>clipping</strong> 会限制某些更新项；最后的损失还可以按 token、步骤或轨迹聚合。信用分配则进一步问，哪些动作应得到怎样的学习信号。即使 reward 完全相同，以上选择不同，也可能产生不同更新。</p></div>
-<figure class="figure core-trace-figure"><div class="core-data-pipeline"><div><small>交互现场</small><strong>观察 + 动作</strong><p>截图 / 历史 / 工具结果<br>真实执行的命令</p></div><div><small>不可丢失的条件</small><strong>身份 + 概率 + 版本</strong><p>同一轨迹的 uid<br>行为 logprob / processor</p></div><div><small>学习样本</small><strong>Mask + Reward</strong><p>动作的 token 区间<br>评价依据与失败分类</p></div><div><small>优化</small><strong>Loss → 更新</strong><p>比较哪些动作<br>保留与丢弃哪些经验</p></div></div><figcaption class="figure-caption">概念数据流，整理自 verl、Agent Lightning、AgentFly 等已读实现；各框架字段和计算方式不同。这幅图是核查路线，不是一个新的统一协议。</figcaption></figure>
+<div class="kicker">04 / 怎样读训练框架的代码</div><h1 id="frameworks-title">框架能跑起来以后，<br>还要核对什么？</h1>
+<p class="lede">假设一个框架分别提供了视觉模型、异步采样和工具调用的示例，我们还不能据此认定“三者放在一起也能正确训练”。最有用的检查方法，是追踪一次真实尝试：模型当时看到了什么、生成了什么，最后这些记录又怎样进入训练。</p>
+<div class="prose"><h2>先把模型做的事与环境返回的事分开</h2>
+<p>一次网页任务的记录可能是：用户提出改名要求，模型生成点击命令，工具返回截图，模型继续生成保存命令。训练不能把这整段记录都当成模型的输出。截图和工具返回是模型收到的信息；点击和保存命令，才是模型作出的选择。</p>
+<p>语言模型处理的文本会拆成 <strong>token</strong>，一个 token 可能是一个字、一个词的一部分，或者一个标点。<strong>Action mask</strong> 是与 token 对应的一组标记，用来指出哪些位置属于模型动作、需要直接计算策略损失。将工具返回的位置标为 0，是为了避免把环境说的话也当成模型作出的选择。标为 0 不会把这些内容从输入中删除；模型生成后续动作时仍然可能读到它们。</p>
+<p>还要保存模型生成这些 token 时的概率。<strong>Logprob</strong> 就是概率取对数：训练经常要组合许多很小的概率，用对数表示更方便计算。它记录的是“当时这个版本的模型，在当时那些输入下，有多大可能生成这个 token”，不是对任务成功的评分。更新策略时重新计算的概率，需要与这一记录按同一动作、同一输入对应起来。</p>
+<h2>输入为什么也必须保留</h2>
+<p>如果 rollout 时看到的是保存之前的截图，训练时却重新抓取了保存之后的截图，同一句“点击保存”已经发生在两个不同处境中。此时概率差异可能来自截图变化，不能全算成模型参数更新的效果。因此需要保留实际图片、处理图片的方式、历史文字和模型版本；只记一个可能被覆盖的图片路径不够。上一章对隐藏状态的讨论，在这里变成了具体的数据保存要求。</p>
+<p>即使图片与文字相同，计算方式也可能不同。例如训练和生成使用不同数值精度，或者调用了不同的计算内核。对于 <strong>MoE（Mixture of Experts）</strong> 模型，每次计算只选择部分专家子网络参与，选择哪些专家也可能影响结果。应把输入变化、参数版本变化、数值计算差异分别排查，而不是统称为“对齐问题”后假定一个校正项就能解决。具体框架的已读实现与限制见 <a href="#doc-frameworks">训练框架对比</a>。</p>
+<h2>同一个奖励，为什么可能产生不同更新</h2>
+<p>假设一个任务尝试四次，两次成功、两次失败。结果给出了四个 reward，但训练还需要决定怎样用这些分数。<strong>Advantage</strong> 表示一项选择相对于某个基准有多好；在一种简化做法中，可以用每次得分减去同组平均分，让高于平均的尝试得到正信号。这里是解释基准的作用，具体算法还可能采用不同基准或归一化方式。</p>
+<p>接下来还会有几个独立选择：比较新旧概率时，是逐个 token 计算，还是先组合成整个序列的概率比；怎样对过大的概率变化作限制；汇总训练目标时，是按 token、步骤还是整条轨迹加权。其中 <strong>clipping</strong> 通常指在目标计算中给概率比设置截断范围。例如对一个受到鼓励的动作，PPO（Proximal Policy Optimization，一种约束策略更新的 RL 方法）的目标可在概率比超过上限后，不再让这一项因比率继续增大而得到更多收益。它限制的是目标中的某些项，并不是直接保证所有参数只能变化多少。加权方式则会改变长短轨迹各占多大权重。它们与“给每一步判断好坏”有关，却不是同一个问题。只看到论文说“更细粒度”，还不足以知道它具体改了哪项计算。</p></div>
+<figure class="figure core-trace-figure"><div class="core-data-pipeline"><div><small>1 / 记录这次尝试</small><strong>看到了什么，做了什么</strong><p>保存实际截图、历史和工具返回，再记录模型生成的操作指令。</p></div><div><small>2 / 让记录能对应起来</small><strong>来自哪次调用、哪个模型</strong><p>用唯一编号关联记录，保存生成时的概率、模型版本及图像处理方式。</p></div><div><small>3 / 组成训练数据</small><strong>哪些位置学习，结果怎样</strong><p>用 mask 标出动作位置；保存 reward 和检查依据，区分有效失败与环境故障。</p></div><div><small>4 / 计算更新</small><strong>这条经验怎样影响参数</strong><p>确认概率比较、学习信号和加权方式，并检查哪些经验最终被使用。</p></div></div><figcaption class="figure-caption">按一次经验进入训练的顺序核对代码。图根据 verl、Agent Lightning、AgentFly 等已读实现整理；各框架字段和计算方式不同，不是共同采用的一份协议。</figcaption></figure>
 <div class="interactive"><div class="lab-header"><div><div class="lab-label">资料浏览 / 按任务追路径</div><h3>从当前问题选择要读的实现</h3></div><span class="tag">静态源码调研</span></div><p>切换任务，查看已有材料支持的选型理由。这里不做未经实测的排名；推荐的是下一步去核对哪条路径。</p><label for="core-framework-task">我们当前最需要什么？</label><select id="core-framework-task"><option value="visual">先建一个同步视觉交互基线</option><option value="async">研究慢轨迹与策略陈旧性</option><option value="media">训练图像 / 视频生成</option><option value="existing">将已有 agent 接入训练</option><option value="all">浏览全部八个训练框架</option></select><div id="core-framework-list" class="core-framework-list" aria-live="polite"></div><p class="source-note">快照沿用 2026-10-29 / 30 的调研。固定 SHA、精度与后端交集、论文阅读范围见 <a href="#doc-frameworks">训练框架完整比较</a>；本页没有安装或复现这些框架。</p></div>
-<h2>框架之外，还要检查执行与结果</h2><div class="prose"><p>应用适配器解决“已有调用怎样进入训练”；环境与验证器解决“这次尝试到底发生了什么、是否完成”。把这两层交给不同项目，并不会自动消除它们之间的边界。下面按这条数据链整理代码阅读入口。</p></div>
+<h2>框架之外，还要检查执行与结果</h2><div class="prose"><p>训练器能接受一条记录，不代表这条记录反映了真实执行。例如浏览器已经保存，但请求回复丢失，系统可能把它误记为失败；重试时还可能重复发出通知。读代码时因此要继续往环境一侧走，查清调用、失败分类、恢复和结果检查。下面这些项目分别提供了相关实现，原调研只做了选择性静态阅读，没有把所有组合实际跑通。</p></div>
 <div class="core-code-map">
-<div><span class="lab-label">01 / 接通已有应用</span><h3>ART · Agent Lightning</h3><p>ART 的应用循环与轨迹存储让一次尝试怎样评分、训练和恢复变得可查；Lightning 追踪原始概率、样本身份和奖励映射。</p><p class="source-note">边界：运行日志不自动等于训练样本；视觉输入与概率还需在我们自己的路径上核对。</p></div>
-<div><span class="lab-label">02 / 规定奖励给哪里</span><h3>Trinity-RFT · AgentFly</h3><p>步骤奖励、终态广播和局部分组已经有实现。研究价值要继续问：这些步骤为什么可比，错误比较是否真的改变最终控制。</p><p class="source-note">边界：接口支持细粒度更新，不构成每一步因果贡献已被识别的证明。</p></div>
-<div><span class="lab-label">03 / 操作环境并检查状态</span><h3>BrowserGym · AndroidWorld</h3><p>初始化、动作执行、成功检查与清理都有可读路径。后台文件可以补足截图证据，reset 和评分器的副作用也要验收。</p><p class="source-note">边界：有 reset 不等于任意时刻都能精确恢复；程序 checker 只覆盖写出的任务条件。</p></div>
-<div><span class="lab-label">04 / 保存失败的含义</span><h3>NeMo Gym · Harbor</h3><p>区分环境失联与 agent 做错，避免读取旧 reward，恢复原来仍在执行的命令。这些处理保护一次尝试的真实含义。</p><p class="source-note">边界：排除环境失败也可能改变样本构成，不能只看保留下来的轨迹分数。</p></div>
+<div><span class="lab-label">01 / 接通已有应用</span><h3>ART · Agent Lightning</h3><p>可以从 ART 的应用循环和轨迹存储查一次尝试怎样被评分、送去训练，以及中断后怎样恢复。Agent Lightning 则有追踪原始概率、关联样本编号、把奖励对应到样本的实现。</p><p class="source-note">还要核对：一份能用来排错的日志，未必保存了训练所需的全部输入与概率。需要沿我们实际使用的路径检查。</p></div>
+<div><span class="lab-label">02 / 规定奖励给哪里</span><h3>Trinity-RFT · AgentFly</h3><p>已有代码支持给步骤单独赋奖励，也有把任务结束时的奖励传给多个步骤、或者将部分步骤放在一组比较的做法。因此，研究不能只停在“我们给每步一个分数”；还要解释这些比较为什么成立，是否使后续动作选得更好。</p><p class="source-note">还要核对：给每一步计算训练信号，不等于已查明这一步对成败的因果贡献。</p></div>
+<div><span class="lab-label">03 / 操作环境并检查状态</span><h3>BrowserGym · AndroidWorld</h3><p>这两个项目提供了任务初始化、执行动作、检查成功和清理环境的具体代码。对于截图看不出的结果，可以继续查后台文件或应用状态，确认评分实际检查了什么。</p><p class="source-note">还要核对：reset 通常表示重新开始任务，不等于能恢复到任意中间时刻。评分程序本身是否改变了环境，也需要检查。</p></div>
+<div><span class="lab-label">04 / 保存失败的含义</span><h3>NeMo Gym · Harbor</h3><p>原调研在这些项目中读到的处理包括：区分环境失联与 agent 做错、避免读取上次遗留的奖励，以及恢复仍在执行的命令。否则同一个零分可能混合完全不同的原因，训练也就可能学错。</p><p class="source-note">还要核对：把环境失败的数据排除以后，哪些任务被删得更多？如果被排除的任务也更难完成，只看留下来的分数就可能高估整体效果。因此要连同排除比例和任务类型一起报告。</p></div>
 </div>
 <p class="source-note">以上均为原调研的选择性静态阅读；OpenWebRL 的视觉网页循环与训练 / 离线 judge 解析差异，以及各项目固定源码和维护记录，见 <a href="#doc-projects">开源项目代码调研</a>。原文明确区分构造输入上的解析差异与真实误判率。</p>
-<aside class="takeaway"><strong>本质分析 · 判断</strong><p>先复用已经存在的接线工作，把研究时间留给真正会改变结论的条件。维护日期、功能清单和 star 数不能替代数据路径；修一个参数或 parser 的错误很有必要，但更广泛的研究主张还需要跨任务证据。</p></aside>
+<blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>把现成 agent 接进现成训练器，是有用的工程，但这件事本身还不是新的学习方法。若只是修正了一处数据解析，让原本应该正确的数据终于正确了，就把修复和收益讲清楚；若要进一步声称解决了某类训练难题，就需要证明问题会重复出现、现有做法为何不够，以及改进能否跨任务成立。项目名字有多大、star 有多少，都不能代替这几项证据。</p></blockquote>
 </section>
 
 <section class="chapter" id="chapter-essence" data-page hidden aria-labelledby="essence-title">
-<div class="kicker">07 / 把新名词放回老问题</div><h1 id="essence-title">经典范式，<br>帮助我们看清还缺什么。</h1>
-<p class="lede">Harness 遇到操作系统和运行时的问题，RL infra 遇到计算、通信和调度的问题，学习仍要面对不完整状态和有限反馈。对应到旧理论以后，更值得追问的是：它成立所需的条件，在我们的新任务上还成立吗？</p>
+<div class="kicker">07 / 从经典问题理解今天的工作</div><h1 id="essence-title">新名字背后，<br>哪些问题早就有人研究过？</h1>
+<p class="lede">说“harness 像操作系统”，有用的地方不只是这个比喻好记。它提醒我们检查一些具体责任：几个任务同时运行时，资源怎样分配；程序中断后，怎样知道哪些操作已经完成。借助经典理论，我们可以判断一个新项目到底解决了什么，也能看清它还有哪些条件没有满足。</p>
+<div class="prose"><h2>先看一次保存中断，会留下什么问题</h2>
+<p>继续使用修改网页记录的例子。浏览器已经把新名称写入后台，但回复在途中丢了。负责执行的 harness 只看到超时，于是再次点击保存。如果保存还会发送通知，用户可能收到两次通知。恢复模型的对话记录，不能自动恢复外部系统到操作之前。</p>
+<p>这是分布式系统里已有的问题：发送方不知道接收方是否完成了操作。常用的一个概念是 <strong>idempotency（幂等性）</strong>，指同一操作重复执行，效果仍与执行一次相同。它需要具体设计，例如识别重复请求；不是让模型在提示里承诺“我不会重复”。Temporal 的文档也明确区分持久执行记录与外部操作的幂等性。<a href="#doc-essence">本质与演进 §2</a> 保留了完整讨论与官方出处。</p>
+<p>下图把各部分职责分开。环境把信息交给 harness，harness 再组织模型实际读取的输入；模型选出动作后，仍要由 harness 调用工具。轨迹保存了经过，verifier 检查结果，learner 才据此更新策略。这样读图，就能指出重复执行发生在哪一段，而不用笼统归因于“agent 不够聪明”。</p></div>
 <figure class="figure core-cycle-figure" id="core-cycle-figure" aria-labelledby="core-cycle-caption">
 <svg class="diagram" viewBox="0 0 520 490" role="img" aria-labelledby="core-cycle-title core-cycle-desc">
 <title id="core-cycle-title">执行循环与学习循环的责任关系</title><desc id="core-cycle-desc">环境把观察交给 harness，由 harness 组织模型实际可见的输入；策略输出动作，再由 harness 执行工具。Harness 保存轨迹，verifier 检查环境结果，学习器结合轨迹和奖励更新策略。策略可以固定，执行循环仍能运行。</desc>
@@ -74,17 +93,19 @@
 </svg>
 <figcaption class="figure-caption" id="core-cycle-caption">概念图：harness 组织实际输入并执行工具；执行可以在固定策略下持续运行，轨迹和任务检查共同支撑学习。把 verifier 单独画出来，只是区分职责，并不证明它的判断具有统计独立性。原图定义与论证见 <a href="#doc-essence">本质与演进 §1</a>。</figcaption>
 </figure>
-<div class="interactive"><div class="lab-header"><div><div class="lab-label">概念图 / 对应与边界</div><h3>选择一个新名词，沿经典问题追下去</h3></div></div><div id="core-paradigm-buttons" class="controls"></div><div id="core-paradigm-panel" class="core-paradigm" aria-live="polite"></div><p class="source-note">这是本文的分析框架，不是全部思想的首创史。经典来源与实际阅读范围详见 <a href="#doc-essence">本质与演进</a>。</p></div>
-<div class="prose"><h2>这一轮的新意，来自哪些条件改变</h2><p>基础模型让很多任务有了有用的初始策略，不必每次从近乎随机的动作开始；语言和代码使可表达行为范围扩大；长历史、视觉输入、工具等待和评分调用又改变了成本。旧原理可以在这些新条件下产生重要的新方法和新系统。</p><p>因此，我会分别看三种贡献：是否改变了估计或保证，是否更有效地处理了一种误差，是否让原本无法承受的学习过程变得可行。借用分页、调度或价值学习并不会让贡献失色；真正需要降低评价的是没有新增可验证能力，却只更换了叙述的工作。</p></div>
+<blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>如果一个“agent OS”只安排几个角色互相发消息，却说不清超时后怎样恢复、工具权限由谁限制、哪些记录不会丢，那么 OS 在这里主要还是个比喻。判断它是否有进展，应看这些责任有没有得到实现和检验；给工作流换一个更宏大的名字，不会自动增加这些能力。</p></blockquote>
+<div class="prose"><h2>把类比用到其他部分</h2><p>下面每个按钮对应一组问题。例如 <strong>memory</strong> 保存历史，是为了让模型知道现在处于什么情况；<strong>world model</strong> 预测动作后果，是为了帮助选择下一步。选择一个词，先看它在任务里承担什么作用，再看经典方法的条件是否仍然满足。这些对应是我们的分析，不是在宣布所有工作都没有新意。</p></div>
+<div class="interactive"><div class="lab-header"><div><div class="lab-label">概念比较</div><h3>这个部件解决什么问题，类比又在哪失效？</h3></div></div><div id="core-paradigm-buttons" class="controls"></div><div id="core-paradigm-panel" class="core-paradigm" aria-live="polite"></div><p class="source-note">经典来源与实际阅读范围详见 <a href="#doc-essence">本质与演进</a>。</p></div>
+<div class="prose"><h2>思想有先例，为什么今天仍可能做出重要工作</h2><p>过去在某些环境中，策略一开始几乎什么都不会，需要大量尝试才能做出有用动作。基础模型已经读过许多语言和代码材料，能为一些任务提供有用的起点。与此同时，一次任务也变得更长：模型要处理不断增加的历史和截图，等待工具，再调用另一个模型评分。这些条件改变了哪些方法值得采用，也改变了主要成本在哪里。</p><p>因此，一项工作可能提出了更合适的学习目标，可能找出并修正了一种过去没控制好的误差，也可能让原本太慢或太贵的训练终于能运行。三种贡献都值得认真看。PagedAttention 借用分页的思想管理模型生成时保存的注意力计算数据，就是系统实现能产生实际价值的例子；这与把十轮对话压成一句摘要不同，后者会直接删掉信息。评价新意时，应说清保留了什么、改变了什么、解决了什么限制。</p></div>
 <p class="source-note">相关实例：<a href="https://arxiv.org/html/2309.06180v1" target="_blank" rel="noopener noreferrer">PagedAttention</a>、<a href="https://arxiv.org/abs/2502.13923" target="_blank" rel="noopener noreferrer">Qwen2.5-VL</a>。这里对贡献层次的区分是作者判断。</p>
-<h2>不画一个虚构的“完成百分比”</h2><div class="prose"><p>可大量模拟、真实交互昂贵、只能使用固定日志，是三种不同学习条件。我们还需要分别验收执行、状态、反馈、学习和迁移。下面切换任务环境，看同一条进度线为什么会有不同的下一关。</p></div>
+<h2>判断进展，先看环境允许我们怎样试错</h2><div class="prose"><p>棋盘游戏通常可以复制局面，分别试两个动作，再按规则判断胜负；真实网页可能已经向外部系统提交了修改，无法随意撤销；机器人还要花真实时间把物体放回原处。它们都可以讨论 RL，但获得一次经验的成本、能否回到同一起点、怎样确认成功，差别很大。</p><p>所以这里不把整个领域画成一个“完成了百分之多少”的进度条。我们分别看五件事：操作能否可靠执行，状态能否保存和恢复，结果能否正确检查，经验能否改善后续行动，以及换任务后是否仍有效。下面切换环境，读每一项已经有哪些基础、还要检查什么；这些是定性判断，不是测得的领域排名。</p></div>
 <div class="interactive"><label for="core-maturity-context">在哪类任务里判断进度？</label><select id="core-maturity-context"><option value="code">可复位、具有测试的代码任务</option><option value="gui">依赖真实网站的视觉 GUI</option><option value="robot">需要真实物理动作的机器人</option></select><div id="core-maturity" aria-live="polite"></div><p class="figure-caption">定性分析，不是各领域统计或能力排名。某些代码任务不可完整复位，某些 GUI 可精确模拟；分类依据是实际条件，不能只按任务名称归类。</p></div>
-<h2>未来值得看四种变化</h2><div class="core-futures">
-<div><span>01</span><h3>执行机制更明确</h3><p>持久记录、权限、去重和恢复若能被独立系统共同复用，就会逐渐成为公共基础。若每次仍需重做专用流程，就应降低对统一层的预期。</p></div>
-<div><span>02</span><h3>学习进入自己会遇到的状态</h3><p>静态示范以外，还需覆盖错误动作之后的处境。教师、纠错、蒸馏和 RL 的组合是否值得采用，要连同反馈偏差和调用成本一起比较。</p></div>
-<div><span>03</span><h3>搜索先在条件合适处兑现</h3><p>能廉价分支、能验证后果时，搜索可以提供更好的学习目标。模拟越逼真不等于动作排序越准，最终仍要看真实执行的同成本收益。</p></div>
-<div><span>04</span><h3>环境与数据选择成为研究对象</h3><p>训练循环能复用之后，采什么任务、信什么反馈、哪些经验可共同更新就更关键。如果控制这些条件后收益很少，这条预测也需要收缩。</p></div>
+<h2>未来值得观察的四种变化</h2><div class="core-futures">
+<div><span>01</span><h3>重复执行和恢复，不必每个项目重做</h3><p>如果不同 agent 都能复用可靠的操作记录、权限检查和请求去重，开发者就能把更多精力放在任务本身。可以观察这些机制是否真的被不同系统采用；若每接一个工具仍要重写大量特殊流程，就不能过早宣布统一基础设施已经形成。</p></div>
+<div><span>02</span><h3>训练覆盖模型自己犯错后的处境</h3><p>正确示范告诉模型应该怎样走，却未必包含它误点“取消”以后该怎么办。一个值得观察的方向，是在模型实际走到的页面上补充指导，再用模仿学习或 RL 改进策略。判断收益时，需要把获得这些指导的成本一起计入，不能把更强教师的帮助当成免费资源。</p></div>
+<div><span>03</span><h3>能便宜试分支的任务，先用好搜索</h3><p>如果同一起点可以反复恢复，就能先试几个候选动作，用结果帮助模型学习。若只能靠模型预测后果，则要检查预测是否真的把较好动作排在前面。未来画面很逼真还不够；最终应比较同样成本下，真实任务是否完成得更好。</p></div>
+<div><span>04</span><h3>把任务和评分方式也当成研究变量</h3><p>训练代码能够复用以后，选择哪些任务、给什么反馈、哪些经历允许放在一起比较，可能成为主要差别。要验证这个判断，可以固定模型和更新方法，只改变这些条件。若效果很小，或者收益完全来自多用了预算，我们就应该降低对这一方向的预期。</p></div>
 </div>
 <p class="source-note">以上是有条件的预测，非带年份的路线图。对应经典与近期依据、改判条件见 <a href="#doc-essence">本质与演进 §8</a>。</p>
-<aside class="takeaway"><strong>我们愿意押注的工作 · 判断</strong><p>把一类含糊失败变成有适用条件的知识：什么时候局部动作比较可信，保留哪些历史能修正误差，什么时候必须多看一次，修正是否值得成本。这样的作品可以被别人检验和复用。下一步由 <a href="#chapter-directions">候选方向的首实验</a> 来约束，而不是由一个宏大名字来决定。</p></aside>
+<blockquote class="takeaway editorial"><strong>我愿意押注的工作（研究判断）</strong><p>一个能准确说明“在这些条件下，这种反馈会误导训练；补上这项信息后，错误减少，而且成本值得”的小项目，比一个什么都能接、却说不清为什么变好的通用平台，更适合做我们的第一件代表作。它的价值在于别人能复查、能反驳、也能用到自己的系统里。具体是否值得做，仍由 <a href="#chapter-directions">首实验</a> 决定。</p></blockquote>
 </section>

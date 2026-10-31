@@ -12,13 +12,13 @@
   <a class="brand" href="#chapter-start"><span class="brand-mark" aria-hidden="true">a<span>→</span>r</span><span>Agentic RL<small>研究读本 · 2026.10</small></span></a>
   <div class="side-label">沿着问题读</div>
   <nav class="chapter-nav" aria-label="图解章节">
-    <a href="#chapter-start"><span>01</span>一次经历，怎样成为学习</a>
-    <a href="#chapter-systems"><span>02</span>计算与经验怎样流动</a>
-    <a href="#chapter-vision"><span>03</span>看见、行动与真实结果</a>
-    <a href="#chapter-frameworks"><span>04</span>把论文落到代码里</a>
+    <a href="#chapter-start"><span>01</span>执行任务与训练模型</a>
+    <a href="#chapter-systems"><span>02</span>训练为什么慢，异步改变什么</a>
+    <a href="#chapter-vision"><span>03</span>截图、动作与实际结果</a>
+    <a href="#chapter-frameworks"><span>04</span>训练框架的代码怎样读</a>
     <a href="#chapter-trends"><span>05</span>近三个月，什么在改变</a>
     <a href="#chapter-directions"><span>06</span>我们该从哪个问题开始</a>
-    <a href="#chapter-essence"><span>07</span>本质、进度与下一步</a>
+    <a href="#chapter-essence"><span>07</span>经典问题与未来判断</a>
   </nav>
   <div class="side-label">保留完整论证</div>
   <nav class="document-nav" aria-label="原文资料">
@@ -31,21 +31,21 @@
 <div class="workspace">
   <header class="topbar">
     <button id="menu-toggle" class="quiet menu-button" aria-expanded="false" aria-controls="sidebar" type="button">目录</button>
-    <div id="breadcrumb">图解阅读 / 从经历到学习</div>
+    <div id="breadcrumb">图解阅读 / 执行任务与训练模型</div>
     <div class="top-tools"><label class="search-label"><span class="sr-only">搜索全部调研正文</span><input id="site-search" type="search" placeholder="搜索全部正文…" autocomplete="off" aria-controls="search-results"></label><button id="print-page" class="quiet" type="button">打印本章</button></div>
   </header>
   <div id="search-results" class="search-results" hidden aria-live="polite"></div>
   <main id="main">
     @@MODULES@@
     <section class="chapter" id="library" data-page hidden aria-labelledby="library-title">
-      <div class="kicker">原文资料 / 八篇完整收录</div><h1 id="library-title">图帮助理解，<br>论证仍然留在这里。</h1>
-      <p class="lede">图解按理解顺序重新组织内容。这一部分保留八份 Markdown 的完整正文、表格、版本记录与出处，方便回到细节，核查一个判断到底由什么支持。</p>
+      <div class="kicker">原文资料 / 八篇完整收录</div><h1 id="library-title">八篇完整原文，<br>供你继续阅读和核查。</h1>
+      <p class="lede">前面的章节重新安排了解释顺序，并用操作演示具体问题。这里保留八篇调研的完整正文、表格、版本记录与出处。如果想知道一个判断参考了哪些论文、代码读到了哪里，可以继续查原文。</p>
       <div id="library-list" class="library-list"></div>
       <aside class="takeaway"><strong>怎样读证据</strong><p>“证据”指所读论文、官方文档或固定源码直接支持的内容；“判断”是基于这些材料作出的取舍；“大胆设想”需要实验。源码存在、维护活跃与已经复现，是三个不同结论。本 HTML 没有重新测量论文结果，也没有运行训练。</p></aside>
     </section>
     @@DOCUMENTS@@
     <nav class="page-turn" aria-label="章节翻页"><a id="prev-page" href="#chapter-start">上一章</a><a id="next-page" href="#chapter-systems">下一章 →</a></nav>
-    <footer>AgenticRL / 研究工作稿 <span>图解是模型，现实需要验收。</span><a href="#library">核查原文与出处 ↗</a></footer>
+    <footer>AgenticRL / 研究工作稿 <span>演示帮助理解，实验结果请查原文。</span><a href="#library">核查原文与出处 ↗</a></footer>
   </main>
 </div>
 <noscript><div class="noscript-note">JavaScript 未开启：交互不可用，以下原文与章节仍可阅读。</div><style>[data-page][hidden]{display:block!important}.sidebar,.topbar,.page-turn{display:none}.workspace{margin:0}</style></noscript>

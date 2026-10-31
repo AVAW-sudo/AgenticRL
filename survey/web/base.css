@@ -8,3 +8,10 @@
 @media(max-width:420px){.top-tools button{font-size:11px;padding:6px}.search-label input{width:155px}h1{font-size:32px}.control{min-width:100%}.controls button{flex-grow:1}.lab-header{align-items:flex-start}.library-row small{overflow-wrap:anywhere}.original-body{font-size:15px}.original-body h1{font-size:28px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.chapter{animation:none}*{transition:none!important}}
 @media print{.sidebar,.topbar,.search-results,.page-turn,main>footer,.step-controls{display:none!important}.workspace{margin:0}main{max-width:none;padding:0}.chapter{animation:none}.interactive{break-inside:avoid;border-color:#aaa}.table-scroll{overflow:visible}table{font-size:10px}a{color:inherit}.original-body{font-size:12px}h1{font-size:28px}h2{font-size:22px}.document-toc{display:none}body{background:white}}
+
+/* Author analysis is visually distinct from source quotations and lab output. */
+blockquote.editorial{position:relative;margin:34px 0;padding:25px 30px;background:#f3e8d8;border:1px solid #dfc9a9;border-left:5px solid #a7592d;border-radius:0 7px 7px 0;max-width:900px}
+blockquote.editorial>strong{display:block;font-size:13px;font-weight:650;letter-spacing:.04em;margin-bottom:10px;color:#75442b}
+blockquote.editorial p{font-size:17px;line-height:2;color:#483b2f;margin:0}
+blockquote.editorial p+p{margin-top:12px}
+@media(max-width:600px){blockquote.editorial{padding:20px;margin:26px 0}blockquote.editorial p{font-size:16px}}

@@ -1,20 +1,22 @@
 <section class="chapter" id="chapter-systems" data-page hidden>
   <header class="prose">
-    <p class="kicker">系统教学 · 三个可以亲手调整的过程</p>
-    <h1>更快地产生经历，为什么不一定更快地学好？</h1>
-    <p class="lede">一次网页任务里，模型在生成，浏览器在等待，训练器在更新。下面把时间、数据选择和更新条件分开，让你看清一个系统改动究竟改变了什么。</p>
-    <p>这里的 <strong>rollout</strong> 是执行一次任务、收集观察与动作的过程；留下的记录叫 <strong>trajectory（轨迹）</strong>。<strong>策略</strong>决定模型在给定输入下怎样选择动作。三个交互都用人为设定的数字解释机制，<strong>不是论文结果，也没有运行训练</strong>。</p>
+    <p class="kicker">02 / 采集经历与更新模型</p>
+    <h1>网页还没返回，训练器要继续等吗？</h1>
+    <p class="lede">假设任务是在网页里把商品数量改成两件，再保存。模型生成点击命令可能很快，但它得等页面打开、表单提交、新截图返回，才能决定下一步。要让训练更快，我们首先得知道：时间究竟花在了哪里？</p>
+    <p>让模型从头尝试一次任务，同时记录它看到了什么、做了什么、结果如何，这个采集过程叫 <strong>rollout</strong>；留下的有序记录叫 <strong>trajectory（轨迹）</strong>。模型根据已有信息选择下一步动作的概率规则，叫 <strong>policy（策略）</strong>。更新模型参数以后，同一个页面上各个动作被选中的概率就可能改变。</p>
+    <p>下面先算单次任务能省多少时间，再看多个任务为什么要边采集、边学习，最后解释这种做法为何需要保存旧模型的概率。三个交互都采用人为设定的数字，<strong>用于解释机制，不是论文结果，也没有运行训练</strong>。</p>
   </header>
 
   <article class="interactive" aria-labelledby="sys-amdahl-title">
     <div class="prose">
-      <p class="kicker">01 · 加速哪一段，才会缩短等待？</p>
-      <h2 id="sys-amdahl-title">先固定工作，再计算整体加速</h2>
-      <p>设一次任务原来耗时 100 秒，环境等待与模型生成严格串行。我们只加速生成，其余时间不变。试着把生成加速到十倍，再逐渐提高环境等待占比：更快的模型为何越来越难缩短整项任务？</p>
+      <p class="kicker">01 / 时间花在哪里</p>
+      <h2 id="sys-amdahl-title">模型快十倍，整项任务能快多少？</h2>
+      <p>先只看一次任务。假设它原来需要 100 秒，其中 20 秒用于模型生成，80 秒用于等待网页和工具。在这个简化例子里，两部分先后发生，不能重叠。把生成加速十倍，20 秒变成 2 秒，但网页仍然要等 80 秒；所以整项任务从 100 秒变成 82 秒。</p>
+      <p>先保持“生成速度 10 倍”，把等待占比从 80% 调到 20%。蓝色部分同样被压缩到原来的十分之一，为什么这次省下的总时间更多？两条时间条使用同一刻度，可以直接比较。</p>
     </div>
     <div class="controls sys-controls">
-      <div class="control"><label for="sys-wait">环境等待占原时间 <output id="sys-wait-label" for="sys-wait">80%</output></label><input id="sys-wait" type="range" min="0" max="100" step="5" value="80"></div>
-      <div class="control"><label for="sys-speed">生成速度提高到 <output id="sys-speed-label" for="sys-speed">10 倍</output></label><input id="sys-speed" type="range" min="1" max="20" step="1" value="10"></div>
+      <div class="control"><label for="sys-wait">原来有多少时间在等网页或工具？<output id="sys-wait-label" for="sys-wait">80%</output></label><input id="sys-wait" type="range" min="0" max="100" step="5" value="80"></div>
+      <div class="control"><label for="sys-speed">把模型生成速度提高到原来的<output id="sys-speed-label" for="sys-speed">10 倍</output></label><input id="sys-speed" type="range" min="1" max="20" step="1" value="10"></div>
     </div>
     <figure class="figure sys-figure">
       <div class="sys-legend"><span><i class="sys-key sys-environment"></i>环境等待</span><span><i class="sys-key sys-generation"></i>模型生成</span></div>
@@ -23,59 +25,71 @@
       <figcaption class="figure-caption">两条都以原来的 100 秒为同一刻度。缩短后的空白是真正省下的时间。</figcaption>
     </figure>
     <div class="takeaway sys-result" id="sys-amdahl-result" role="status" aria-live="polite" aria-atomic="true">80 秒等待没有改变；20 秒生成变成 2 秒。总时间 82 秒，整体约快 1.22 倍。</div>
-    <p class="source-note">公式：新时间 = 等待时间 + 原生成时间 ÷ 生成加速倍数。它只描述这项固定、串行工作；并发、批处理和资源布局改变后需重新建模，<strong>不是整个集群吞吐的上限，更不是学习效果的预测</strong>。思想来源：<a href="https://www3.cs.stonybrook.edu/~rezaul/Spring-2012/CSE613/reading/Amdahl-1967.pdf" target="_blank" rel="noopener">Amdahl 1967 原文重印</a>；解释见 <a href="#doc-essence">本质与演进 §3.1</a>。</p>
+    <div class="prose"><p>这里的计算是：<strong>新时间 = 等待时间 + 原生成时间 ÷ 生成加速倍数</strong>。这是 Amdahl 思路最直接的用途：加速某一部分以前，先看它占了多少时间。它没有说等待无法改善，而是说，只优化模型生成，不能顺便把网页等待也消掉。</p><p>于是我们自然会想到另一个办法：一个任务在等网页时，让设备处理其他任务。这样可能提高单位时间内完成的任务数，也就是<strong>吞吐</strong>，即使单个网页仍然打开得一样慢。下面要问的就是，多个任务同时进行以后，训练器应该等到什么时候才更新。</p></div>
+    <p class="source-note">算例只描述工作量不变、各段先后执行的一次任务。增加并发、合并请求一起计算，或改变设备分配后，需要重新计算；<strong>82 秒不是整个集群吞吐的上限，也不预测模型能学得多好</strong>。思想来源：<a href="https://www3.cs.stonybrook.edu/~rezaul/Spring-2012/CSE613/reading/Amdahl-1967.pdf" target="_blank" rel="noopener">Amdahl 1967 原文重印</a>；解释见 <a href="#doc-essence">本质与演进 §3.1</a>。</p>
   </article>
 
   <article class="interactive" aria-labelledby="sys-timeline-title">
     <div class="prose">
-      <p class="kicker">02 · 提前更新，和用到全部数据是两件事</p>
-      <h2 id="sys-timeline-title">同样四条任务，改变什么时候更新</h2>
-      <p>A、B、C、D 分别花 2、3、4、10 秒，四个独立 worker 同时开始，使用固定策略 π₀ 做到结束。训练设备另占一份资源，每次更新固定花 1 秒。同步方案等四条收齐；异步方案每收齐两条就更新，最后不足两条时才允许单独更新。</p>
-      <p>先看完整运行，再把观察窗口缩到 6 秒。此时谁已经参与更新？最后再选择“丢弃超时任务”，比较<strong>暂时未用到</strong>和<strong>永久排除</strong>的区别。</p>
+      <p class="kicker">02 / 有些任务还没做完，先用已有数据学习</p>
+      <h2 id="sys-timeline-title">训练器一定要等最慢的任务吗？</h2>
+      <p>分布式 RL 常把工作分给两种进程。<strong>Actor</strong> 执行策略，与环境交互并收集轨迹；<strong>learner</strong> 接收这些轨迹，根据反馈计算损失、更新模型参数。这里的 actor 指负责采集的进程。它们可以各用自己的设备，也可以按系统安排共享设备；下面先假设采集和训练互不争抢资源。</p>
+      <p>一种简单安排是：同时启动一批任务，等所有轨迹收齐，再做更新。这叫<strong>同步训练</strong>。另一种安排是：先完成的轨迹攒够一小批，就开始更新，其他任务继续运行。这叫<strong>训练异步</strong>，目的是少等慢任务。仅仅并发发送工具请求，还不意味着训练异步；如果更新仍要等整批返回，等待边界依然存在。</p>
+      <p>图里有 A、B、C、D 四个任务，分别需要 2、3、4、10 秒。四个 actor 同时开始，都用初始策略 π₀ 做到结束。同步方案收齐四条后更新；异步方案每收到两条就更新。为方便读图，每次更新都设为 1 秒；如果最后只剩一条，要等其余任务已结束或超时，才把它单独用于更新。</p>
+      <p>先看完整过程：异步何时完成第一次更新？再选择“只看到第几秒”，把时间设为 6 秒；最后改成“到时丢弃没完成的任务”。后两种操作看起来都只剩快任务，但一种是<strong>暂时还没等到</strong>，另一种是<strong>以后也不用了</strong>。</p>
     </div>
     <div class="controls sys-controls">
-      <div class="control"><label for="sys-timeline-mode">观察规则</label><select id="sys-timeline-mode"><option value="all">等全部完成</option><option value="window">只看有限时间窗口</option><option value="timeout">丢弃超时任务，再处理剩余数据</option></select></div>
-      <div class="control"><label for="sys-cutoff">窗口 / 超时阈值 <output id="sys-cutoff-label" for="sys-cutoff">6 秒</output></label><input id="sys-cutoff" type="range" min="1" max="12" step="1" value="6" disabled><small id="sys-cutoff-help">完整运行使用全部任务；切换规则后可调时间。</small></div>
+      <div class="control"><label for="sys-timeline-mode">怎样处理还没完成的任务？</label><select id="sys-timeline-mode"><option value="all">一直等到全部完成</option><option value="window">只看到第几秒，任务仍会继续</option><option value="timeout">到时丢弃没完成的任务</option></select></div>
+      <div class="control"><label for="sys-cutoff">看到或等待第几秒？<output id="sys-cutoff-label" for="sys-cutoff">6 秒</output></label><input id="sys-cutoff" type="range" min="1" max="12" step="1" value="6" disabled><small id="sys-cutoff-help">现在会等完四个任务；换一种规则后，可以调节时间。</small></div>
     </div>
     <figure class="figure sys-figure">
       <div class="sys-legend"><span><i class="sys-key sys-complete"></i>完成</span><span><i class="sys-key sys-pending"></i>尚未完成</span><span><i class="sys-key sys-discard"></i>超时排除</span></div>
       <div class="sys-axis" aria-hidden="true"><span>0 秒</span><span>4</span><span>8</span><span>12 秒</span></div>
       <div id="sys-task-lanes" class="sys-lanes" role="img" aria-label="四条说明性任务的完成时间"></div>
       <div class="two-col sys-update-grid">
-        <div class="stage"><h3>同步：整批等齐</h3><div id="sys-sync-lanes"></div></div>
-        <div class="stage"><h3>异步：每两条更新</h3><div id="sys-async-lanes"></div></div>
+        <div class="stage"><h3>同步：等这一批收齐再更新</h3><div id="sys-sync-lanes"></div></div>
+        <div class="stage"><h3>异步：每收齐两条就更新</h3><div id="sys-async-lanes"></div></div>
       </div>
-      <figcaption class="figure-caption">时间轴始终为 0–12 秒。虚线标出窗口或超时阈值；淡色更新表示该规则下计划的后续步骤。颜色之外，文字同时标明状态。</figcaption>
+      <figcaption class="figure-caption">时间轴始终为 0–12 秒。竖虚线表示选定的观察或超时时刻，浅色保留原定的剩余时长；对已经丢弃的任务，这段剩余工作不会继续。先看上方任务何时完成，再看下方训练何时用到它们。</figcaption>
     </figure>
     <div class="takeaway sys-result" id="sys-timeline-result" role="status" aria-live="polite" aria-atomic="true">完整运行时两种方案都用到四条轨迹；异步可以更早完成第一次更新。</div>
-    <p class="source-note">假设任务耗时不随权重变化、没有通信开销、训练不会争抢环境资源。同步与异步的更新批大小不同，因此这里只比较事件顺序，<strong>不能据此比较算法效果或宣称异步更快</strong>。策略版本只作标记，不模拟梯度。历史机制见 <a href="https://proceedings.mlr.press/v80/espeholt18a/espeholt18a.pdf" target="_blank" rel="noopener">IMPALA §3–4</a>、<a href="https://arxiv.org/pdf/1910.06591v2" target="_blank" rel="noopener">SEED RL §3</a>；现代边界见 <a href="#doc-frameworks">训练框架对比</a>。</p>
+    <div class="prose"><p>这也说明“异步会不会改变训练数据”要分情况。在固定的一批任务里，如果最后全部完成、每条都用一次，最终任务数量可以相同，只是进入更新的时间不同。若到点就丢弃慢任务，最后使用的数据才真的少了一部分。真实系统还可能不断补充新任务，或在给定时间到达后停止训练；那时也要检查谁被留下、谁没有得到使用。</p><p>还有一个变化，即使不丢数据也会出现：异步第一次更新结束后，learner 已经得到 π₁；此时 C 刚完成，D 还在做，但它们都使用 π₀。等第二次更新用到这两条轨迹时，训练器拿到的是较旧策略产生的经验。这种新旧差距叫 <strong>staleness</strong>。版本号相差多少是一种容易记录的尺度，但相差一次更新究竟让动作概率变了多少，还得实际比较。下一节就解释为什么要保存这些概率。</p></div>
+    <blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>如果一个异步系统靠丢掉慢任务得到了漂亮的速度数字，我们首先要问的是：它是否少做了原本要学的任务。主动放弃昂贵任务可以是合理的产品选择，但这已经改变了比较对象。只有把丢弃的任务也交代清楚，再比较相同任务要求下达到同一成功率的成本，才有理由把它称作学习效率的提升。</p></blockquote>
+    <p class="source-note">本图假设任务耗时固定、没有通信开销、训练不抢占采集资源；两种方案每次更新的数据量还不一样。所以它只解释先后顺序，<strong>不比较真实算法的效果或吞吐</strong>。耗时长短不代表任务难度；π₀、π₁ 只是版本标记，没有计算梯度。Actor 与 learner 分离及旧数据处理见 <a href="https://proceedings.mlr.press/v80/espeholt18a/espeholt18a.pdf" target="_blank" rel="noopener">IMPALA §3–4</a>、<a href="https://arxiv.org/pdf/1910.06591v2" target="_blank" rel="noopener">SEED RL §3</a>；请求并发与训练异步的区别，以及现代实现的限制，见 <a href="#doc-frameworks">训练框架对比 §2、§4</a>。</p>
   </article>
 
   <details class="interactive sys-details" open>
-    <summary id="sys-ratio-title">03 · 一个概率比和一个 mask，分别改了什么？</summary>
+    <summary id="sys-ratio-title">03 / 数据来自旧模型，还能怎样用来训练？</summary>
     <div class="prose">
-      <h2>把旧概率、真实输入和损失位置分开</h2>
-      <p>给定同一段历史 h，旧策略 μ 选择动作 a 的概率是 0.2，当前策略 π 的概率是 0.4，importance ratio 就是 0.4 ÷ 0.2 = 2。它表示这个动作在当前策略下相对更常见。<strong>logprob</strong> 是概率的对数，真实系统常保存它；这里直接显示概率便于理解。</p>
-      <p><strong>Loss mask</strong> 是某个位置是否直接参与损失计算的标记。将旧前缀的 mask 置零，会去掉那些位置自己的损失项；模型计算后续动作概率时，仍然读得到前缀。试着切换情景，再开关两个 mask，观察什么变了、什么没变。</p>
+      <h2>为什么要记录“当时选中这个动作的概率”</h2>
+      <p>回到保存数量的任务。设在完全相同的截图和历史下，旧模型选择“保存”的概率是 0.2，现在的模型给它的概率是 0.4。如果反复让旧模型选择动作，采到的数据里，“保存”会比当前模型自己行动时更少见。要用旧数据估计当前模型的行为，一种基本办法是给这些记录重新分配权重。</p>
+      <p><strong>Importance ratio</strong> 就是当前策略概率除以实际采样策略概率。这里是 0.4 ÷ 0.2 = 2，表示在这份输入下，“保存”在当前策略中是原来的两倍常见。这个比值可以参与损失计算；它不说明保存一定是好动作，也不表示整条轨迹的所有差异都被修好了。分母要记录当时实际采样的概率，拿新模型重算一次，得到的是新概率，不能替换旧事实。</p>
+      <p>实际系统常保存 <strong>logprob</strong>，也就是概率的对数，因为一段输出的概率由许多小概率相乘得到，容易变得极小；取对数以后可以改为相加。本图直接显示概率，避免计算细节遮住分子、分母的含义。这里的“历史”包括任务、此前的文本、截图和工具结果：这些条件不同，两个概率回答的就不是同一个问题。</p>
+      <h3>暂停后续写，为什么还要区分前面的内容？</h3>
+      <p>一种节省重做成本的办法叫 <strong>partial rollout</strong>：把没生成完的内容留下，之后接着生成。例如 π₀ 已写出“已填入 2，尚未保存”，暂停后由 π₁ 接着选择“保存”。前面已经生成的内容叫<strong>前缀</strong>。这条记录里于是有两个模型版本的输出；续写动作的概率，应取 π₁ 当时的记录，不能笼统地把整条轨迹都标成 π₀。保留前缀只解决继续生成的问题，浏览器有没有真的提交、恢复时会不会重复点击，仍要由执行程序另行记录和处理。</p>
+      <p>语言模型把文字拆成它使用的基本单位 <strong>token</strong>，一个 token 不一定等于一个汉字或英文单词。训练时，<strong>loss mask</strong> 给某些位置标 0 或 1，用来决定是否直接计算这些位置的损失。把旧前缀的 mask 设为 0，只是不再对它自己的输出位置计损失；模型决定下一步要不要保存时，仍然读着“尚未保存”这段话。<strong>不在这个位置学习，并不等于从输入中删除它。</strong></p>
+      <p>下面只算“保存”这一动作的简化损失。还需要一个信号说明是否值得鼓励它，这叫 <strong>advantage</strong>：相对某个基准，这次选择有多好。本例人为设为 +1，表示鼓励这个动作，并未证明它是成功的原因。先调当前动作概率，再分别勾选两个“不给它计算损失”的开关：为什么前缀开关不改变当前动作这一项，而动作开关会把它归零？</p>
     </div>
     <div class="controls sys-controls">
-      <div class="control"><label for="sys-condition">要检查的情景</label><select id="sys-condition"><option value="same">同一输入：旧策略采样，当前策略重算</option><option value="partial">跨版本续写：旧前缀保留，新策略接着写</option><option value="changed">输入变了：训练读到另一张截图</option></select></div>
+      <div class="control"><label for="sys-condition">这条记录是怎样来的？</label><select id="sys-condition"><option value="same">旧模型选择动作，训练时读取相同输入</option><option value="partial">旧模型写到一半，新模型接着写</option><option value="changed">动作没变，训练时却换了截图</option></select></div>
       <div class="control"><label for="sys-new-prob">当前策略给“保存”的概率 <output id="sys-new-prob-label" for="sys-new-prob">0.40</output></label><input id="sys-new-prob" type="range" min="0.05" max="0.95" step="0.05" value="0.4"></div>
     </div>
     <div class="sys-checks">
-      <label><input type="checkbox" id="sys-prefix-mask" checked> 将旧前缀自己的 loss 置零</label>
-      <label><input type="checkbox" id="sys-action-mask"> 将当前“保存”动作的 loss 也置零</label>
+      <label><input type="checkbox" id="sys-prefix-mask" checked> 不计算旧前缀那些位置的损失（mask = 0）</label>
+      <label><input type="checkbox" id="sys-action-mask"> 也不计算“保存”这个动作的损失（mask = 0）</label>
     </div>
     <figure class="figure sys-figure">
       <div class="sys-context-chain">
-        <div class="stage"><span class="kicker">始终保留在输入中</span><strong>任务：改为两件并保存</strong><p>旧前缀：“已填入 2，尚未保存。”</p><p id="sys-prefix-status">前缀 mask = 0；内容仍在。</p></div>
-        <div class="stage"><span class="kicker">条件必须对上</span><strong id="sys-input-status">采样与训练都读截图 S₀</strong><p id="sys-version-status">动作来自 π₀；用 π₁ 重算。</p></div>
-        <div class="stage"><span class="kicker">只展示当前动作</span><strong>动作 a：“保存”</strong><p id="sys-ratio-value">0.40 ÷ 0.20 = 2.00</p><p id="sys-loss-value">说明性损失项 = −2.00</p></div>
+        <div class="stage"><span class="kicker">先读已经发生的事</span><strong>任务：改为两件并保存</strong><p>旧前缀：“已填入 2，尚未保存。”</p><p id="sys-prefix-status">前缀 mask = 0；这段话仍是输入。</p></div>
+        <div class="stage"><span class="kicker">再核对看到的页面</span><strong id="sys-input-status">行动和训练都读原截图 S₀</strong><p id="sys-version-status">π₀ 选了动作；π₁ 重新计算它的概率。</p></div>
+        <div class="stage"><span class="kicker">最后计算这一项损失</span><strong>动作：“保存”</strong><p id="sys-ratio-value">0.40 ÷ 0.20 = 2.00</p><p id="sys-loss-value">“保存”的简化损失 = −2.00</p></div>
       </div>
-      <figcaption class="figure-caption">“保存”是一个人为设定的离散动作，不声称它对应一个真实 token。展示的简化项为 L = −mask × ratio × advantage，固定 advantage = 1；不包含 clipping、KL 或其他位置，不能作为完整训练配方。</figcaption>
+      <figcaption class="figure-caption">这里把“保存”人为当作一个离散动作，未按真实 token 拆分。只展示 L = −mask × ratio × advantage，且 advantage 固定为 1。负号来自最小化损失的写法，不表示得了负奖励。它省略了其他位置，也没有对概率比作截断，或加入偏离参考策略的惩罚，因此不是完整训练配方。</figcaption>
     </figure>
     <div class="takeaway sys-result" id="sys-ratio-result" role="status" aria-live="polite" aria-atomic="true"></div>
-    <p class="source-note">同一历史下的动作比率不能单独修正整条轨迹的历史分布；截图变了，更不能把两种条件下的概率相除当成修复。屏蔽前缀位置也不保证相关共享参数不接收后续损失的梯度。机制依据：<a href="https://github.com/THUDM/slime/blob/540ea919e45b8b929198abce008a103be9cfc779/docs/en/advanced/policy-mismatch.md" target="_blank" rel="noopener">slime：policy mismatch</a>、<a href="https://github.com/THUDM/slime/blob/540ea919e45b8b929198abce008a103be9cfc779/docs/en/advanced/rollout-scheduling.md" target="_blank" rel="noopener">partial rollout</a>；完整论述见 <a href="#doc-landscape">技术版图 §3–5</a>。</p>
+    <div class="prose"><p>切换到“训练时却换了截图”，问题就变了。旧概率回答“看原页面时，有多大可能选择保存”；新概率回答“看新页面时，有多大可能选择保存”。两者当然可以做除法，但这个数不再是上面定义的同一输入下的新旧策略比。把某个损失项设为零，只能让训练暂时不使用它，不能找回遗失的截图。</p><p>即使截图相同，一个动作的比率也只处理给定历史下的选择。旧策略为什么走到了这段历史，仍是另外一个问题。类似地，前缀位置不直接计损失，也不等于相关参数完全不更新：后面的动作仍依赖前缀，后面的损失仍可能影响共享参数。</p></div>
+    <blockquote class="takeaway editorial"><strong>本质分析（我们的判断）</strong><p>如果训练器读到的已经是另一张截图，继续调一个更复杂的概率修正公式，解决不了最先发生的错误。我们应先把行动时的输入找回来；找不回来，就明确这条数据还能支持什么结论。把损失屏蔽到训练不再报错，是容错处理；它本身不是这条经验已经被正确学习的证据。</p></blockquote>
+    <p class="source-note">以上机制依据固定版本的 <a href="https://github.com/THUDM/slime/blob/540ea919e45b8b929198abce008a103be9cfc779/docs/en/advanced/policy-mismatch.md" target="_blank" rel="noopener">slime：policy mismatch</a>、<a href="https://github.com/THUDM/slime/blob/540ea919e45b8b929198abce008a103be9cfc779/docs/en/advanced/rollout-scheduling.md" target="_blank" rel="noopener">partial rollout</a>。真实系统还要检查采样规则以及训练和推理的数值差异；同一权重、同一输入也不保证两端概率完全相同。本图没有模拟这些差异，完整讨论见 <a href="#doc-landscape">技术版图 §3–5</a>。</p>
   </details>
-  <p class="prose takeaway"><strong>这三个过程要一起读：</strong>时间更短，可能只是更早消费了容易完成的数据；概率比更稳定，可能只是屏蔽了更多位置。系统评价最终要回到相同任务、相同成本下的真实学习效果，而不是挑其中一个数字。</p>
+  <div class="prose"><h2>我们会怎样开始检查一个真实系统</h2><p>先记录一次任务里生成、等待和更新各花多少时间，再决定要加速哪一段。若考虑异步，就把相同任务送入同步和异步流程，记清哪些完成、哪些超时、哪些真正进入了更新，以及它们来自哪个模型版本。然后抽取实际轨迹，核对行动时的输入、旧概率和训练时使用的输入。只有这些关系清楚了，成功率变化才有可能被解释；后续比较再把交互、算力和失败任务都计入成本。</p><p class="source-note">这是根据上述机制提出的检查顺序，不是本次已经完成的训练实验。各框架可以复用哪些实现、还缺哪些验收，见 <a href="#doc-frameworks">训练框架对比</a>。</p></div>
 </section>

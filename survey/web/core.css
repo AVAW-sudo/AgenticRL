@@ -2,3 +2,10 @@
 .core-cycle-figure{max-width:610px;margin:35px auto}.core-cycle-figure svg{max-width:520px;margin:auto}
 @media(max-width:1050px){.core-flow{grid-template-columns:repeat(3,1fr)}.core-flow>div:nth-child(3):after{display:none}.core-data-pipeline{grid-template-columns:1fr 1fr}.core-flow small{font-size:11px}}
 @media(max-width:600px){.reading-intro{display:block}.reading-intro p{margin-top:12px}.core-flow{gap:7px}.core-flow>div{padding:10px 8px;min-height:106px}.core-flow>div:after{display:none}.core-flow strong{font-size:12px}.core-flow small{font-size:10px}.core-flow span{font-size:10px}.core-questions,.core-code-map,.core-futures,.core-paradigm{grid-template-columns:1fr}.core-questions a:nth-child(even){padding-left:0;border-left:0}.core-data-pipeline>div{padding:18px 14px}.core-data-pipeline strong{font-size:14px}.core-framework-item{grid-template-columns:1fr;gap:12px}.core-paradigm .core-mapping{padding:18px 12px;gap:10px;font-size:17px}.core-maturity-row{grid-template-columns:1fr;gap:10px}.core-stage-wrap{gap:24px}.core-loop .step-controls{flex-wrap:wrap}.core-loop .step-controls output{min-width:50px}.core-loop .step-controls button{font-size:12px;padding:10px}}
+
+/* Explanations remain readable when they accompany controls and diagrams. */
+.core-step-copy p,.core-paradigm p,.core-code-map p,.core-futures p{font-size:15px}
+.core-data-pipeline p{font-size:13px;line-height:1.9}
+.core-framework-item small{display:block;font-size:13px;line-height:1.95}
+.core-paradigm>div{min-width:0}
+@media(max-width:1000px){.core-paradigm{grid-template-columns:1fr}.core-paradigm .core-mapping{flex-wrap:wrap;justify-content:flex-start}}

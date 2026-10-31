@@ -45,20 +45,32 @@ async function route(id){w.location.hash=id;await wait();assert.equal(d.querySel
   set('sys-wait','80','input');set('sys-speed','10','input');
   assert.match($('sys-amdahl-result').textContent,/1\.22/);
   set('sys-timeline-mode','window');set('sys-cutoff','6','input');
-  assert.match($('sys-timeline-result').textContent,/2\/4/);
+  const asyncUpdates=$('sys-async-lanes').querySelectorAll('.sys-update');
+  assert.equal(asyncUpdates.length,2);
+  assert.match(asyncUpdates[0].querySelector('.sys-update-data').textContent,/A \+ B/);
+  assert.match(asyncUpdates[1].querySelector('.sys-update-data').textContent,/C \+ D/);
+  assert.ok(parseFloat(asyncUpdates[0].querySelector('.sys-fill').style.width)>0);
+  assert.equal(parseFloat(asyncUpdates[1].querySelector('.sys-fill').style.width),0);
+  assert.equal(parseFloat($('sys-sync-lanes').querySelector('.sys-fill').style.width),0);
   await route('chapter-vision');
   d.querySelector('.skip-link').click();await wait();
   assert.equal($('chapter-vision').hidden,false,'Skip link must keep the current chapter');
   assert.equal(d.activeElement,$('vis-title'),'Skip link must move keyboard focus to content');
-  assert.match($('vis-observation-status').textContent,/信息完全相同/);
-  set('vis-show-history',true);assert.match($('vis-observation-status').textContent,/信息已不同/);
+  const screenTitles=()=>[...$('vis-worlds').querySelectorAll('.vis-field')].map(el=>el.textContent);
+  const observations=()=>[...$('vis-worlds').querySelectorAll('.vis-observation')].map(el=>el.textContent);
+  assert.equal(screenTitles().length,2);
+  assert.equal(screenTitles()[0],screenTitles()[1]);
+  assert.equal(observations()[0],observations()[1]);
+  set('vis-show-history',true);
+  assert.equal($('vis-worlds').querySelectorAll('.vis-observation ol').length,2);
+  assert.notEqual(observations()[0],observations()[1]);
   $('vis-reset-worlds').click();assert.ok($('vis-query-button').disabled);
   set('vis-allow-query',true);$('vis-query-button').click();
-  assert.match($('vis-worlds').textContent,/后台查询返回/);
+  assert.match(observations()[0],/周四评审/,'Query exposes A’s stored title, not its unsaved draft');
   $('vis-reset-worlds').click();d.querySelector('[data-vis-world-action="reopen"]').click();
-  assert.match($('vis-observation-status').textContent,/截图现在不同/);
+  assert.deepEqual(screenTitles(),['周四评审','周五评审']);
   set('vis-credit-mode','controlled','input');assert.equal($('vis-credit-fixed-controls').hidden,false);
-  assert.match($('vis-credit-status').textContent,/A 更好/);
+  assert.deepEqual([...$('vis-credit-comparison').querySelectorAll('.vis-rate-head strong')].map(el=>parseFloat(el.textContent)),[90,80]);
   for(const failure of ['unsaved','collateral','duplicate']){
     set('vis-verifier-path',failure);$('vis-run-path').click();
     assert.match($('vis-verifier-status').textContent,/假阳性/);
@@ -80,7 +92,12 @@ async function route(id){w.location.hash=id;await wait();assert.equal(d.querySel
   const workOptions=[...$('res-work-select').options];assert.equal(workOptions.length,10);
   for(const option of workOptions){
     set('res-work-select',option.value);
-    assert.ok($('res-work-detail').textContent.includes('证据范围'));
+    const work=w.SurveyModules.research.getModel().works[option.value];
+    assert.equal($('res-work-detail').querySelector('h3').textContent,work.name);
+    const evidence=$('res-work-detail').querySelector('.res-evidence-range');
+    assert.ok(evidence.textContent.includes(work.scope));
+    assert.ok(evidence.textContent.includes(work.limit));
+    assert.ok($('res-work-detail').querySelector(`a[href="https://arxiv.org/html/${work.paper}${work.version}"]`));
     assert.ok(d.querySelectorAll('#res-pipeline .res-active').length>0);
     for(const bar of $('res-work-detail').querySelectorAll('.res-bar-track i')){
       const percent=parseFloat(bar.style.width);assert.ok(percent>=0&&percent<=100);

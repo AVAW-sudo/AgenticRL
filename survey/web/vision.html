@@ -1,22 +1,25 @@
 <section class="chapter" id="chapter-vision" data-page hidden aria-labelledby="vis-title">
   <header class="prose">
-    <p class="kicker">多模态与反馈 · 三个可操作实验</p>
-    <h1 id="vis-title">画面看起来一样，学习依据可能完全不同</h1>
-    <p class="lede">一条失败轨迹不能直接告诉我们：模型没看到必要信息、看到了却选错动作，还是检查器把结果判错了。下面把这三个问题拆开，让你亲手改变观察、比较条件和奖励规则。</p>
-    <p>我们沿用同一个说明性任务：修改一条记录的标题，保存到后台，并保留其他内容。第三个实验还要求恰好发送一次通知。<strong>这些都是人为构造的小环境，不是模型实测；页面没有调用模型，也没有运行 RL 训练。</strong>它们用于解释比较为什么会失真，不估计这种错误在现实中有多常见。</p>
+    <p class="kicker">多模态与反馈 · 从一次保存操作说起</p>
+    <h1 id="vis-title">标题改好了，任务就完成了吗？</h1>
+    <p class="lede">用户让 agent 把一条记录的标题从“周四评审”改成“周五评审”，保存下来，并保留其他内容。最后一张截图里的标题已经正确。我们还需要知道：修改真的写入后台了吗？如果没有，是 agent 没看见必要信息、选错了动作，还是评分程序漏查了什么？</p>
+    <p>这几种情况需要不同的处理。信息没给够，应先检查模型输入；动作选择不好，才需要比较哪些操作更有用；评分漏掉要求，则要先修评分。下面沿着同一个任务逐步解释这些区别，最后再增加“恰好发一次通知”的要求，观察重复保存带来的问题。</p>
+    <p><strong>下方都是人为构造的教学例子，不是模型实验。</strong>按钮会改变页面内的小环境，但不会调用模型或运行 RL 训练。它们说明一种错误怎样发生，不能告诉我们这种错误在真实任务里有多常见。</p>
     <nav aria-label="本章相关原文" class="vis-doc-links"><a href="#doc-multimodal">多模态难点原文</a><a href="#doc-essence">经典范式与本质</a><a href="#doc-directions">候选方向与首实验</a><a href="#doc-taste">研究取舍 TASTE</a></nav>
   </header>
 
   <section class="vis-part" aria-labelledby="vis-observation-title">
     <div class="prose">
-      <p class="kicker">01 / 先看信息</p>
-      <h2 id="vis-observation-title">同一张截图，不能告诉你是否已经保存</h2>
-      <p><strong>状态</strong>是这个小环境的完整情况，既包括屏幕里的草稿，也包括后台记录；<strong>观测</strong>是实际交给模型的信息。两个编辑器都显示“周五评审”：A 只改了草稿，B 已经写入后台。页面暂时不显示保存状态，所以两份模拟截图完全相同。你作为审计者可以看后台，但这些信息不会自动进入模型输入。</p>
-      <p>这就是部分可观测决策的一个例子。POMDP 用 belief 表示对可能状态的判断，再用动作和新观察更新它。历史有时能帮助区分，额外查询也能提供信息；“我点过保存”在真实系统里仍不一定等于“已经落盘”。</p>
-      <p class="source-note">理论对应：<a href="https://people.csail.mit.edu/lpk/papers/aij98-pomdp.pdf" target="_blank" rel="noopener">Kaelbling、Littman、Cassandra（1998），§3</a>。具体任务是本页造例，背景见 <a href="#doc-multimodal">多模态原文 §1</a>。</p>
+      <p class="kicker">01 / 截图没有显示什么</p>
+      <h2 id="vis-observation-title">两个页面一样，后台可能不一样</h2>
+      <p>先看下面两个编辑器。环境 A 只改了输入框里的字，还没有保存；环境 B 已经保存。它们都显示“周五评审”，而且都没有保存状态提示。如果现在关闭页面，A 的修改会丢失，B 的修改会保留。<strong>相同的截图，并不意味着任务完成到了同一步。</strong></p>
+      <p>这里的 <strong>state（状态）</strong>指决定下一步结果的相关情况，包括输入框里的草稿和后台已经存下来的标题。我们在这个例子里知道这些值，所以能在下方展示真实状态。<strong>Observation（观测）</strong>则是实际给模型的信息：最初只有截图，勾选开关后还可以加入操作历史或查询结果。模型看不到审计区，除非我们明确把其中的信息交给它。审计者知道的事，不能默认模型也知道。</p>
+      <p>模型根据这些输入，选择保存、查询或结束任务，这种选择动作的规则叫 <strong>policy（策略）</strong>。同样的输入也可以按概率选出不同动作。如果只提供当前截图，策略没有依据判断自己处于 A 还是 B。它可以选择先查询，也可以按不确定情况下的预期结果行动；但我们不能要求它仅凭同一张图就准确猜出后台是哪一种情况。</p>
+      <p>这类“环境有状态，模型只能看到其中一部分”的决策，可以用 <strong>POMDP（部分可观测马尔可夫决策过程）</strong>来描述。它允许策略根据过去看过什么、做过什么，判断现在可能处在哪些状态；对这些可能性的概率判断叫 <strong>belief</strong>。例如记得自己点过保存，会影响对“是否已保存”的判断，但真实服务还可能写入失败，历史并不自动等于完整真相。下面为了便于操作，特意把保存设为立即成功；真实系统需要另外核查这一点。</p>
+      <p class="source-note">理论对应：<a href="https://people.csail.mit.edu/lpk/papers/aij98-pomdp.pdf" target="_blank" rel="noopener">Kaelbling、Littman、Cassandra（1998），§3</a>。具体任务是本页构造的例子，背景见 <a href="#doc-multimodal">多模态原文 §1</a>。</p>
     </div>
     <figure class="figure interactive vis-lab" aria-labelledby="vis-observation-title">
-      <figcaption class="figure-caption"><strong>怎么操作：</strong>先保留“仅截图”，查看下方审计区；再打开历史，或允许后台查询并分别查询 A、B。最后选择 A，点击保存或重新打开，观察状态与截图怎样真正变化。</figcaption>
+      <figcaption class="figure-caption"><strong>先这样试：</strong>保持两个开关关闭，对照相同的截图和不同的后台标题。然后勾选“把操作历史交给模型”，看输入增加了什么。也可以开放查询，选中 A 或 B，再点击“查询后台标题”。最后在 A 中点击“重新打开记录”：未保存的标题会变回去；重置后改试“保存到后台”，后台标题才会改变。</figcaption>
       <div class="controls vis-controls">
         <label class="control vis-check"><input type="checkbox" id="vis-show-history"> 把操作历史交给模型</label>
         <label class="control vis-check"><input type="checkbox" id="vis-allow-query"> 允许模型查询后台标题</label>
@@ -29,98 +32,106 @@
         <button type="button" data-vis-world-action="save">保存到后台</button>
         <button type="button" data-vis-world-action="reopen">重新打开记录</button>
         <button type="button" data-vis-world-action="query" id="vis-query-button" disabled>查询后台标题</button>
-        <button type="button" id="vis-reset-worlds">恢复初始双世界</button>
+        <button type="button" id="vis-reset-worlds">重置两个环境</button>
       </fieldset>
       <p class="vis-status" id="vis-observation-status" role="status" aria-live="polite" aria-atomic="true"></p>
       <div class="vis-audit stage">
-        <h3>审计者可见的环境真值 <span class="vis-chip">不会自动发送给模型</span></h3>
+        <h3>后台实际是什么情况 <span class="vis-chip">只供你核对，不自动交给模型</span></h3>
         <div id="vis-world-audit" class="vis-audit-grid"></div>
       </div>
-      <p class="vis-limit"><strong>观察什么：</strong>在“仅截图”条件下，重新打开可以让保存差异显现；开放查询后，仍需实际查询才会得到工具证据。<strong>不能推出什么：</strong>本例保存是同步、确定性的，真实服务可能超时、异步写入或回滚。这里也没有证明任何模型能正确利用历史。</p>
+      <p class="vis-limit"><strong>应当看到：</strong>改输入框只改草稿；保存才会改后台；重新打开会从后台读取。开放查询权限本身不会返回结果，还要实际执行查询。<strong>这个例子没有证明：</strong>真实服务每次都能保存成功，也没有证明某个模型会正确使用新提供的信息。</p>
     </figure>
-    <aside class="takeaway prose"><strong>信息增加与策略变聪明，是两种变化。</strong>把后台答案交给模型后任务变简单，不能全部归功于 RL。研究时应记录模型当时真正看到了什么，审计者用来检查环境的特权信息应单独保存。</aside>
+    <div class="prose"><p>这会直接影响训练结果的解释。假设 agent 看见标题正确就结束任务，它在 A 中失败，在 B 中成功。如果训练记录只保存最后截图，我们以后再看这两条记录，就很容易把差别解释成模型的动作有时好、有时坏。实际上，两次动作面对的后台情况不同，而模型收到的信息又不足以区分它们。</p><p>所以，先保存模型当时真正看到的输入，再单独保存用于审计的后台状态。给模型增加查询能力可能很有用，但提高成功率的原因可能是信息变多了。要判断 RL 方法本身的贡献，比较双方应具有相同的信息和工具权限。这也是<a href="#doc-multimodal">多模态原文 §4–5</a>提出观察对照的原因。</p></div>
   </section>
 
   <section class="vis-part" aria-labelledby="vis-credit-title">
     <div class="prose">
-      <p class="kicker">02 / 再比较动作</p>
-      <h2 id="vis-credit-title">动作之后成功得更多，未必因为这个动作更好</h2>
-      <p>现在比较 A“核对再保存”和 B“直接保存”。如果 A 经常出现在缺字段的困难历史里，而 B 经常出现在字段齐全的历史里，直接合并结果，就会把先前进度的差别算到当前动作上。即使历史相同，后续由熟练策略还是新手策略接手，也会改变最终成功率。</p>
-      <p>动作价值 Q 的条件里本来就包含后续策略。下面的每个概率都是为了说明机制而设定的数，不是论文成绩。我们先展示一个可复算的错误排序，再固定历史和后续策略，检查排序是否改变。</p>
+      <p class="kicker">02 / 怎样判断这一步有没有用</p>
+      <h2 id="vis-credit-title">要比较动作，先让它们面对同样的条件</h2>
+      <p>知道任务最后成功还是失败，还不等于知道前面每一步应该怎样学。假设我们只在结束时打分，成功记 1，失败记 0。Agent 先把标题改对，最后却忘了保存，整次任务就得 0 分；我们并不希望因此把“改对标题”也一并当成坏选择。RL 中的 <strong>credit assignment（信用分配）</strong>处理的就是这个问题：根据得到的回报，决定怎样调整前面各个选择的概率。</p>
+      <p>一种朴素办法是比较：采取某个动作以后，最终成功的概率有多高。但这个概率同时受之前和之后发生的事影响。下面在保存任务里再加入必填字段，比较动作 A“核对再保存”和动作 B“直接保存”。这里的 A、B 指两种动作，不再指上一节的两个环境。若 A 大多接到缺字段的难任务，B 大多接到字段齐全的任务，B 的总成功率更高，可能只是因为它接到的起点更容易。</p>
+      <p>后续执行也会影响结果。核对之后，如果后续策略经常点错按钮，核对这一步看起来就会“成功率很低”；直接保存之后，如果由更熟练的策略继续处理报错、补填字段，直接保存看起来就会更好。这里的 <strong>continuation policy（后续策略）</strong>，就是当前动作执行完以后，接下来按什么规则选择动作。固定后续策略，是固定这套选择规则，不是要求两条分支机械地执行同一串点击；两种动作产生的后续画面可以不同。</p>
+      <p>把起点、当前动作和后续策略都说清楚以后，才有一个明确的长期预测对象：<strong>action-value，通常记作 Q</strong>，表示“现在做这个动作，以后按指定策略继续，预期能获得多少回报”。本例只在最后成功时给 1，失败给 0，不计折扣和中间成本，所以预期回报就是最终成功概率。实际任务若还扣除时间或工具成本，Q 就不再只是成功率。</p>
+      <p>那么，要单独比较当前动作，应固定什么？首先要有相同的任务、环境规则和起点状态，避免一个已填好表、另一个还缺字段；还要给模型相同的历史和工具信息，避免一个已经查到关键事实、另一个没有。即使后台状态相同，模型知道的内容不同，它接下来采取的动作也可能不同。</p>
+      <p>其次要固定后续策略、剩余步数和评分规则。只剩一步与还剩十步，遇到失败后的补救机会不同；换一个更强的后续模型，也会改变当前动作之后的成功率。下方“固定比较条件”把这些条件视为相同，只换当前动作。在真实实验中，这些条件需要靠环境恢复、记录和对照来保证，不能仅凭截图相似就认为已经控制好了。</p>
       <p class="source-note">价值定义：<a href="https://people.cs.umass.edu/~barto/courses/cs687/Sutton-Precup-Singh-AIJ99.pdf" target="_blank" rel="noopener">Sutton、Precup、Singh（1999），§1</a>；干预与比较条件：<a href="https://ftp.cs.ucla.edu/pub/stat_ser/r350.pdf" target="_blank" rel="noopener">Pearl（2009），§3.2</a>。现有匹配方法与研究边界见 <a href="#doc-directions">候选方向 A</a>。</p>
     </div>
     <figure class="figure interactive vis-lab" aria-labelledby="vis-credit-title">
-      <figcaption class="figure-caption"><strong>怎么操作：</strong>先看“混合不同历史”的默认结果；把两种动作遇到的完整历史比例设成相同，再切换“后续策略不同”和“固定比较条件”。<strong class="vis-fiction">所有概率均为设定数字，非实验结果。</strong></figcaption>
+      <figcaption class="figure-caption"><strong>先这样试：</strong>默认设定下，A 更常接到缺字段的任务，总成功率只有 50%；B 更多接到字段齐全的任务，总成功率为 68%。把两个比例拖到相同位置，看排名会不会变。然后切换“后续策略不同”，再比较“固定比较条件”。<strong class="vis-fiction">所有概率均为设定数字，非实验结果；页面只是按下方概率表计算。</strong></figcaption>
       <div class="controls vis-controls">
-        <label class="control">比较方式 <select id="vis-credit-mode"><option value="history">混合不同历史</option><option value="policy">后续策略不同</option><option value="controlled">固定状态、历史与后续策略</option></select></label>
+        <label class="control">比较方式 <select id="vis-credit-mode"><option value="history">两组起点的难度比例不同</option><option value="policy">两组后续策略不同</option><option value="controlled">固定比较条件，只换当前动作</option></select></label>
         <button type="button" id="vis-reset-credit">恢复默认设定</button>
       </div>
       <div id="vis-credit-history-controls" class="controls vis-range-grid">
-        <label class="control" for="vis-mix-a">A 遇到“字段齐全”的比例 <output id="vis-mix-a-output" for="vis-mix-a">20%</output><input id="vis-mix-a" type="range" min="0" max="100" step="10" value="20"></label>
-        <label class="control" for="vis-mix-b">B 遇到“字段齐全”的比例 <output id="vis-mix-b-output" for="vis-mix-b">80%</output><input id="vis-mix-b" type="range" min="0" max="100" step="10" value="80"></label>
-        <p class="vis-hint">其余比例均为“缺必填字段”；这里两组都由熟练策略继续。比例用于计算加权期望，不表示采集了 100 条真实样本。</p>
+        <label class="control" for="vis-mix-a">A：核对再保存，有多少起点已填齐字段 <output id="vis-mix-a-output" for="vis-mix-a">20%</output><input id="vis-mix-a" type="range" min="0" max="100" step="10" value="20"></label>
+        <label class="control" for="vis-mix-b">B：直接保存，有多少起点已填齐字段 <output id="vis-mix-b-output" for="vis-mix-b">80%</output><input id="vis-mix-b" type="range" min="0" max="100" step="10" value="80"></label>
+        <p class="vis-hint">剩下的起点都缺必填字段，两组后续都由熟练策略继续。本例只设定这两种起点及其历史，计算按比例混合后的平均成功率；没有实际采集 100 条任务。</p>
       </div>
       <div id="vis-credit-policy-controls" class="controls vis-controls" hidden>
-        <label class="control">A 之后的策略 <select id="vis-policy-a"><option value="novice">新手</option><option value="skilled">熟练</option></select></label>
-        <label class="control">B 之后的策略 <select id="vis-policy-b"><option value="skilled">熟练</option><option value="novice">新手</option></select></label>
-        <p class="vis-hint">两组都从“字段齐全”的同一历史开始。只改变后续执行能力，就能改变当前动作的最终成功率。</p>
+        <label class="control">A 核对再保存以后，谁继续执行 <select id="vis-policy-a"><option value="novice">新手策略</option><option value="skilled">熟练策略</option></select></label>
+        <label class="control">B 直接保存以后，谁继续执行 <select id="vis-policy-b"><option value="skilled">熟练策略</option><option value="novice">新手策略</option></select></label>
+        <p class="vis-hint">两组从字段齐全的同一起点开始，也看到相同历史。这里“新手”和“熟练”只代表概率表里的两套设定，不是实测模型。改变后续策略，可以让当前动作的排名改变。</p>
       </div>
       <div id="vis-credit-fixed-controls" class="controls vis-controls" hidden>
         <label class="control">共同的起点 <select id="vis-common-history"><option value="ready">字段齐全</option><option value="missing">缺必填字段</option></select></label>
         <label class="control">共同的后续策略 <select id="vis-common-policy"><option value="skilled">熟练</option><option value="novice">新手</option></select></label>
-        <p class="vis-hint">本模式还假定相同剩余步数、环境机制与完整决策历史。仅“内部状态相同”在一般多轮任务里并不够。</p>
+        <p class="vis-hint">两组使用相同的起点、模型可见历史、剩余步数、环境规则和后续策略。这里能这样设定；真实实验需要逐项核对，不能只对齐一个“字段齐全”的标签。</p>
       </div>
       <div class="vis-comparison stage" id="vis-credit-comparison"></div>
       <p id="vis-credit-status" class="vis-status" role="status" aria-live="polite" aria-atomic="true"></p>
       <details class="vis-details" open>
-        <summary>展开全部设定概率，检查刚才的计算</summary>
+        <summary>计算用的全部设定概率</summary>
         <div class="vis-table-scroll"><table class="vis-table"><caption>执行当前动作以后，按指定策略继续的设定成功概率</caption><thead><tr><th scope="col">当前条件</th><th scope="col">后续策略</th><th scope="col">A：核对再保存</th><th scope="col">B：直接保存</th></tr></thead><tbody><tr><th scope="row">字段齐全</th><td>熟练</td><td>90%</td><td>80%</td></tr><tr><th scope="row">缺必填字段</th><td>熟练</td><td>40%</td><td>20%</td></tr><tr><th scope="row">字段齐全</th><td>新手</td><td>50%</td><td>40%</td></tr><tr><th scope="row">缺必填字段</th><td>新手</td><td>15%</td><td>5%</td></tr></tbody></table></div>
       </details>
-      <p class="vis-limit"><strong>观察什么：</strong>当前汇总排名与同条件下的动作排名是否一致。<strong>不能推出什么：</strong>本例刻意让 A 在每个固定条件下都更好，并不证明现实中的“核对”总有价值；其成本也没有建模。这里比较的是两个动作的平均成功率，不是某次失败的唯一原因。这个排序也不直接决定训练中 advantage 的正负：这种“比基准好多少”的估计，还取决于减去什么基准。</p>
+      <p class="vis-limit"><strong>应当看到：</strong>不控制起点和后续策略，总成功率的排名可以与同条件下的动作排名相反。<strong>这个例子没有证明：</strong>现实中的核对操作总有好处。表里的每一种条件都故意把 A 设得比 B 好，而且没有扣除核对的成本。即使平均成功率更高，也不能据此判定某一次失败完全由另一动作造成。</p>
     </figure>
-    <aside class="takeaway prose"><strong>更可信的比较可以帮助训练，但训练有效不要求逐次因果判责。</strong>现实实验还需要足够重复次数、不确定区间和独立验证；若新增分支很贵，应与花相同成本多采几条完整轨迹比较。本例的精确概率省略了这些估计困难。</aside>
+    <div class="prose"><p>这些比较怎样进入训练？常见做法不是直接用 Q 的绝对大小，而是看动作比同一起点下的基准好多少。<strong>Advantage</strong>通常就是该动作的预期回报，减去同一起点按当前策略行动的平均预期回报。这个差可以帮助更新动作概率，但它回答的是相对于基准好多少，并没有为某次成败给出唯一的因果解释。上面比较 A、B 的成功率，也不等于已经计算了训练器实际使用的 advantage。</p><p>真实环境还没有表中这种已知概率。我们只能从有限次数的尝试估计它，需要报告估计的不确定性。如果为了比较动作而额外生成很多后续交互，就必须把这些成本算进去，并与花同样成本多采几条完整轨迹比较。否则结果更稳，可能仅仅因为用了更多样本。已有匹配和分支方法，以及我们计划保留的对照，见<a href="#doc-directions">候选方向 A</a>。</p></div>
+    <blockquote class="takeaway editorial prose"><strong>本质分析（我们的判断）</strong><p>给每一步一个分数，并没有自动解释这一步的作用。若起点难度和后续策略没有对齐，分数可能只是把“接到更容易的任务”或“后面有人补救”算成了当前动作的功劳。反过来，一个预测回报的模型即使不能逐次判清因果，也可能帮助训练。真正需要检验的是：排除这些差别后，它是否比现有办法更能指导选择，而不是它能否给每一步编出一个看似合理的分数。这个判断依据的是上面的价值定义和比较条件；本页没有实测任何方法的信用估计质量。</p></blockquote>
   </section>
 
   <section class="vis-part" aria-labelledby="vis-verifier-title">
     <div class="prose">
-      <p class="kicker">03 / 最后检查目标</p>
-      <h2 id="vis-verifier-title">奖励由你开启的检查决定，任务要求不会跟着缩水</h2>
-      <p>这次把要求写清楚：后台标题必须是“周五评审”，标签仍为“研究”，并且恰好发送一次通知。模拟界面只显示标题。每次点击保存都会写入草稿并发送通知，<strong>因此这个示例的保存操作不是幂等的</strong>——重复执行会产生额外副作用。</p>
-      <p><strong>规格</strong>说明要满足什么，<strong>verifier</strong>检查哪些证据，<strong>reward</strong>把检查结果变成训练信号。下方允许你漏掉某些检查，但右侧的“本例任务真值”始终按完整的三条要求判断。它来自我们预先写明的状态与操作规则，不代表现实任务存在同样容易取得的完整真值。</p>
-      <p class="source-note">规格与后置条件：<a href="https://sites.cs.ucsb.edu/~kemm/courses/cs266/acmhoare69.pdf" target="_blank" rel="noopener">Hoare（1969），§3–5</a>。真实系统的恢复、checker 与独立评价边界见 <a href="#doc-essence">本质原文 §2.3、§5</a> 和 <a href="#doc-directions">候选方向 C</a>。</p>
+      <p class="kicker">03 / 最后的分数靠什么判</p>
+      <h2 id="vis-verifier-title">动作比较得再仔细，也要先保证“成功”没有判错</h2>
+      <p>上一节暂时假定，我们知道每次任务最终是否完成。现实里，这个标签往往要由一个程序或模型来判断。假如它只看最后截图，那么“改了输入框却没有保存”也可能被判成成功。继续用这个标签比较动作，得到的就是“哪个动作更容易通过检查”，未必是“哪个动作更容易完成用户的任务”。</p>
+      <p>这次把任务要求写得更具体：后台标题要改成“周五评审”，原来的“研究”标签不能变，而且要发出恰好一次通知。这三条要求组成这里的 <strong>specification（规格）</strong>，也就是我们究竟把什么算作完成。负责查证这些要求的程序叫 <strong>verifier（检查器）</strong>。它检查完以后，训练系统再把结果变成数值 <strong>reward（奖励）</strong>；本例全部通过给 1，有检查没通过就给 0。</p>
+      <p>任务要求和检查范围可能不一致。只查截图，会漏掉“根本没保存”；再查后台标题，可以发现这一点，但仍会漏掉“标题正确、标签却被误改”。即使内容都查对了，也还可能漏掉重复通知。为了让这个区别容易看见，下面规定每次保存都会发送一条通知。因此保存两次会产生两条通知，不能视为只保存一次；我们说这个操作<strong>不具备幂等性</strong>，指的就是重复执行改变了结果。</p>
+      <p>你可以在下面开关检查项。关掉标签检查，奖励就不会考虑标签，但用户要求依然存在。右侧“是否完成全部任务要求”始终检查标题、标签和通知三项，它不会随你的开关改变。这里之所以能直接给出这个判断，是因为环境规则由我们预先写明；复杂真实任务未必有如此容易取得的完整答案。</p>
+      <p class="source-note">程序执行后应满足哪些条件：<a href="https://sites.cs.ucsb.edu/~kemm/courses/cs266/acmhoare69.pdf" target="_blank" rel="noopener">Hoare（1969），§3–5</a>。真实系统的恢复、检查器与独立评价的限制见 <a href="#doc-essence">本质原文 §2.3、§5</a> 和 <a href="#doc-directions">候选方向 C</a>。</p>
     </div>
     <figure class="figure interactive vis-lab" aria-labelledby="vis-verifier-title">
-      <figcaption class="figure-caption"><strong>怎么操作：</strong>执行三条失败路径，逐个开启能发现它们的检查；然后试正常路径。也可以用操作按钮自行编辑、保存和重复保存。所有按钮都会更新同一个环境状态，检查器开关只改变评分。</figcaption>
+      <figcaption class="figure-caption"><strong>先这样试：</strong>默认只查截图，画面正确就得到奖励 1，但后台还没有保存。开启“后台标题正确”，奖励会降为 0。再分别运行“标签被误改”和“通知发了两次”，找到能发现各自错误的检查项，最后运行正常保存作为对照。操作按钮会改变环境；检查器开关只改变评分，不会替你保存或撤销错误。</figcaption>
       <div class="controls vis-controls">
-        <label class="control">示例路径 <select id="vis-verifier-path"><option value="unsaved">失败 1：改了画面，没有保存</option><option value="collateral">失败 2：目标正确，标签被误改</option><option value="duplicate">失败 3：重复保存，通知发了两次</option><option value="valid">对照：正常修改并保存一次</option></select></label>
-        <button type="button" id="vis-run-path">从初始状态执行路径</button>
+        <label class="control">要执行的操作 <select id="vis-verifier-path"><option value="unsaved">失败 1：改了画面，没有保存</option><option value="collateral">失败 2：标题正确，标签被误改</option><option value="duplicate">失败 3：重复保存，通知发了两次</option><option value="valid">对照：正常修改并保存一次</option></select></label>
+        <button type="button" id="vis-run-path">从头执行这组操作</button>
         <button type="button" id="vis-reset-verifier">清空全部操作</button>
       </div>
       <div class="vis-verifier-grid">
         <div class="vis-model-panel">
           <h3>当前可见画面 <span class="vis-chip">只显示标题</span></h3>
-          <div class="vis-phone vis-phone-small"><div class="vis-phone-bar"><span>记录编辑器</span><span aria-hidden="true">●</span></div><div class="vis-phone-content"><p class="vis-phone-meta">记录 #042 · 说明性界面</p><p class="vis-field-label">标题</p><div class="vis-field" id="vis-verifier-screen"></div><div class="vis-screen-footer">保存按钮不显示后台写入状态</div></div></div>
+          <div class="vis-phone vis-phone-small"><div class="vis-phone-bar"><span>记录编辑器</span><span aria-hidden="true">●</span></div><div class="vis-phone-content"><p class="vis-phone-meta">记录 #042 · 教学例子</p><p class="vis-field-label">标题</p><div class="vis-field" id="vis-verifier-screen"></div><div class="vis-screen-footer">画面没有显示后台是否已保存</div></div></div>
           <fieldset class="controls vis-actions"><legend>手动执行动作</legend><button type="button" data-vis-verifier-action="edit">修改标题</button><button type="button" data-vis-verifier-action="corrupt">误改标签</button><button type="button" data-vis-verifier-action="save">保存并发通知</button><button type="button" data-vis-verifier-action="reopen">重新打开</button></fieldset>
         </div>
-        <div class="vis-audit stage"><h3>审计者的后台记录</h3><dl class="vis-facts" id="vis-verifier-backend"></dl><p class="vis-hint">这一列帮助你核对规则，不是自动交给策略的观察。</p></div>
+        <div class="vis-audit stage"><h3>后台实际存下了什么</h3><dl class="vis-facts" id="vis-verifier-backend"></dl><p class="vis-hint">这里供你核对。模型不会因为页面展示了这栏，就自动获得这些信息。</p></div>
       </div>
-      <fieldset class="vis-checkers"><legend>哪些检查参与奖励？</legend>
+      <fieldset class="vis-checkers"><legend>奖励计算时要查哪些内容？</legend>
         <label class="vis-checker"><input type="checkbox" data-vis-check="screen" checked><span><strong>截图标题正确</strong><small>只查可见草稿是否为“周五评审”。</small><span data-vis-check-result="screen"></span></span></label>
-        <label class="vis-checker"><input type="checkbox" data-vis-check="target"><span><strong>后台标题正确</strong><small>检查目标字段是否真正写入。</small><span data-vis-check-result="target"></span></span></label>
+        <label class="vis-checker"><input type="checkbox" data-vis-check="target"><span><strong>后台标题正确</strong><small>检查后台是否真的存下了“周五评审”。</small><span data-vis-check-result="target"></span></span></label>
         <label class="vis-checker"><input type="checkbox" data-vis-check="other"><span><strong>其他字段未变</strong><small>本例仅检查标签是否仍为“研究”。</small><span data-vis-check-result="other"></span></span></label>
-        <label class="vis-checker"><input type="checkbox" data-vis-check="notifications"><span><strong>恰好一次通知</strong><small>检查副作用次数，不只看文件内容。</small><span data-vis-check-result="notifications"></span></span></label>
+        <label class="vis-checker"><input type="checkbox" data-vis-check="notifications"><span><strong>恰好一次通知</strong><small>没有通知或通知了多次，都不满足要求。</small><span data-vis-check-result="notifications"></span></span></label>
       </fieldset>
       <div class="vis-score-grid" id="vis-verifier-scores"></div>
       <p class="vis-status" id="vis-verifier-status" role="status" aria-live="polite" aria-atomic="true"></p>
-      <details class="vis-details"><summary>查看这条路径的动作与状态变化</summary><ol id="vis-verifier-trace" class="vis-trace"></ol></details>
-      <p class="vis-limit"><strong>奖励规则：</strong>至少开启一项检查，且所有开启项都通过，才给 reward = 1；否则为 0。全关时奖励未定义。<strong>不能推出什么：</strong>全部检查通过，只能覆盖这个例子已经列出的字段、通知和规则。真实应用还有权限、并发修改、数据完整性等未建模条件；“检查全部开启”不等于开放世界正确性保证。</p>
+      <details class="vis-details"><summary>逐步查看：做了什么，后台怎样改变</summary><ol id="vis-verifier-trace" class="vis-trace"></ol></details>
+      <p class="vis-limit"><strong>奖励怎么算：</strong>至少开启一项检查，且所有开启项都通过，才给 reward = 1；否则为 0。全关时奖励未定义。<strong>这个例子没有证明：</strong>真实系统只需查这四项就不会出错。权限是否正确、是否覆盖了他人的并发修改等，都没有纳入这个小环境；全部勾选也只覆盖这里明列的要求。</p>
     </figure>
-    <aside class="takeaway prose"><strong>换一个评分器，可能只是在换“什么被算作成功”。</strong>训练前先确认它覆盖了哪些要求，训练后再用独立结果检查奖励提升是否对应真实完成。更大的 judge、更密的过程奖励和更多检查，都不能自动替代这一步。</aside>
+    <div class="prose"><p>检查器并不需要被故意欺骗，就会发生这样的误判。一张截图没有保存状态，检查器就缺少这份证据；程序没有查标签，标签错误就不会影响奖励。如果训练不断鼓励能得高分的行为，策略有可能更擅长满足这些有限检查，却没有更好地完成任务。<strong>Reward hacking</strong>指的就是训练奖励提高、真实目标却没有相应改善甚至变差的情况。上面的按钮展示了检查漏洞，但没有运行学习过程，因而没有证明某个模型已经学会利用它。</p><p>这也不是只存在于造例里的研究问题。已有视频编辑研究报告，固定过程奖励权重时，过程分数提高可以伴随任务完成与终局分数下降；它说明“分数提高”与“任务改善”需要分开检查，不能推广成所有过程奖励都有害。来源和读取范围见<a href="https://arxiv.org/html/2610.35497v1" target="_blank" rel="noopener">视频编辑信用研究 §6.2</a>及<a href="#doc-multimodal">多模态原文 §1.2、§3.6</a>。</p></div>
+    <blockquote class="takeaway editorial prose"><strong>本质分析（我们的判断）</strong><p>如果训练器和验收都只看同一个有遗漏的检查器，奖励涨了多少，也回答不了那些被遗漏的要求是否完成。把评分模型做大、给过程打更多分，都可能有用，但不能补上“究竟查了什么”这个论证。我们更愿意先看独立检查下的任务完成率，以及新增检查花掉的成本，再判断奖励方案是否值得继续。这是研究上的取舍，不是对某个系统已经发生 reward hacking 的指控。</p></blockquote>
   </section>
 
   <footer class="prose vis-closing">
-    <h2>把三个问题连起来，才知道该改哪里</h2>
-    <p>第一个实验改变模型可获得的证据，第二个改变动作比较的条件，第三个改变评分覆盖。它们都能影响最终训练信号，却不属于同一种改进。我们建议先用可恢复的小环境把这些解释分开，再决定是否值得设计新的学习方法。</p>
-    <p>这里没有证明观察歧义已经是现有方法的主要瓶颈。真正的研究还要测它自然出现的频率、造成多大错误、修复需要多少额外交互，以及同成本成功率是否提高。<a href="#doc-taste">TASTE 的研究取舍</a>与<a href="#doc-directions">候选方向 A/C</a>给出了继续或放弃的条件。</p>
+    <h2>回到研究选择：先弄清楚哪一环出了问题</h2>
+    <p>面对一次保存失败，我们现在可以按顺序检查。模型输入有没有包含判断是否保存所需的信息？比较两个动作时，它们的起点和后续执行条件是否一致？最后的成功标签，是否真的检查了用户要求？增加历史、改进动作价值估计和补后台检查，分别解决其中不同的问题。只有先知道问题出在哪一环，训练改动才容易解释。</p>
+    <p>我们的建议是先在能恢复状态、能核对后台的小环境里做这些对照。还要到自然发生的任务中统计：信息不足的情况有多少，它会不会显著影响动作选择，补信息或增加比较需要多少成本。只有在相同成本下比现有方法完成更多任务，才有理由继续扩大训练。教学例子本身不能证明观察不足已经是主要瓶颈；<a href="#doc-taste">TASTE</a>与<a href="#doc-directions">候选方向 A/C</a>保留了进一步检验和停止的条件。</p>
   </footer>
 </section>

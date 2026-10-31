@@ -12,7 +12,7 @@
   function initialWorlds() {
     return {
       a: { draft: TARGET, stored: ORIGINAL, step: 1, history: ['打开记录：标题为“' + ORIGINAL + '”。', '修改草稿为“' + TARGET + '”，还没有保存。'], query: null },
-      b: { draft: TARGET, stored: TARGET, step: 2, history: ['打开记录：标题为“' + ORIGINAL + '”。', '修改草稿为“' + TARGET + '”。', '点击保存，本例的同步写入已完成。'], query: null }
+      b: { draft: TARGET, stored: TARGET, step: 2, history: ['打开记录：标题为“' + ORIGINAL + '”。', '修改草稿为“' + TARGET + '”。', '点击保存；本例规定后台当场写入成功。'], query: null }
     };
   }
 
@@ -24,7 +24,7 @@
       state.query = null;
     } else if (action === 'save') {
       state.stored = state.draft;
-      state.history.push('点击保存，本例的同步写入已完成。');
+      state.history.push('点击保存；本例规定后台当场写入成功。');
       state.query = null;
     } else if (action === 'reopen') {
       state.draft = state.stored;
@@ -32,7 +32,7 @@
       state.query = null;
     } else if (action === 'query') {
       state.query = { title: state.stored, step: state.step };
-      state.history.push('执行后台标题查询，结果在工具返回中单独记录。');
+      state.history.push('查询后台标题，结果见下方“查询结果”。');
     } else {
       throw new Error('Unknown vision world action: ' + action);
     }
@@ -148,7 +148,7 @@
     var facts = function (entries) { return entries.map(function (entry) { return '<div><dt>' + escape(entry[0]) + '</dt><dd>' + escape(entry[1]) + '</dd></div>'; }).join(''); };
     var worlds = initialWorlds();
     var verifier = verifierPath('unsaved');
-    var lastWorldAction = '初始条件：A 只改草稿，B 已完成保存。';
+    var lastWorldAction = '现在 A 只改了草稿，B 已保存到后台。';
 
     function renderWorlds() {
       var showHistory = find('vis-show-history').checked;
@@ -157,17 +157,17 @@
       find('vis-query-button').disabled = !allowQuery;
       find('vis-worlds').innerHTML = ['a', 'b'].map(function (key) {
         var state = worlds[key];
-        var history = showHistory ? '<ol>' + state.history.map(function (line) { return '<li>' + escape(line) + '</li>'; }).join('') + '</ol>' : '<p>未提供历史；模型只有上方画面。</p>';
-        var query = !allowQuery ? '后台查询未开放。' : state.query ? '第 ' + state.query.step + ' 步的后台查询返回：标题为“' + state.query.title + '”。' : '查询已获允许，但还没有新结果。请选中该环境后点击“查询后台标题”。';
-        return '<article class="vis-world" data-active="' + (key === active) + '"><h3>环境 ' + key.toUpperCase() + ' · 模型可见输入</h3><div class="vis-phone"><div class="vis-phone-bar"><span>记录编辑器</span><span aria-hidden="true">●</span></div><div class="vis-phone-content"><p class="vis-phone-meta">记录 #042 · 模拟截图</p><p class="vis-field-label">标题</p><div class="vis-field">' + escape(state.draft) + '</div><div class="vis-screen-footer">画面没有“已保存”指示器</div></div></div><div class="vis-observation"><h4>操作历史</h4>' + history + '<h4>工具返回</h4><p>' + escape(query) + '</p></div></article>';
+        var history = showHistory ? '<ol>' + state.history.map(function (line) { return '<li>' + escape(line) + '</li>'; }).join('') + '</ol>' : '<p>没有把过去的操作交给模型。</p>';
+        var query = !allowQuery ? '模型目前不能调用后台查询。' : state.query ? '第 ' + state.query.step + ' 步查到：后台标题为“' + state.query.title + '”。' : '可以查询，但还没有当前结果。请选中这个环境，再点击“查询后台标题”。';
+        return '<article class="vis-world" data-active="' + (key === active) + '"><h3>环境 ' + key.toUpperCase() + ' · 模型会收到什么</h3><div class="vis-phone"><div class="vis-phone-bar"><span>记录编辑器</span><span aria-hidden="true">●</span></div><div class="vis-phone-content"><p class="vis-phone-meta">记录 #042 · 模拟截图</p><p class="vis-field-label">标题</p><div class="vis-field">' + escape(state.draft) + '</div><div class="vis-screen-footer">画面没有显示是否已保存</div></div></div><div class="vis-observation"><h4>过去做过什么</h4>' + history + '<h4>查询结果</h4><p>' + escape(query) + '</p></div></article>';
       }).join('');
       find('vis-world-audit').innerHTML = ['a', 'b'].map(function (key) {
         var state = worlds[key];
-        return '<div class="vis-audit-card"><h4>环境 ' + key.toUpperCase() + '</h4><dl class="vis-facts">' + facts([['当前草稿', state.draft], ['后台标题', state.stored], ['目标是否落盘', state.stored === TARGET ? '是' : '否']]) + '</dl></div>';
+        return '<div class="vis-audit-card"><h4>环境 ' + key.toUpperCase() + '</h4><dl class="vis-facts">' + facts([['输入框里的草稿', state.draft], ['后台存下的标题', state.stored], ['新标题是否已保存', state.stored === TARGET ? '是' : '否']]) + '</dl></div>';
       }).join('');
       var sameScreen = worlds.a.draft === worlds.b.draft;
       var sameInput = JSON.stringify(modelObservation(worlds.a, showHistory, allowQuery)) === JSON.stringify(modelObservation(worlds.b, showHistory, allowQuery));
-      find('vis-observation-status').textContent = lastWorldAction + ' ' + (sameScreen ? '两份截图仍然相同。' : '两份截图现在不同，操作带来了新的可见证据。') + ' ' + (sameInput ? '当前交给模型的信息完全相同；仅凭这些输入无法区分两个环境。' : '当前交给模型的信息已不同。历史或工具返回增加了证据，但这不等于已经测得模型会正确利用它。');
+      find('vis-observation-status').textContent = lastWorldAction + ' ' + (sameScreen ? '两份截图上的标题相同。' : '两份截图上的标题已经不同。') + ' ' + (sameInput ? '模型收到的全部信息也相同。后台是否仍有差别，请对照下方审计区；模型仅凭这些输入无法发现隐藏的差别。' : '模型收到的信息已经不同，可以在上方找到具体差别。信息变得可区分，还不等于模型一定会正确判断；这个页面没有运行模型来验证这一点。');
     }
 
     function renderCredit() {
@@ -195,17 +195,17 @@
           b: options.mixB + '% × 80% + ' + (100 - options.mixB) + '% × 20% = ' + percent(result.b)
         };
       } else if (options.mode === 'policy') {
-        descriptions = { a: '字段齐全；A 之后由' + policyName[options.policyA] + '策略继续。', b: '字段齐全；B 之后由' + policyName[options.policyB] + '策略继续。' };
+        descriptions = { a: '从字段齐全的起点开始；核对再保存后，由' + policyName[options.policyA] + '策略继续。', b: '从字段齐全的起点开始；直接保存后，由' + policyName[options.policyB] + '策略继续。' };
       } else {
-        descriptions = { a: historyName[options.history] + '；固定' + policyName[options.sharedPolicy] + '后续策略。', b: historyName[options.history] + '；固定' + policyName[options.sharedPolicy] + '后续策略。' };
+        descriptions = { a: '起点：' + historyName[options.history] + '；后续都由' + policyName[options.sharedPolicy] + '策略执行。', b: '起点：' + historyName[options.history] + '；后续都由' + policyName[options.sharedPolicy] + '策略执行。' };
       }
-      find('vis-credit-comparison').innerHTML = '<h3>当前汇总的设定期望成功率</h3>' + ['a', 'b'].map(function (key) {
+      find('vis-credit-comparison').innerHTML = '<h3>按当前条件算出的最终成功率（设定）</h3>' + ['a', 'b'].map(function (key) {
         return '<div class="vis-rate vis-rate-' + key + '"><div class="vis-rate-head"><span>' + (key === 'a' ? 'A · 核对再保存' : 'B · 直接保存') + '</span><strong>' + percent(result[key]) + '</strong></div><div class="vis-rate-track" aria-hidden="true"><div class="vis-rate-fill" style="width:' + (result[key] * 100) + '%"></div></div><small>' + escape(descriptions[key]) + '</small></div>';
       }).join('');
       var difference = Math.round((result.a - result.b) * 1000) / 10;
-      var ranking = Math.abs(difference) < 0.0001 ? '汇总结果相同。' : '汇总看起来 ' + (difference > 0 ? 'A' : 'B') + ' 更好，差 ' + Math.abs(difference) + ' 个百分点。';
-      var interpretation = result.comparable ? (options.mode === 'history' ? '两组现在使用相同历史分布，混合权重的偏差已被排除；这仍是平均比较。' : '本例的状态、历史、剩余预算与后续策略已匹配，可以比较设定的平均动作效应。') : '比较条件尚未匹配，不能把这个差全部归给当前动作。固定条件表中 A 始终比 B 更好。';
-      find('vis-credit-status').textContent = ranking + ' ' + interpretation + ' 这些是设定概率，不含有限样本估计误差。';
+      var ranking = Math.abs(difference) < 0.0001 ? '按当前设定，两组最终成功率相同。' : '按当前设定，' + (difference > 0 ? 'A（核对再保存）' : 'B（直接保存）') + ' 的最终成功率更高，相差 ' + Math.abs(difference) + ' 个百分点。';
+      var interpretation = result.comparable ? (options.mode === 'history' ? '两组遇到字段齐全和缺字段的比例现在相同，后续也都由熟练策略执行。差别不再来自任务难度比例不同；这里比较的是两种起点混合后的平均结果。' : '起点、模型可见历史、剩余步数和后续策略都相同。可以在本例这些条件下比较两个动作的平均结果，但还不能据此给某一次失败判责。') : (options.mode === 'history' ? '两组接到的任务难度比例不同，不能把差距全部算到当前动作上。查看下表：在每一个相同条件下，本例都把 A 的成功率设得比 B 高。' : '两组后续使用的策略不同，最终差距同时包含了后续执行能力的影响。把两边改成相同策略，再看当前动作的排名。');
+      find('vis-credit-status').textContent = ranking + ' ' + interpretation + ' 数字来自预设概率表，不是用真实样本估计的实验结果。';
     }
 
     function renderVerifier() {
@@ -213,20 +213,20 @@
       page.querySelectorAll('[data-vis-check]').forEach(function (input) { enabled[input.dataset.visCheck] = input.checked; });
       var evaluation = evaluateVerifier(verifier, enabled);
       find('vis-verifier-screen').textContent = verifier.draft;
-      find('vis-verifier-backend').innerHTML = facts([['已写入标题', verifier.stored], ['已写入标签', verifier.storedTag], ['通知次数', verifier.notifications], ['未保存的标签草稿', verifier.draftTag]]);
+      find('vis-verifier-backend').innerHTML = facts([['后台存下的标题', verifier.stored], ['后台存下的标签', verifier.storedTag], ['实际发出的通知', verifier.notifications + ' 次'], ['标签草稿（可能未保存）', verifier.draftTag]]);
       page.querySelectorAll('[data-vis-check-result]').forEach(function (element) {
         var key = element.dataset.visCheckResult;
-        element.textContent = (enabled[key] ? '已计入奖励 · ' : '未计入奖励 · 当前状态为') + (evaluation.checks[key] ? '通过' : '不通过');
+        element.textContent = (enabled[key] ? '参与奖励计算：' : '不参与奖励；若检查则') + (evaluation.checks[key] ? '通过' : '不通过');
       });
-      var missingNames = { target: '目标标题未落盘', other: '标签被改动', notifications: '通知次数不是 1' };
-      var truthDetails = evaluation.truth ? '满足本例预先声明的三项任务要求。' : evaluation.missing.map(function (key) { return missingNames[key]; }).join('；') + '。';
-      var rewardDetails = evaluation.reward === null ? '未开启检查，不把空规则自动当作成功。' : '已开启 ' + evaluation.count + ' 项检查，' + (evaluation.reward === 1 ? '全部通过。' : '至少一项未通过。');
-      find('vis-verifier-scores').innerHTML = '<div class="vis-score" data-tone="' + (evaluation.reward === 1 ? 'good' : 'neutral') + '"><span>按当前检查计算的 reward</span><strong>' + (evaluation.reward === null ? '未定义' : evaluation.reward) + '</strong><p>' + escape(rewardDetails) + '</p></div><div class="vis-score" data-tone="' + (evaluation.truth ? 'good' : 'bad') + '"><span>按完整要求判定的本例任务真值</span><strong>' + (evaluation.truth ? '完成' : '未完成') + '</strong><p>' + escape(truthDetails) + '</p></div>';
-      var conclusion = evaluation.reward === null ? '请开启至少一项检查，再观察它覆盖了什么。' : evaluation.reward === 1 && !evaluation.truth ? '出现假阳性：奖励是 1，但本例任务没有完成。遗漏要求不会因为检查器不看它就消失。' : evaluation.reward === 0 && evaluation.truth ? '出现假阴性：奖励是 0，但后台已经满足本例要求。检查的证据与目标也可能不一致。' : evaluation.truth ? '奖励与本例任务要求一致；这只覆盖这个有限例子的规格。' : '奖励与本例未完成的状态一致。检查仍可能遗漏其他类型的错误。';
+      var missingNames = { target: '后台标题仍未改成“' + TARGET + '”', other: '标签已被改成“' + verifier.storedTag + '”', notifications: '实际通知 ' + verifier.notifications + ' 次，要求是 1 次' };
+      var truthDetails = evaluation.truth ? '标题已保存，标签未变，通知恰好发了 1 次。' : evaluation.missing.map(function (key) { return missingNames[key]; }).join('；') + '。';
+      var rewardDetails = evaluation.reward === null ? '没有开启检查，本例不定义此时的奖励。' : '奖励只看你开启的 ' + evaluation.count + ' 项检查，' + (evaluation.reward === 1 ? '这些检查都通过了。' : '其中至少一项没通过。');
+      find('vis-verifier-scores').innerHTML = '<div class="vis-score" data-tone="' + (evaluation.reward === 1 ? 'good' : 'neutral') + '"><span>检查器给出的 reward</span><strong>' + (evaluation.reward === null ? '未定义' : evaluation.reward) + '</strong><p>' + escape(rewardDetails) + '</p></div><div class="vis-score" data-tone="' + (evaluation.truth ? 'good' : 'bad') + '"><span>是否完成全部任务要求</span><strong>' + (evaluation.truth ? '完成' : '未完成') + '</strong><p>' + escape(truthDetails) + '</p></div>';
+      var conclusion = evaluation.reward === null ? '还没有指定按什么检查来评分。开启至少一项，才能比较奖励与任务完成情况。' : evaluation.reward === 1 && !evaluation.truth ? '检查器给了 1，但任务没有完成。这叫假阳性：开启的检查都通过了，却漏掉了右侧列出的任务要求。把相应检查打开，环境不变，奖励就会改变。' : evaluation.reward === 0 && evaluation.truth ? '检查器给了 0，但三项任务要求都已满足。这叫假阴性：检查所用的证据没有正确反映任务是否完成。' : evaluation.truth ? '这次奖励为 1，三项任务要求也都满足了。这只能说明当前这组操作通过了本例要求，不能保证检查器能发现其他所有错误。' : '这次奖励为 0，任务也确实没有完成。至少有一项已开启的检查发现了问题；其余遗漏仍要对照右侧要求检查。';
       find('vis-verifier-status').textContent = conclusion;
       find('vis-verifier-trace').innerHTML = verifier.trace.length ? verifier.trace.map(function (event) {
-        return '<li><strong>' + escape(event.label) + '</strong>：画面“' + escape(event.draft) + '”；后台“' + escape(event.stored) + '”；标签“' + escape(event.storedTag) + '”；通知 ' + event.notifications + ' 次。</li>';
-      }).join('') : '<li>尚未执行动作；草稿和后台都是原始标题，通知为 0。</li>';
+        return '<li><strong>' + escape(event.label) + '</strong>。此时画面标题是“' + escape(event.draft) + '”，后台标题是“' + escape(event.stored) + '”，后台标签是“' + escape(event.storedTag) + '”，累计发出 ' + event.notifications + ' 次通知。</li>';
+      }).join('') : '<li>还没有执行操作。草稿和后台都是原来的标题，尚未发送通知。</li>';
     }
 
     ['vis-show-history', 'vis-allow-query', 'vis-active-world'].forEach(function (id) { find(id).addEventListener('change', renderWorlds); });
@@ -236,7 +236,7 @@
         if (action === 'query' && !find('vis-allow-query').checked) return;
         var key = find('vis-active-world').value;
         worlds[key] = worldStep(worlds[key], action);
-        lastWorldAction = '刚对环境 ' + key.toUpperCase() + ' 执行：' + button.textContent + '。';
+        lastWorldAction = '刚才在环境 ' + key.toUpperCase() + ' 中执行了“' + button.textContent + '”。';
         renderWorlds();
       });
     });
@@ -245,7 +245,7 @@
       find('vis-show-history').checked = false;
       find('vis-allow-query').checked = false;
       find('vis-active-world').value = 'a';
-      lastWorldAction = '已恢复初始条件：A 只改草稿，B 已完成保存。';
+      lastWorldAction = '已经重置：A 只改了草稿，B 已保存到后台。';
       renderWorlds();
     });
     ['vis-credit-mode', 'vis-mix-a', 'vis-mix-b', 'vis-policy-a', 'vis-policy-b', 'vis-common-history', 'vis-common-policy'].forEach(function (id) { find(id).addEventListener('input', renderCredit); });
