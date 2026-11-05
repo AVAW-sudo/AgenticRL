@@ -56,6 +56,9 @@ make test
 |`docs/AIS_Usage.md`、`docs/Zenlayer_USAGE.md`|两个平台的通用指南（从 AutoCredit 带过来）|
 |`survey/`|调研笔记的工作稿（整理好的写进飞书 Survey OnePage）|
 |[survey/README.md](survey/README.md)|中文调研索引：技术版图、多模态进展、训练框架、候选方向、开源项目代码、近期工作与趋势|
+|[survey/2026-11-05_环境设计与扩展.md](survey/2026-11-05_环境设计与扩展.md)|Agentic RL 环境专题：六条构造路线、公开结果与反例、环境扩展与研究选择|
+|[survey/2026-11-05_环境基础设施.md](survey/2026-11-05_环境基础设施.md)|环境生命周期、恢复与评分、调度及六个开源项目的源码选型|
+|[survey/2026-11-05_环境调研证据索引.md](survey/2026-11-05_环境调研证据索引.md)|专题文献与资源地图、阅读深度、固定代码版本及证据边界|
 |[survey/TASTE.md](survey/TASTE.md)|调研后的研究取舍：真正值得探索的问题，以及我推荐的名片项目（判断稿）|
 |[survey/2026-10-30_本质与演进.md](survey/2026-10-30_本质与演进.md)|将 harness、RL infra、记忆、规划与验证放回经典范式，判断现状与未来|
 |[survey/AgenticRL_交互阅读.html](survey/AgenticRL_交互阅读.html)|离线交互读本：七章术语解释、staleness / advantage 等机制演示、官方图与本质分析；侧栏直达八篇完整原文|
