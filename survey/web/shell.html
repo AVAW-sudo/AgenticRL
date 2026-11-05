@@ -2,33 +2,40 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Agentic RL 的交互式研究读本：从执行、观察、反馈到可靠学习，附八篇完整调研与来源。">
+<meta name="description" content="Agentic RL 的交互式研究读本：环境设计与基础设施、执行与学习、观察与反馈，附十一篇完整调研与来源。">
 <title>Agentic RL · 从经历到学习</title>
 <style>@@CSS@@</style>
 </head>
 <body>
 <a class="skip-link" href="#main">跳到正文</a>
 <aside class="sidebar" id="sidebar">
-  <a class="brand" href="#chapter-start"><span class="brand-mark" aria-hidden="true">a<span>→</span>r</span><span>Agentic RL<small>研究读本 · 2026.10</small></span></a>
+  <a class="brand" href="#chapter-start"><span class="brand-mark" aria-hidden="true">a<span>→</span>r</span><span>Agentic RL<small>研究读本 · 2026.11</small></span></a>
   <div class="nav-mode" role="group" aria-label="选择要浏览的目录">
     <button id="nav-guides-button" class="nav-mode-button" type="button" aria-pressed="true" aria-controls="sidebar-guides" data-nav-mode="guides">交互导读</button>
     <button id="nav-sources-button" class="nav-mode-button" type="button" aria-pressed="false" aria-controls="sidebar-sources" data-nav-mode="sources">完整原文</button>
   </div>
   <div id="sidebar-guides">
-  <p class="nav-hint">七章图解，沿着问题理解机制</p>
+  <p class="nav-hint">九章图解，沿着问题理解机制</p>
   <nav class="chapter-nav" aria-label="交互导读目录">
     <a href="#chapter-start"><span>01</span>执行与学习</a>
-    <a href="#chapter-systems"><span>02</span>异步与 Staleness</a>
-    <a href="#chapter-vision"><span>03</span>观察、动作与评分</a>
-    <a href="#chapter-frameworks"><span>04</span>训练框架与代码</a>
-    <a href="#chapter-trends"><span>05</span>近期工作与趋势</a>
-    <a href="#chapter-directions"><span>06</span>候选方向与首实验</a>
-    <a href="#chapter-essence"><span>07</span>本质与未来</a>
+    <a href="#chapter-environments"><span>02</span>环境设计与扩展</a>
+    <a href="#chapter-env-infra"><span>03</span>环境基础设施</a>
+    <a href="#chapter-systems"><span>04</span>异步与 Staleness</a>
+    <a href="#chapter-vision"><span>05</span>观察、动作与评分</a>
+    <a href="#chapter-frameworks"><span>06</span>训练框架与代码</a>
+    <a href="#chapter-trends"><span>07</span>近期工作与趋势</a>
+    <a href="#chapter-directions"><span>08</span>Credit 候选与首实验</a>
+    <a href="#chapter-essence"><span>09</span>本质与未来</a>
   </nav>
   </div>
   <div id="sidebar-sources" hidden>
-  <p class="nav-hint">八篇全文，保留论证与出处</p>
+  <p class="nav-hint">十一篇全文，保留论证与出处</p>
   <nav class="document-nav" aria-label="原文资料">
+    <span class="nav-group-label">环境专题 · 11 月 5 日</span>
+    <a href="#doc-environments">环境设计与扩展</a>
+    <a href="#doc-env-infra">环境基础设施</a>
+    <a href="#doc-env-evidence">环境文献与代码索引</a>
+    <span class="nav-group-label">原有调研 · 10 月 30 日</span>
     <a href="#doc-landscape">技术版图</a>
     <a href="#doc-multimodal">多模态难点与进展</a>
     <a href="#doc-frameworks">训练框架对比</a>
@@ -40,7 +47,7 @@
     <a href="#library" class="library-home">原文与来源总览 ↗</a>
   </nav>
   </div>
-  <p class="sidebar-note">教学演示与论文结果分开标注。<br>调研快照：2026-10-30。</p>
+  <p class="sidebar-note">教学演示与论文结果分开标注。<br>环境专题：2026-11-05。<br>原有调研保留各自日期。</p>
 </aside>
 <div class="workspace">
   <header class="topbar">
@@ -52,13 +59,13 @@
   <main id="main">
     @@MODULES@@
     <section class="chapter" id="library" data-page hidden aria-labelledby="library-title">
-      <div class="kicker">原文资料 / 八篇完整收录</div><h1 id="library-title">八篇完整原文，<br>供你继续阅读和核查。</h1>
-      <p class="lede">前面的章节重新安排了解释顺序，并用操作演示具体问题。这里保留八篇调研的完整正文、表格、版本记录与出处。如果想知道一个判断参考了哪些论文、代码读到了哪里，可以继续查原文。</p>
+      <div class="kicker">原文资料 / 十一篇完整收录</div><h1 id="library-title">完整原文与来源</h1>
+      <p class="lede">环境专题的三篇新稿与原有八篇调研全部收录在这里，保留正文、表格、版本记录与出处。前面的图解帮助理解过程，原文说明判断依据。每篇都保留自己的调研日期；新判断不会改写旧文的研究记录。</p>
       <div id="library-list" class="library-list"></div>
       <aside class="takeaway"><strong>怎样读证据</strong><p>“证据”指所读论文、官方文档或固定源码直接支持的内容；“判断”是基于这些材料作出的取舍；“大胆设想”需要实验。源码存在、维护活跃与已经复现，是三个不同结论。本 HTML 没有重新测量论文结果，也没有运行训练。</p></aside>
     </section>
     @@DOCUMENTS@@
-    <nav class="page-turn" aria-label="章节翻页"><a id="prev-page" href="#chapter-start">上一章</a><a id="next-page" href="#chapter-systems">下一章 →</a></nav>
+    <nav class="page-turn" aria-label="章节翻页"><a id="prev-page" href="#chapter-start">上一章</a><a id="next-page" href="#chapter-environments">下一章 →</a></nav>
     <footer>AgenticRL / 研究工作稿 <span>演示帮助理解，实验结果请查原文。</span><a href="#library">核查原文与出处 ↗</a></footer>
   </main>
 </div>

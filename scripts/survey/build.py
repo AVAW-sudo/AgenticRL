@@ -1,4 +1,4 @@
-"""Build the offline survey reader from eight Markdown sources and local modules.
+"""Build the offline survey reader from explicit Markdown sources and local modules.
 
 Usage: python scripts/survey/build.py [--check]
 Install build-only requirements from scripts/survey/requirements.txt first.
@@ -18,7 +18,9 @@ ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / 'survey' / 'web'
 OUTPUT = ROOT / 'survey' / 'AgenticRL_交互阅读.html'
 DOCS = [
-    ('essence', '本质与演进', '2026-10-30_本质与演进.md'),
+    ('environments', '环境设计与扩展', '2026-11-05_环境设计与扩展.md'),
+    ('env-infra', '环境基础设施', '2026-11-05_环境基础设施.md'),
+    ('env-evidence', '环境文献与代码索引', '2026-11-05_环境调研证据索引.md'),
     ('landscape', '八个核心问题', '2026-10-29_技术版图.md'),
     ('multimodal', '多模态难点与进展', '2026-10-29_多模态难点与进展.md'),
     ('frameworks', '训练框架对比', '2026-10-29_训练框架对比.md'),
@@ -26,8 +28,17 @@ DOCS = [
     ('trends', '近期工作与趋势', '2026-10-30_近期工作与趋势.md'),
     ('directions', '候选研究方向', '2026-10-29_候选研究方向.md'),
     ('taste', 'TASTE · 研究取舍', 'TASTE.md'),
+    ('essence', '本质与演进', '2026-10-30_本质与演进.md'),
 ]
-MODULES = ['core', 'systems', 'vision', 'research']
+MODULES = ['core', 'environment', 'systems', 'vision', 'research']
+# Each retained source diagram has a specific offline visual explanation.
+DIAGRAMS = {
+    'essence': [('core-cycle-figure', '执行与学习图解')],
+    'environments': [('env-cycle-figure', '任务、环境与学习的关系'),
+                     ('env-curation-figure', '环境构造与验收过程')],
+    'env-infra': [('env-lifecycle-figure', 'Rollout 的完整生命周期'),
+                  ('env-retry-figure', '超时后的重试判断')],
+}
 MATH = {
     'h_t': 'h<sub>t</sub>', 'a_t': 'a<sub>t</sub>', r'\pi': 'π',
     'H': 'H', 'e': 'e', r'Q^\pi': 'Q<sup>π</sup>',
@@ -78,15 +89,30 @@ def render_document(doc_id, label, filename):
                 child.attrSet('target', '_blank')
                 child.attrSet('rel', 'noopener noreferrer')
     body = md.renderer.render(tokens, md.options, {})
-    # Mermaid's one original diagram is represented by the interactive loop, with source retained.
-    body = re.sub(r'<pre><code class="language-mermaid">(.*?)</code></pre>',
-                  r'<div class="source-diagram"><p>这幅执行与学习图的关系见 <a href="#core-cycle-figure">图解版本</a>；也可在 <a href="#chapter-start">首页</a> 逐步体验一次执行。</p><details><summary>查看原图定义</summary><pre><code>\1</code></pre></details></div>', body, flags=re.S)
+    diagrams = DIAGRAMS.get(doc_id, [])
+    pattern = r'<pre><code class="language-mermaid">(.*?)</code></pre>'
+    if len(re.findall(pattern, body, flags=re.S)) != len(diagrams):
+        raise ValueError(f'{filename}: add a specific offline figure for each source diagram')
+    diagram_targets = iter(diagrams)
+
+    def diagram_html(match):
+        target, title = next(diagram_targets)
+        return (f'<div class="source-diagram"><p>对应图解：<a href="#{target}">{html.escape(title)}</a>。'
+                '图解与交互可离线阅读，原图定义保留如下。</p>'
+                f'<details><summary>查看原图定义</summary><pre><code>{match.group(1)}</code></pre></details></div>')
+
+    body = re.sub(pattern, diagram_html, body, flags=re.S)
     body = body.replace('<table>', '<div class="table-scroll"><table>').replace('</table>', '</table></div>')
     toc = ''.join(f'<a href="#{hid}">{html.escape(title)}</a>' for level, title, hid in headings if level == 'h2')
     digest = hashlib.sha256(source.encode()).hexdigest()
+    update = ('<aside class="key-point"><strong>2026-11-05 的判断更新：</strong>'
+              '环境专题把任务质量、评分可靠性和状态恢复放在局部 credit 研究之前。'
+              '下方保留原日期的完整论证；当前建议见 <a href="#chapter-environments">环境专题</a>。</aside>'
+              if doc_id in ('taste', 'directions') else '')
     article = (f'<article class="chapter original" id="doc-{doc_id}" data-page hidden data-source-sha256="{digest}">'
                f'<div class="kicker">原文资料 / {html.escape(label)}</div>'
                f'<p class="source-note">完整收录 {html.escape(filename)}；保留原文日期、证据层级和来源。网页图解为说明性演示。</p>'
+               f'{update}'
                f'<details class="document-toc"><summary>本文目录</summary><nav aria-label="{html.escape(label)}目录">{toc}</nav></details>'
                f'<div class="prose original-body">{body}</div></article>')
     return article, {'id': doc_id, 'label': label, 'filename': filename, 'sha256': digest}
@@ -119,7 +145,7 @@ def main():
     if args.check:
         if not OUTPUT.exists() or OUTPUT.read_text() != content:
             raise SystemExit('HTML is stale. Run python scripts/survey/build.py')
-        print('HTML matches all eight documents and local modules.')
+        print(f'HTML matches all {len(DOCS)} documents and local modules.')
     else:
         OUTPUT.write_text(content)
         print(f'{OUTPUT.relative_to(ROOT)} ({len(content.encode()):,} bytes)')

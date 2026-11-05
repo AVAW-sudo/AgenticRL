@@ -1,6 +1,6 @@
 <section class="chapter" id="chapter-systems" data-page hidden>
   <header class="prose">
-    <p class="kicker">02 / RL systems</p>
+    <p class="kicker">04 / RL systems</p>
     <h1>Async rollout 与 Staleness：<br>减少等待之后，数据会怎样变？</h1>
     <p class="lede">假设任务是在网页里把商品数量改成两件，再保存。模型生成点击命令可能很快，但它得等页面打开、表单提交、新截图返回，才能决定下一步。要让训练更快，我们首先得知道：时间究竟花在了哪里？</p>
     <p>让模型从头尝试一次任务，同时记录它看到了什么、做了什么、结果如何，这个采集过程叫 <strong>rollout</strong>；留下的有序记录叫 <strong>trajectory（轨迹）</strong>。模型根据已有信息选择下一步动作的概率规则，叫 <strong>policy（策略）</strong>。更新模型参数以后，同一个页面上各个动作被选中的概率就可能改变。</p>

@@ -61,7 +61,7 @@ make test
 |[survey/2026-11-05_环境调研证据索引.md](survey/2026-11-05_环境调研证据索引.md)|专题文献与资源地图、阅读深度、固定代码版本及证据边界|
 |[survey/TASTE.md](survey/TASTE.md)|调研后的研究取舍：真正值得探索的问题，以及我推荐的名片项目（判断稿）|
 |[survey/2026-10-30_本质与演进.md](survey/2026-10-30_本质与演进.md)|将 harness、RL infra、记忆、规划与验证放回经典范式，判断现状与未来|
-|[survey/AgenticRL_交互阅读.html](survey/AgenticRL_交互阅读.html)|离线交互读本：七章术语解释、staleness / advantage 等机制演示、官方图与本质分析；侧栏直达八篇完整原文|
+|[survey/AgenticRL_交互阅读.html](survey/AgenticRL_交互阅读.html)|离线交互读本：九章导读、十一篇原文；新增环境设计与基础设施、奖励组差异、状态恢复和任务供给交互|
 |[survey/web/README.md](survey/web/README.md)、[scripts/survey/build.py](scripts/survey/build.py)|交互源文件、可重复构建与验收说明；不依赖训练环境|
 |[.claude/skills/survey-report/SKILL.md](.claude/skills/survey-report/SKILL.md)|`/survey-report`：调研写作引导、返工反思与改前／改后实例；Codex 项目入口位于 `.agents/skills/survey-report`|
 |`.claude/skills/lark-agenticrl/`|维护飞书页面的 skill：页面地图、写法、改页面的流程、lark-cli 用法|

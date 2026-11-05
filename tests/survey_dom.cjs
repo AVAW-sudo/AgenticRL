@@ -31,7 +31,7 @@ async function route(id){w.location.hash=id;await wait();assert.equal(d.querySel
 (async()=>{
   await wait();
   assert.deepEqual(errors,[],'Startup script errors');
-  assert.equal(d.querySelectorAll('.library-row').length,8);
+  assert.equal(d.querySelectorAll('.library-row').length,11);
   assert.equal($('sidebar-guides').hidden,false);
   assert.equal($('sidebar-sources').hidden,true);
   const beforeDirectorySwitch=d.querySelector('[data-page]:not([hidden])').id;
@@ -42,7 +42,7 @@ async function route(id){w.location.hash=id;await wait();assert.equal(d.querySel
   assert.equal(d.querySelector('[data-page]:not([hidden])').id,beforeDirectorySwitch,'Directory switch should not navigate away from the current article');
   const sourceDocs=JSON.parse($('source-manifest').textContent);
   const sourceLinks=[...d.querySelectorAll('.document-nav a[href^="#doc-"]')];
-  assert.equal(sourceLinks.length,8,'All eight original documents need direct sidebar links');
+  assert.equal(sourceLinks.length,11,'All eleven original documents need direct sidebar links');
   assert.deepEqual(sourceLinks.map(a=>a.hash).sort(),sourceDocs.map(doc=>'#doc-'+doc.id).sort());
   for(const link of sourceLinks){
     link.click();await wait();

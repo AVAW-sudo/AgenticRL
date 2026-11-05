@@ -67,10 +67,11 @@ def test_reader_is_portable_and_navigation_targets_exist():
     assert not set(reader.anchors).difference(reader.ids)
 
 
-def test_reader_embeds_current_versions_of_all_eight_sources():
+def test_reader_embeds_current_versions_of_all_eleven_sources():
     reader = Reader(READER.read_text())
     manifest = json.loads(reader.manifest)
-    assert len(manifest) == 8
+    assert len(manifest) == 11
+    assert {'environments', 'env-infra', 'env-evidence'} <= {doc['id'] for doc in manifest}
     for doc in manifest:
         path = ROOT / 'survey' / doc['filename']
         assert sha256(path.read_bytes()).hexdigest() == doc['sha256'], path
@@ -87,5 +88,5 @@ def test_reader_javascript_and_teaching_invariants(tmp_path):
         path.write_text(script)
         subprocess.run([node, '--check', str(path)], check=True, capture_output=True)
     subprocess.run([node, str(ROOT / 'tests' / 'survey_models.cjs')], check=True, capture_output=True)
-    for script in ('survey_staleness.cjs', 'survey_feedback.cjs'):
+    for script in ('survey_staleness.cjs', 'survey_feedback.cjs', 'survey_environment.cjs'):
         subprocess.run([node, str(ROOT / 'tests' / script)], check=True, capture_output=True)

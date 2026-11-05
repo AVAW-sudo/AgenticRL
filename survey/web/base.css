@@ -27,6 +27,9 @@ blockquote.editorial p+p{margin-top:12px}
 .sidebar .nav-mode-button:hover{background:#34574b;color:white}.sidebar .nav-mode-button[aria-pressed=true]{background:#e8efe7;color:#203e39}
 .sidebar .nav-hint{margin:17px 9px 12px;color:#afc1b5;font-size:11px;line-height:1.8}
 .sidebar .document-nav a{padding:11px 9px;margin:3px 0;font-size:13px}.sidebar .document-nav .library-home{color:#b7cabe;margin-top:16px;padding-top:17px;border-top:1px solid #416154;font-size:12px;border-radius:0}
+.nav-group-label{display:block;margin:19px 9px 8px;font-size:11px;line-height:1.7;color:#b7cabe;letter-spacing:.04em}.nav-group-label:first-child{margin-top:0}
+/* Routing focuses the reading heading for assistive technology, not as a control. */
+[data-page] h1[tabindex="-1"]:focus{outline:none}
 .source-figure{border:1px solid var(--line);border-radius:7px;background:var(--surface);padding:22px;margin:30px 0}
 .source-figure .figure-heading{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap;margin-bottom:15px}.source-figure h3{margin:0;font-size:18px}
 .figure-scroll{overflow:auto;max-width:100%;background:#fff;border:1px solid #e2e6df;border-radius:4px}.figure-scroll img{display:block;width:100%;height:auto;max-width:100%}.figure-scroll.is-zoomed img{width:1500px;max-width:none}

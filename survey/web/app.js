@@ -1,11 +1,11 @@
 (() => {
   'use strict';
   const manifest=JSON.parse(document.getElementById('source-manifest').textContent);
-  const chapters=['start','systems','vision','frameworks','trends','directions','essence'].map(x=>'chapter-'+x);
+  const chapters=['start','environments','env-infra','systems','vision','frameworks','trends','directions','essence'].map(x=>'chapter-'+x);
   const pageList=[...document.querySelectorAll('[data-page]')];
   const search=document.getElementById('site-search');
   const results=document.getElementById('search-results');
-  const descriptions={essence:'经典范式的对应、类比边界、现状与未来',landscape:'系统、调度、概率、优化、信用、奖励与环境',multimodal:'视觉观察、真实状态与多模态路线',frameworks:'八个框架的具体路径、版本与能力边界',projects:'应用、训练、环境与验证器的代码证据',trends:'近三个月工作怎样改变研究选择',directions:'四个候选方向、首实验与停止条件',taste:'真正值得长期探索的问题与名片项目'};
+  const descriptions={environments:'六条环境构造路线、公开结果与反例、三项研究建议','env-infra':'启动、状态恢复、独立评分、调度与开源选型','env-evidence':'29 项关键文献、环境地图、六仓库固定版本与阅读范围',essence:'经典范式的对应、类比边界、现状与未来',landscape:'系统、调度、概率、优化、信用、奖励与环境',multimodal:'视觉观察、真实状态与多模态路线',frameworks:'八个框架的具体路径、版本与能力边界',projects:'应用、训练、环境与验证器的代码证据',trends:'截至 10 月 30 日的近期工作与研究选择',directions:'原有四个候选方向、首实验与停止条件',taste:'10 月 30 日的研究偏好；环境专题提供后续修订'};
   document.getElementById('library-list').innerHTML=manifest.map((d,i)=>`<a class="library-row" href="#doc-${d.id}"><span>${String(i+1).padStart(2,'0')}</span><div><strong>${d.label}</strong><small>${descriptions[d.id]}</small></div><span aria-hidden="true">↗</span></a>`).join('');
   Object.values(window.SurveyModules).forEach(init=>init(document));
   const searchIndex=manifest.map(d=>({...d,text:document.querySelector(`#doc-${d.id} .original-body`).textContent.replace(/\s+/g,' ')}));

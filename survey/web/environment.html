@@ -1,0 +1,173 @@
+<section class="chapter env-chapter" id="chapter-environments" data-page hidden>
+  <header class="prose">
+    <p class="kicker">Environment / 环境设计与扩展</p>
+    <h1>Environment：<br>模型究竟在练什么？</h1>
+    <p class="lede">让 agent 把会议改到周三，它可能改对日期，却删了附件、通知错人。训练时，谁提供这些条件，谁检查这些后果？这就是环境研究的起点：<strong>给模型什么经历，又把什么结果算作成功。</strong></p>
+    <p><strong>Environment</strong> 是动作会产生后果、后果又能被观察的系统。日历记录、文件、权限和消息状态都可能属于它。<strong>Task</strong> 规定本次目标；<strong>episode</strong> 是从规定初态开始的一次尝试。同一个环境能提供很多任务，但把日期改写一万次，未必增加一万种决策问题。</p>
+  </header>
+  <nav class="env-chapter-nav" aria-label="环境设计章节索引"><a href="#env-cycle-figure">职责怎么分</a><a href="#env-routes">六条构造路线</a><a href="#env-curation-figure">任务怎么验收</a><a href="#env-group-title">组内奖励差异</a><a href="#env-restore-title">Reset 实验</a><a href="#env-design-evidence">证据与选择</a></nav>
+
+  <h2>训练环境需要把“做题”和“判题”一起说明白</h2>
+  <div class="prose"><p><strong>Harness</strong> 组织模型上下文与工具调用；<strong>policy</strong> 决定下一步动作；<strong>verifier</strong> 检查结果与约束。<strong>Trajectory</strong> 保存实际的观察、动作和反馈，<strong>learner</strong> 再用这些记录更新模型。把工具放进容器，只完成了其中一部分。</p></div>
+  <figure class="figure env-figure" id="env-cycle-figure" aria-labelledby="env-cycle-caption">
+    <div class="env-cycle">
+      <div class="env-node env-node-top"><span class="env-overline">先决定练什么</span><strong>Task distribution</strong><span>目标、初始状态、预算与允许的操作</span></div>
+      <div class="env-cycle-middle">
+        <div class="env-node"><strong>Policy + harness</strong><span>读观察 → 选择动作 → 调工具</span></div>
+        <div class="env-exchange"><span>动作 →</span><span>← 观察</span></div>
+        <div class="env-node"><strong>Environment</strong><span>日历、文件、数据库发生变化</span></div>
+      </div>
+      <div class="env-cycle-bottom">
+        <div class="env-node"><span class="env-overline">记录实际经历 ↓</span><strong>Trajectory</strong><span>观察、动作、返回值与时间</span></div>
+        <div class="env-node env-node-check"><span class="env-overline">检查实际后果 ↓</span><strong>Verifier</strong><span>目标达成？约束保留？</span></div>
+      </div>
+      <div class="env-node env-node-bottom"><strong>↓ Learner</strong><span>经历 + 评分 → 更新 policy；开始下一轮</span></div>
+    </div>
+    <figcaption class="figure-caption" id="env-cycle-caption">概念图，不是某个框架的部署图。Task distribution 是训练任务的采样分布；它决定模型反复练习哪些目标和条件。Verifier 的后台检查不等于把后台状态展示给 policy。来源：<a href="#doc-environments">环境设计与扩展 §1</a>。</figcaption>
+  </figure>
+  <div class="prose"><p>扩展环境可以增加<strong>软件种类、状态变化、权限约束和任务依赖</strong>。换网页颜色主要练视觉定位；增加“保留附件、先征求同意”的要求，才增加新的决策约束。两者都可能有用，但应分别测：否则换了皮肤也容易被算成能力扩展。</p></div>
+
+  <h2 id="env-routes">环境从哪里来？六条路线各自增加了什么</h2>
+  <div class="prose"><p>先分清构造方式，才知道新增了什么训练机会。真实软件给了执行依据，却有复杂依赖；生成环境更容易控制，却需要额外检查真实性。下面几条路线可以组合，不能只按“环境数量”排高低。</p></div>
+  <div class="two-col env-route-grid">
+    <article class="stage"><h3>① 真实代码 → 可执行任务</h3><p>从 issue、commit 或已有功能还原开发起点，再保留独立测试。SWE-Gym、SWE-smith、CodeMidas 提供不同构造方法。关键是测试覆盖用户要求，而不是只接受参照实现。</p></article>
+    <article class="stage"><h3>② 工具与数据库 → 有状态工作流</h3><p>生成工具、数据结构与操作依赖；前面的写入必须影响后面的读取。EnvScaler、EnvFactory、Agent-World 走这条路。把几条独立 API 问答拼起来，不会自动产生长程决策。</p></article>
+    <article class="stage"><h3>③ 真实或合成网页 → 视觉交互</h3><p>WebGym 从真实网站获取变化；InfiniteWeb、CUA-Gym 构造可运行页面与检查器。既要检查页面是否能操作，也要检查点击后后台是否按预期变化。</p></article>
+    <article class="stage"><h3>④ 多种接口 → 完整工作</h3><p>WildAWM 让 GUI、工具协议 MCP 与命令行 CLI 共享任务状态。模型可以选择更合适的接口，但通过命令行完成工作，不能全部记成视觉操作能力。</p></article>
+    <article class="stage"><h3>⑤ 经验模型 → 模拟反馈</h3><p>DreamGym 用模型预测动作之后的观察与奖励，节省真实执行。训练时由模型预测响应，与先生成程序、再由程序执行，是两种不同方案；前者更要检查是否利用模拟误差。</p></article>
+    <article class="stage"><h3>⑥ 失败轨迹 → 新任务或新采样</h3><p>EnvHarness 改造既有环境，AutoEnvScaling 根据解题失败构造新环境。它们想提供当前模型能学到东西的任务；新题可解、判分可靠，仍需独立验收。</p></article>
+  </div>
+  <p class="source-note">路线与代表工作来自 <a href="#doc-environments">环境设计与扩展 §3</a>；论文版本、训练方式与阅读范围见 <a href="#doc-env-evidence">证据索引</a>。生成环境既可收集 SFT 示范，也可用于 RL；“使用了环境”不自动表示用了 RL。</p>
+
+  <h2>Curriculum：任务应该随模型的能力而变</h2>
+  <div class="prose"><p><strong>Curriculum</strong> 决定模型当前练什么。它既可以重新采样旧题，也可以生成新题。若同一题的多次尝试全失败，只有终局二元奖励时，就很难从组内分出哪次更值得鼓励；但一味加简单题，也未必改善迁移。该看的是失败原因、可学习性和留出任务上的变化。</p></div>
+  <figure class="figure env-figure" id="env-curation-figure" aria-labelledby="env-curation-caption">
+    <ol class="env-flow env-flow-four">
+      <li><b>1 · 构造</b><strong>任务 + 初态 + verifier</strong><span>给出可运行的参照解法</span></li>
+      <li><b>2 · 验收</b><strong>正确解通过，错误解拒绝</strong><span>同时查替代解与副作用</span></li>
+      <li><b>3 · 试做</b><strong>当前 policy 留下轨迹</strong><span>分开记录能力失败和系统故障</span></li>
+      <li><b>4 · 修订</b><strong>修任务、修评分、改采样</strong><span>改动后重新验收，再进入训练</span></li>
+    </ol>
+    <div class="env-return">↶ 新轨迹暴露的问题，返回构造与验收；不是只往题库里追加文本。</div>
+    <figcaption class="figure-caption" id="env-curation-caption">本专题建议的工序。CodeMidas、MiMo 和 AutoEnvScaling 提供了不同实现；图不是声称它们采用完全相同的流程。<a href="#doc-environments">方法与证据见原文 §2—6</a>。</figcaption>
+  </figure>
+  <blockquote class="takeaway editorial"><strong>本质分析 · 作者判断</strong><p>环境生成器应该是一套教学系统。它得知道新题教了什么、为什么判得对、学生现在能否学到东西。只有题目数量，没有这些检查，得到的也可能只是更大的一堆训练噪声。</p></blockquote>
+
+  <article class="interactive" aria-labelledby="env-group-title">
+    <div class="lab-header"><div><p class="lab-label">Lab / 难度与组内反馈</p><h2 id="env-group-title">GRPO：最难的题，会有最多学习信号吗？</h2></div><span class="tag">概率教学模型</span></div>
+    <p><strong>GRPO</strong> 对同一题生成一组候选，用组内相对奖励计算更新信号。先看最简单的二元终局奖励：完成得 1，失败得 0。若整组全失败或全成功，减去组内平均奖励后，每条都是 0；只有成败混合时，这个奖励项才能区分候选。</p>
+    <p>这里假设每次尝试<strong>独立、成功概率都等于 p</strong>，组大小为 n。把成功率从 10% 调到 50%，再调到 100%：更多成功不总意味着更多组内差异。然后增加 n，看采样次数如何改变混合组的概率。</p>
+    <div class="controls env-controls">
+      <div class="control"><label for="env-success-prob">单次成功概率 p：<output id="env-success-prob-label" for="env-success-prob">10%</output></label><input id="env-success-prob" type="range" min="0" max="100" step="5" value="10"></div>
+      <div class="control"><label for="env-group-size">每题尝试次数 n：<output id="env-group-size-label" for="env-group-size">8</output></label><input id="env-group-size" type="range" min="1" max="16" step="1" value="8"></div>
+      <button id="env-group-reset" type="button">重置概率实验</button>
+    </div>
+    <figure class="figure env-group-figure" aria-labelledby="env-group-caption">
+      <div class="env-group-track" id="env-group-track" aria-hidden="true"><span id="env-failure-bar" class="env-group-failure"></span><span id="env-mixed-bar" class="env-group-mixed"></span><span id="env-success-bar" class="env-group-success"></span></div>
+      <div class="env-group-values"><div><i class="env-key env-group-failure"></i><b id="env-all-failure">43.0%</b><span>整组全失败<br>(1 − p)ⁿ</span></div><div><i class="env-key env-group-mixed"></i><b id="env-mixed">57.0%</b><span>整组成败混合<br>1 − pⁿ − (1 − p)ⁿ</span></div><div><i class="env-key env-group-success"></i><b id="env-all-success">接近 0%</b><span>整组全成功<br>pⁿ</span></div></div>
+      <figcaption class="figure-caption" id="env-group-caption">三段是随机抽一组时各类结果的概率，不是一次采样的实测频数。仅计算组内中心化的二元 reward 项；连续评分、额外目标和相关采样需要另行分析。</figcaption>
+    </figure>
+    <div id="env-group-result" class="takeaway env-result" role="status" aria-live="polite" aria-atomic="true">调整单次成功率与组大小，观察整组成败混合的概率。</div>
+    <p>这个简化模型能解释全失败任务为何可能浪费采样，但<strong>不推出“把所有任务成功率调到 50%”就是最优课程</strong>。它没有包含迁移价值、任务成本、奖励噪声和模型怎样变化。增加组大小也增加采样成本，不能只看绿色部分变长。</p>
+    <p class="source-note">机制依据：<a href="#doc-environments">环境设计与扩展 §5</a>、<a href="https://arxiv.org/abs/2402.03300" target="_blank" rel="noopener">GRPO 原始设置</a>。没有模拟参数更新，也没有预测训练曲线。</p>
+  </article>
+
+  <article class="interactive" aria-labelledby="env-restore-title">
+    <div class="lab-header"><div><p class="lab-label">Lab / 状态恢复范围</p><h2 id="env-restore-title">Reset：窗口关了，世界回去了吗？</h2></div><span class="tag">纯教学模型</span></div>
+    <aside class="concept-callout"><strong class="concept-name">Reset / Snapshot / Replay</strong><p><strong>Reset</strong> 是回到任务规定的初始条件；<strong>snapshot</strong> 保存某时刻的一部分状态；<strong>replay</strong> 重新执行动作。保存了浏览器或文件，不代表保存了远端数据库。</p></aside>
+    <p>这个教学商店初始有 10 件库存。执行一次下单，会打开确认页、写出 1 份发票、扣 1 件库存，并在<strong>尚未发送的通知队列</strong>里增加 1 条消息。先下单，再选择恢复范围，看独立检查还会发现什么。</p>
+    <div class="controls env-controls">
+      <button id="env-execute" type="button" class="primary">执行一次下单</button>
+      <div class="control"><label for="env-restore-scope">Restore scope · 恢复哪些状态？</label><select id="env-restore-scope"><option value="browser">只重开浏览器</option><option value="local">浏览器 + 本地文件</option><option value="all">全部任务状态（含 DB 与队列）</option></select></div>
+      <button id="env-restore" type="button" disabled>按所选范围还原</button>
+      <button id="env-restore-reset" type="button">重置实验</button>
+    </div>
+    <figure class="figure env-state-figure" aria-labelledby="env-restore-caption">
+      <div class="env-state-grid" id="env-state-cards"></div>
+      <div class="env-check-panel"><strong>独立检查：关键条件是否与初态一致？</strong><ul id="env-state-checks" class="env-state-checks"></ul></div>
+      <figcaption class="figure-caption" id="env-restore-caption">这是<strong>审计视角</strong>，模型不会因此读到数据库与队列。切换范围是在同一份下单快照上重新作比较，不是在一个真实商店里连续撤销、重做。完整恢复只适用于本例全部可控的状态；已经发到外部的邮件不能靠清空队列撤回。独立检查只覆盖这四项。</figcaption>
+    </figure>
+    <div id="env-restore-result" class="takeaway env-result" role="status" aria-live="polite" aria-atomic="true">先执行一次下单，再观察三种恢复范围。</div>
+    <p>BrowserGym 把浏览器重建与 WebArena 后台 full reset 分开处理。实际选型时，要确认<strong>任务相关状态是否等价</strong>，而不是只确认 reset 函数调用过。这也解释了为什么环境研究要检查运行协议：第二次尝试若继承了第一次的库存，它已经不是原来那道题。</p>
+    <p class="source-note">机制依据：<a href="#doc-env-infra">环境基础设施 §3</a>及其 BrowserGym 固定版本源码。这里没有调用真实商店，也没有测量框架的 reset 错误率。</p>
+  </article>
+
+  <h2 id="env-design-evidence">外部证据让我们先做什么？</h2>
+  <div class="env-evidence-cards">
+    <article><span class="evidence-tag">MiMo · 同一个 SFT 起点</span><h3>61.1 → 66.2</h3><p>SWE-bench Verified，avg@3；9B 蒸馏 SFT 到 code 领域 RL，增加 <strong>5.1 个百分点</strong>。avg@3 是三次尝试的平均表现，不是 pass@3。有效题数本轮未逐项核实。</p></article>
+    <article><span class="evidence-tag">WebGym · 采样对照</span><h3>34.5 → 38.2</h3><p>同 Qwen3-VL Instruct-8B、自建 1,167 题跨网站测试；偏难采样 RL 的 peak 34.5±0.4，均匀采样为 38.2。前者为两次 run 平均曲线 peak，± 是 half-range，即两次结果之差的一半。<strong>更多难题没有自动胜出。</strong></p></article>
+  </div>
+  <p class="source-note">作者报告，未在本轮复现。<a href="https://arxiv.org/html/2610.11959v1#S7.SS2" target="_blank" rel="noopener">MiMo Table 6</a>；<a href="https://arxiv.org/html/2601.02439v6" target="_blank" rel="noopener">WebGym Appendix A / Table 4</a>。两张卡不是同一任务的横向排名。</p>
+  <div class="prose"><p><strong>第一项实验建议：</strong>固定同一任务集合、模型、harness、预算与留出评测，比较原环境、修复评分后的环境、只调整 curriculum 三组；删除坏任务的效果另做对照。先测误判、reset 一致性和有效经验成本，再测迁移。若只提高训练分数，留出软件上没有收益，就应回头检查任务覆盖。</p><p>我赞同优先投入可信环境，前提是模型已有基本能力、训练可以稳定工作。MiMo 同时改反馈与训练；DeepSeek 本轮后训练主要扩展任务、环境和 rollout；这些支持一种<strong>有条件的投入顺序</strong>，没有证明“环境 &gt; infra &gt; 算法”是永远成立的排名。</p></div>
+  <div class="env-source-links"><a href="#doc-environments">读完整原文：环境设计与扩展 →</a><a href="#doc-env-evidence">查文献、设置与代码证据 →</a></div>
+</section>
+
+<section class="chapter env-chapter" id="chapter-env-infra" data-page hidden>
+  <header class="prose">
+    <p class="kicker">Environment infra / 环境基础设施</p>
+    <h1>Environment infra：<br>怎样持续交付可信的经验？</h1>
+    <p class="lede">模型可能已完成回答，网站还在保存；agent 可能已退出，评分器还没拿到文件。<strong>训练需要的是经过检查的经历，启动了多少容器只是其中一个中间量。</strong></p>
+    <p><strong>Environment infra</strong> 负责环境的构建、启动、分配、恢复、评分衔接和清理。<strong>Sandbox</strong> 提供隔离的执行空间；<strong>RL infra</strong> 还要组织模型推理、训练与权重同步。任务是什么、成功怎么判，仍须由环境协议说明。</p>
+  </header>
+  <nav class="env-chapter-nav" aria-label="环境基础设施章节索引"><a href="#env-lifecycle-figure">完整生命周期</a><a href="#env-supply-title">持续任务调度</a><a href="#env-cost-title">真实成本证据</a><a href="#env-retry-figure">超时与重试</a></nav>
+
+  <h2>Lifecycle：从可启动，到可供学习</h2>
+  <figure class="figure env-figure" id="env-lifecycle-figure" aria-labelledby="env-lifecycle-caption">
+    <ol class="env-flow env-flow-three">
+      <li><b>1 · 任务包</b><strong>固定任务与版本</strong><span>镜像、初态、harness、verifier</span></li>
+      <li><b>2 · 分配与装载</b><strong>实例真正就绪</strong><span>取文件、恢复状态、检查依赖</span></li>
+      <li><b>3 · Rollout</b><strong>模型和软件交替工作</strong><span>GPU 推理 ↔ CPU / 浏览器 / VM</span></li>
+      <li><b>4 · 导出</b><strong>保存产物与执行记录</strong><span>实际改了什么，为什么结束</span></li>
+      <li><b>5 · 独立评分</b><strong>Verifier 检查可信产物</strong><span>明确通过、失败或评分故障</span></li>
+      <li><b>6 · 记录与清理</b><strong>经验交给 learner</strong><span>释放实例；另记清理是否失败</span></li>
+    </ol>
+    <figcaption class="figure-caption" id="env-lifecycle-caption">编号给出先后关系。Rollout 指策略实际交互并收集经历的过程；独立评分只接收协议允许的产物，不能默认把 agent 修改过的测试也带过去。来源：<a href="#doc-env-infra">原文 §1、§4</a>。</figcaption>
+  </figure>
+  <div class="prose"><p>Harbor 已有独立 verifier 路径：新建评分空间，只转移声明的产物，并处理残留或无效的 reward。<strong>隔离评分已经有实现</strong>，有价值的下一问是产物是否足够完整、会不会把错误解放过或拒绝正确替代解。E2B、Daytona、Modal 提供底层执行能力，并不自动提供这些任务语义。</p></div>
+
+  <article class="interactive" aria-labelledby="env-supply-title">
+    <div class="lab-header"><div><p class="lab-label">Lab / 持续补充的任务队列</p><h2 id="env-supply-title">Scheduling：相同 worker，会练出相同的数据吗？</h2></div><span class="tag">教学数字 · 非实测</span></div>
+    <p><strong>Worker</strong> 是执行任务的工作进程。这里固定有 6 个，快任务每条需 10 秒，慢任务每条需 40 秒；<strong>每完成一条，就立刻领取同类下一条</strong>。每类初始有 200 条排队，每 10 秒再各加入 1 条，在展示范围内始终有任务可领。</p>
+    <p>先保持各分 3 个 worker。两类占用了相同资源，但在 120 秒里，完成数量会相同吗？再多分一些 worker 给慢任务，观察数据比例与总吞吐的取舍。这里的快慢仅指耗时，不预设难度或学习价值。<strong>假定每条都按时完成且成功获得评分，无过滤或 timeout 丢弃</strong>；得到评分不等于任务得满分。</p>
+    <div class="controls env-controls">
+      <div class="control"><label for="env-slow-workers">分给慢任务的 worker：<output id="env-slow-workers-label" for="env-slow-workers">3 / 6</output></label><input id="env-slow-workers" type="range" min="0" max="6" step="1" value="3"></div>
+      <div class="control"><label for="env-window">统计到第几秒？<output id="env-window-label" for="env-window">120 秒</output></label><input id="env-window" type="range" min="0" max="240" step="10" value="120"></div>
+      <button id="env-schedule-reset" type="button">重置调度实验</button>
+    </div>
+    <figure class="figure env-supply-figure" aria-labelledby="env-supply-caption">
+      <div class="env-legend"><span><i class="env-key env-fast"></i>快任务 · 10 秒</span><span><i class="env-key env-slow"></i>慢任务 · 40 秒</span><span>每小段是一条任务</span></div>
+      <div class="env-time-axis" aria-hidden="true"><span>0 秒</span><span id="env-axis-end">120 秒</span></div>
+      <div id="env-worker-lanes" class="env-worker-lanes"></div>
+      <div class="env-metrics" id="env-schedule-metrics"></div>
+      <div class="env-share-comparison" id="env-share-comparison"></div>
+      <figcaption class="figure-caption" id="env-supply-caption">这是持续供给，不是一次性四条任务。格子之间没有等待；淡色表示窗口内尚未做完的部分。窗口终点完成的任务计入，并立即派发下一条；0 秒时尚未派发。待执行数不含正在执行的任务。比例的分母是已完成数。</figcaption>
+    </figure>
+    <div id="env-schedule-result" class="takeaway env-result" role="status" aria-live="polite" aria-atomic="true">同样 6 个 worker，分配方式会改变完成任务的比例。</div>
+    <div class="prose"><p>若 learner 直接消费已完成的结果，调度就在选择它先看到哪些经验。增加慢任务资源，可以改变这种比例，但本例总完成数也会减少。<strong>没有哪一种分配仅凭这张图就能称为最优</strong>；还要知道两类任务的价值、反馈质量，以及目标训练分布。</p><p>真实系统应分来源记录提交、完成和进入训练的数量，再看有效经验每小时及留出任务的学习曲线。MiMo 已按数据来源处理时长差异；这不是“越异步越好”，而是资源调度需要知道训练想学什么。</p></div>
+    <p class="source-note">机制解释依据：<a href="#doc-env-infra">环境基础设施 §5</a>、<a href="https://arxiv.org/html/2610.11959v1" target="_blank" rel="noopener">MiMo §6.2—6.3</a>。本图没有模型、reward 或参数更新，不预测学习增益。</p>
+  </article>
+
+  <h2 id="env-cost-title">Environment tax：实际能省多少时间？</h2>
+  <div class="prose"><p><strong>Environment tax</strong> 指准备、运行和管理环境的成本。WeEnv 把任务、harness 与 evaluator 分层发布，按需读取文件，并调整 CPU / 内存配额。最有用的数字是这些机制对完整运行的影响，而不只是容器启动速度。</p></div>
+  <figure class="figure env-figure env-cost-chart" aria-labelledby="env-cost-caption">
+    <div class="env-cost-pair"><h3>按需读取 · 总时间</h3><div class="env-cost-row"><span>关闭</span><div class="env-cost-track"><i style="width:89.91%"></i></div><b>8,092 s</b></div><div class="env-cost-row"><span>开启</span><div class="env-cost-track"><i class="env-cost-after" style="width:66.53%"></i></div><b>5,988 s</b></div><p>约 <strong>1.35×</strong>；较少等待未使用的文件。</p></div>
+    <div class="env-cost-pair"><h3>资源配额 · Rollout 总时间</h3><div class="env-cost-row"><span>固定</span><div class="env-cost-track"><i style="width:99.64%"></i></div><b>8,968 s</b></div><div class="env-cost-row"><span>弹性</span><div class="env-cost-track"><i class="env-cost-after" style="width:66.53%"></i></div><b>5,988 s</b></div><p>约 <strong>1.50×</strong>；改善资源不足的长尾任务。</p></div>
+    <figcaption class="figure-caption" id="env-cost-caption">WeEnv 的两组消融，各自比较开关；不能把 1.35× 与 1.50× 再相乘。条形统一以 9,000 秒为满刻度。主要设置：SWE-Smith-Python，Qwen3-8B，Claude Code，slime，32 H20；每批 32 题 × 8 rollout，2 台各 128 CPU / 512 GiB 环境服务器。作者报告，未复现。<a href="https://arxiv.org/html/2609.30766v1" target="_blank" rel="noopener">WeEnv §9，Figure 9—11、15</a>。</figcaption>
+  </figure>
+  <div class="prose"><p>DSec 则让有状态的 agent loop 与可被抢占的 GPU 训练分开。其 10 节点 CPU 测试中，8,192 个容器突发任务<strong>全部完成</strong>，按需装载约需 35 分钟，冷启动完整拉镜像超过 60 分钟。这是系统负载结果；报告没有评估 RL 集成后的学习收益。<a href="https://arxiv.org/html/2609.22978v1" target="_blank" rel="noopener">DSec §6—8</a></p></div>
+
+  <h2>Timeout：没收到结果，不等于没有执行</h2>
+  <div class="prose"><p>提交订单后连接断了，订单可能已写入，也可能从未到达服务端。重放聊天记录分不清这两种情况。<strong>Idempotency</strong> 是让同一操作重复提交仍只产生一次效果，通常需要服务端记住操作 ID 和结果；换一个新 ID 再发，可能又扣一次库存。</p></div>
+  <figure class="figure env-figure" id="env-retry-figure" aria-labelledby="env-retry-caption">
+    <div class="env-retry-root"><strong>工具调用超时</strong><span>先用操作 ID 查询实际执行状态 ↓</span></div>
+    <div class="env-retry-grid">
+      <div class="env-retry-branch"><b>确认已完成</b><span>↓</span><strong>取回结果</strong><p>继续原 episode，不再做一次。</p></div>
+      <div class="env-retry-branch"><b>确认未执行</b><span>↓</span><strong>用原操作标识重试</strong><p>保留执行记录，遵守剩余预算。</p></div>
+      <div class="env-retry-branch env-retry-unknown"><b>仍然未知</b><span>↓</span><strong>检查幂等或可靠回滚</strong><p>支持：用原 key 或恢复点。<br>不支持：标记系统结果不确定，单独决定是否重开。</p></div>
+    </div>
+    <figcaption class="figure-caption" id="env-retry-caption">这是故障处理的决策图；是否能保证每项操作恰好生效一次，还取决于服务端协议。未知执行状态不能假装成一次普通策略失败。<a href="#doc-env-infra">原文 §3、§7</a>。</figcaption>
+  </figure>
+  <blockquote class="takeaway editorial"><strong>本质分析 · 作者判断</strong><p>没有说明恢复哪些状态的“可复现环境”，可能只复现了启动命令。真正影响训练的是决策条件和结果含义：重试有没有多做一次，评分有没有读到旧文件，快任务是否悄悄替换了慢任务。</p></blockquote>
+  <div class="prose"><h2>第一步：先证明一个可靠的性质</h2><p><strong>Terminal 任务先读 Harbor，有后台状态的 web 任务从 BrowserGym 加独立网站实例开始；多个 trainer 需要共享环境时，再考虑 OpenEnv。</strong> 本轮仅静态审读实现，未把组合场景跑通，完整提交与局限见证据索引。</p><p>首个系统实验可以固定任务与评分，比较恢复前后、单实例与双实例并发的结果。用同名文件和记录主动制造冲突，检查不同 episode 是否互相污染；同时记录从入队到完成评分的各段时间。先证明一个具体性质，再测同预算学习是否受益，比先拼出“支持所有框架”的平台更值得投入。</p></div>
+  <div class="env-source-links"><a href="#doc-env-infra">读完整原文：环境基础设施 →</a><a href="#doc-env-evidence">查六个仓库的固定 SHA 与审读范围 →</a><a href="#doc-environments">回看环境设计与扩展 →</a></div>
+</section>

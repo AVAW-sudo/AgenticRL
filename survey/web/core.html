@@ -2,7 +2,8 @@
 <div class="kicker">01 / 从一个任务开始</div>
 <h1 id="start-title"><span class="heading-term">Agentic RL</span>执行任务，与从任务中学习</h1>
 <p class="lede">一个模型会看网页、点击按钮，甚至能根据报错重试，并不意味着它正在接受强化学习。我们先看它怎样完成一次任务，再看训练怎样利用这次经历改变以后的选择。分清这两件事，后面的调度、奖励和信用分配才有具体含义。</p>
-<div class="reading-intro"><span class="tag">从例子开始读</span><p>前七章用网页任务解释问题，并提供可以亲手操作的例子。需要核查论文结果或代码细节时，可以跳到八篇完整原文。演示在本地运行，里面的教学设定不是真实实验结果。</p></div>
+<div class="reading-intro"><span class="tag">从例子开始读</span><p>九章导读从一次任务开始，接着看环境、系统和学习怎样配合。十一篇完整原文保留论文结果、代码版本和研究取舍。演示在本地运行，教学设定与论文实测分开标注。</p></div>
+<aside class="key-point"><strong>新增环境专题 · 2026-11-05</strong><p>为什么现在更值得优先投入环境？从 <a href="#chapter-environments">环境设计与扩展</a> 看证据，再到 <a href="#chapter-env-infra">环境基础设施</a> 亲手检查恢复范围和任务供给。完整文献与源码入口见 <a href="#doc-env-evidence">证据索引</a>。</p></aside>
 <div class="prose"><h2 id="core-policy"><span class="heading-term">Policy &amp; Harness</span>谁选择动作，谁真正执行？</h2>
 <aside class="concept-callout"><strong class="concept-name">Policy ≠ Harness</strong><p><strong>Policy</strong> 决定给定输入下选什么动作；<strong>harness</strong> 负责组织输入、执行工具和保留记录。先分清这两项职责，才能判断是模型选错了，还是执行失败了。</p></aside>
 <p>假设用户要求：把网页中一条记录的名称从 <code>draft.txt</code> 改成 <code>report.txt</code>，保存，其他字段不要动。这是下文用来解释概念的例子。模型收到任务和截图，决定先编辑名称，再点击保存；浏览器执行之后，把新页面交回来，模型再决定是否需要继续检查。</p>
@@ -50,13 +51,13 @@
 <a href="#chapter-frameworks"><b>05 / Policy optimization</b><span>一次任务只有一个分数，训练要怎样把它用于一串动作？不同算法具体改了哪部分计算？</span></a>
 <a href="#chapter-vision"><b>06 / Credit assignment</b><span>最后失败了，是刚才的动作不好，还是更早就出了错？这就是信用分配需要处理的问题。</span></a>
 <a href="#chapter-vision"><b>07 / Reward hacking</b><span>模型可能学会取得高分，却没有完成用户要求。Reward hacking 指的就是利用评分规则的漏洞。</span></a>
-<a href="#chapter-essence"><b>08 / Environment &amp; Context</b><span>重试、恢复和压缩历史之后，还是同一个决策条件吗？</span></a>
+<a href="#chapter-environments"><b>08 / Environment &amp; Context</b><span>哪些经历值得用于训练？重试、恢复和压缩历史后，决策条件是否还一样？</span></a>
 </div>
 <p class="source-note">这张索引重新组织了工单的八个问题；逐项路线、团队与文献仍完整收录在 <a href="#doc-landscape">技术版图原文</a>。</p>
 </section>
 
 <section class="chapter" id="chapter-frameworks" data-page hidden aria-labelledby="frameworks-title">
-<div class="kicker">04 / 怎样读训练框架的代码</div><h1 id="frameworks-title"><span class="heading-term">RL frameworks</span>一次真实选择，怎样进入更新？</h1>
+<div class="kicker">06 / 怎样读训练框架的代码</div><h1 id="frameworks-title"><span class="heading-term">RL frameworks</span>一次真实选择，怎样进入更新？</h1>
 <p class="lede">假设一个框架分别提供了视觉模型、异步采样和工具调用的示例，我们还不能据此认定“三者放在一起也能正确训练”。最有用的检查方法，是追踪一次真实尝试：模型当时看到了什么、生成了什么，最后这些记录又怎样进入训练。</p>
 <div class="prose"><h2 id="core-action-mask"><span class="heading-term">Action mask &amp; Logprob</span>哪些是动作，当时概率是多少？</h2>
 <aside class="concept-callout"><strong class="concept-name">Action mask / Behavior logprob</strong><p><strong>Action mask</strong> 标出哪些输出位置直接参与策略损失；<strong>behavior logprob</strong> 记录生成动作时的条件概率对数。前者回答“学哪些位置”，后者回答“当时多可能这样选”。</p></aside>
@@ -85,7 +86,7 @@
 </section>
 
 <section class="chapter" id="chapter-essence" data-page hidden aria-labelledby="essence-title">
-<div class="kicker">07 / 从经典问题理解今天的工作</div><h1 id="essence-title"><span class="heading-term">Runtime · Control · Estimation</span>新名字背后有哪些经典问题？</h1>
+<div class="kicker">09 / 从经典问题理解今天的工作</div><h1 id="essence-title"><span class="heading-term">Runtime · Control · Estimation</span>新名字背后有哪些经典问题？</h1>
 <p class="lede">说“harness 像操作系统”，有用的地方不只是这个比喻好记。它提醒我们检查一些具体责任：几个任务同时运行时，资源怎样分配；程序中断后，怎样知道哪些操作已经完成。借助经典理论，我们可以判断一个新项目到底解决了什么，也能看清它还有哪些条件没有满足。</p>
 <div class="prose"><h2 id="core-idempotency"><span class="heading-term">Idempotency</span>保存超时以后，能直接再试一次吗？</h2>
 <aside class="concept-callout"><strong class="concept-name">Idempotency</strong><p>同一个操作执行多次，效果仍与执行一次相同。这是外部操作需要满足的性质，不能靠恢复一段对话就默认成立。</p></aside>
@@ -120,5 +121,5 @@
 <div><span>04</span><h3>把任务和评分方式也当成研究变量</h3><p>训练代码能够复用以后，选择哪些任务、给什么反馈、哪些经历允许放在一起比较，可能成为主要差别。要验证这个判断，可以固定模型和更新方法，只改变这些条件。若效果很小，或者收益完全来自多用了预算，我们就应该降低对这一方向的预期。</p></div>
 </div>
 <p class="source-note">以上是有条件的预测，非带年份的路线图。对应经典与近期依据、改判条件见 <a href="#doc-essence">本质与演进 §8</a>。</p>
-<blockquote class="takeaway editorial"><strong>我愿意押注的工作（研究判断）</strong><p>一个能准确说明“在这些条件下，这种反馈会误导训练；补上这项信息后，错误减少，而且成本值得”的小项目，比一个什么都能接、却说不清为什么变好的通用平台，更适合做我们的第一件代表作。它的价值在于别人能复查、能反驳、也能用到自己的系统里。具体是否值得做，仍由 <a href="#chapter-directions">首实验</a> 决定。</p></blockquote>
+<blockquote class="takeaway editorial"><strong>我愿意押注的工作（研究判断）</strong><p>一个能准确说明“在这些条件下，这种反馈会误导训练；补上这项信息后，错误减少，而且成本值得”的小项目，更适合做我们的第一件代表作。11 月的环境调研把检查顺序进一步前移：先看任务质量、评分与恢复，再看局部 credit。当前候选见 <a href="#chapter-environments">环境专题</a>；环境可靠后，仍可用 <a href="#chapter-directions">credit 首实验</a> 检查动作比较是否成了剩余瓶颈。</p></blockquote>
 </section>
