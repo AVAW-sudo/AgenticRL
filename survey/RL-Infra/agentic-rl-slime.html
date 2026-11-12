@@ -1,0 +1,1034 @@
+<title>Agentic RL 算法与 Infra 基础</title>
+<meta name="description" content="Agentic RL 相比 RL 到底改了什么：从单次生成到多轮循环的形式化、loss mask 与 token 来源、advantage 粒度、奖励来源、off-policy 新来源，以及 infra 层多出的沙箱、协议适配、长尾调度与数据面膨胀">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700;900&display=swap">
+<style>
+/* Layout: 左侧粘性目录 + 约 780px 正文栏；图、交互实验、源码块都在正文栏内，窄屏退化为单栏。token 来源各有固定配色：策略生成 = 蓝，环境 / 工具 = 琥珀，模板 / 系统 = 灰，奖励 / 评测 = 绿 */
+:root{
+  --bg:#F4F6F8; --panel:#FFFFFF; --sunk:#EBEFF3; --fg:#161A21; --muted:#5A6371; --faint:#8A93A0; --rule:#D9DEE5;
+  --accent:#0B7A69; --accent-soft:#DDF0EB;
+  /* 三种策略的固定配色：q = SGLang 行为策略，p0 = 冻结训练策略，pθ = 当前可训练策略 */
+  --q:#B26A00; --q-soft:#FAEBD3;
+  --p0:#7044B5; --p0-soft:#ECE4F8;
+  --pt:#1C5DC0; --pt-soft:#E0EAF9;
+  --ctl:#7044B5; --ctl-soft:#ECE4F8; --dat:#1C5DC0; --dat-soft:#E0EAF9; --sta:#B26A00; --sta-soft:#FAEBD3; --wgt:#2E7A48; --wgt-soft:#DFF0E4;
+  --good:#2E7A48; --warn:#A16300; --bad:#B53C27;
+  --code-bg:#EDF0F4; --code-fg:#1F2430;
+  --hl-key:#8B2FA8; --hl-str:#2E7A48; --hl-num:#A15C00; --hl-com:#7A8494; --hl-fn:#1C5DC0; --hl-built:#0B7A69;
+  --font-display:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong",serif;
+  --font-body:"Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono","SFMono-Regular",Menlo,Consolas,monospace;
+  --radius:10px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0F1318; --panel:#161B22; --sunk:#1C222B; --fg:#E5E9EF; --muted:#9BA4B2; --faint:#6E7785; --rule:#2B323D;
+    --accent:#3CC4AE; --accent-soft:#12302B;
+    --q:#F0A93C; --q-soft:#3A2A12; --p0:#B79AF2; --p0-soft:#2A2140; --pt:#71A6F6; --pt-soft:#15284A;
+    --ctl:#B79AF2; --ctl-soft:#2A2140; --dat:#71A6F6; --dat-soft:#15284A; --sta:#F0A93C; --sta-soft:#3A2A12; --wgt:#5DBB7E; --wgt-soft:#15301F;
+    --good:#5DBB7E; --warn:#E5A93E; --bad:#F07A63;
+    --code-bg:#1A2029; --code-fg:#D9DEE6;
+    --hl-key:#D49BEA; --hl-str:#8FD19E; --hl-num:#F2B866; --hl-com:#7D8796; --hl-fn:#86B4F8; --hl-built:#5ED3BF;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0F1318; --panel:#161B22; --sunk:#1C222B; --fg:#E5E9EF; --muted:#9BA4B2; --faint:#6E7785; --rule:#2B323D;
+  --accent:#3CC4AE; --accent-soft:#12302B;
+  --q:#F0A93C; --q-soft:#3A2A12; --p0:#B79AF2; --p0-soft:#2A2140; --pt:#71A6F6; --pt-soft:#15284A;
+  --ctl:#B79AF2; --ctl-soft:#2A2140; --dat:#71A6F6; --dat-soft:#15284A; --sta:#F0A93C; --sta-soft:#3A2A12; --wgt:#5DBB7E; --wgt-soft:#15301F;
+  --good:#5DBB7E; --warn:#E5A93E; --bad:#F07A63;
+  --code-bg:#1A2029; --code-fg:#D9DEE6;
+  --hl-key:#D49BEA; --hl-str:#8FD19E; --hl-num:#F2B866; --hl-com:#7D8796; --hl-fn:#86B4F8; --hl-built:#5ED3BF;
+  color-scheme:dark;
+}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:16.5px;line-height:1.85;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+
+.wrap{display:grid;grid-template-columns:minmax(0,1fr);max-width:1160px;margin:0 auto;padding-inline:20px;padding-block:0 96px;gap:0}
+@media (min-width:1100px){.wrap{grid-template-columns:232px minmax(0,780px);column-gap:60px;justify-content:center}}
+main{min-width:0}
+
+/* ---------- 目录 ---------- */
+nav.toc{display:none}
+@media (min-width:1100px){
+  nav.toc{display:block;position:sticky;top:calc(env(safe-area-inset-top,0px) + 28px);align-self:start;max-height:calc(100vh - 56px);overflow:auto;padding-block:36px 24px;font-size:13.5px;line-height:1.55;scrollbar-width:thin}
+}
+nav.toc .toc-title{font-family:var(--font-display);font-weight:700;font-size:15px;margin:0 0 12px}
+nav.toc ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+nav.toc .toc-part{margin-top:14px;font-size:11.5px;letter-spacing:.12em;color:var(--faint);text-transform:uppercase}
+nav.toc a{display:block;color:var(--muted);text-decoration:none;padding:4px 10px;border-left:2px solid transparent;border-radius:0 6px 6px 0}
+nav.toc a:hover{color:var(--fg);background:var(--sunk)}
+nav.toc a.active{color:var(--fg);border-left-color:var(--accent);background:var(--accent-soft)}
+details.toc-mobile{margin:0 0 28px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel);padding:10px 16px}
+details.toc-mobile summary{cursor:pointer;font-weight:600}
+details.toc-mobile ol{margin:8px 0 4px;padding-left:20px;font-size:14.5px;line-height:1.7}
+@media (min-width:1100px){details.toc-mobile{display:none}}
+
+/* ---------- 标题与排版 ---------- */
+header.hero{padding-block:56px 28px}
+.eyebrow{font-size:12.5px;letter-spacing:.14em;color:var(--accent);font-weight:600;text-transform:uppercase;margin:0 0 14px}
+h1{font-family:var(--font-display);font-weight:900;font-size:clamp(30px,5.2vw,46px);line-height:1.22;letter-spacing:-.005em;margin:0 0 18px;text-wrap:balance}
+.lede{font-size:18px;color:var(--muted);max-width:40em;margin:0 0 22px}
+.meta{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--faint);font-family:var(--font-mono)}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:28px 0 0}
+.legend .pol-card{border-radius:var(--radius);padding:12px 14px;border:1px solid var(--rule);background:var(--panel);font-size:14px;line-height:1.6;min-width:0}
+.legend .pol-card b{font-family:var(--font-mono);font-size:16px;display:block;margin-bottom:2px}
+.pol-card.q{border-top:3px solid var(--q)} .pol-card.q b{color:var(--q)}
+.pol-card.p0{border-top:3px solid var(--p0)} .pol-card.p0 b{color:var(--p0)}
+.pol-card.pt{border-top:3px solid var(--pt)} .pol-card.pt b{color:var(--pt)}
+.pol-card.ctl{border-top:3px solid var(--ctl)} .pol-card.ctl b{color:var(--ctl)}
+.pol-card.dat{border-top:3px solid var(--dat)} .pol-card.dat b{color:var(--dat)}
+.pol-card.sta{border-top:3px solid var(--sta)} .pol-card.sta b{color:var(--sta)}
+.pol-card.wgt{border-top:3px solid var(--wgt)} .pol-card.wgt b{color:var(--wgt)}
+.c-ctl{color:var(--ctl);font-weight:600} .c-dat{color:var(--dat);font-weight:600} .c-sta{color:var(--sta);font-weight:600} .c-wgt{color:var(--wgt);font-weight:600}
+.svg-ctl{fill:var(--ctl)} .svg-dat{fill:var(--dat)} .svg-sta{fill:var(--sta)} .svg-wgt{fill:var(--wgt)}
+.svg-ctls{fill:var(--ctl-soft)} .svg-dats{fill:var(--dat-soft)} .svg-stas{fill:var(--sta-soft)} .svg-wgts{fill:var(--wgt-soft)}
+.st-ctl{stroke:var(--ctl)} .st-dat{stroke:var(--dat)} .st-sta{stroke:var(--sta)} .st-wgt{stroke:var(--wgt)}
+.tok{display:inline-block;padding:1px 6px;border-radius:4px;font-family:var(--font-mono);font-size:12px;line-height:1.5;margin:1px 0}
+.tok.pol{background:var(--pt-soft);color:var(--pt)} .tok.env{background:var(--sta-soft);color:var(--sta)} .tok.tpl{background:var(--sunk);color:var(--muted)} .tok.rew{background:var(--wgt-soft);color:var(--wgt)}
+.anat{display:flex;flex-wrap:wrap;gap:6px;align-items:center;line-height:1.3}
+.anat .tseg{display:inline-flex;align-items:stretch;border-radius:6px;overflow:hidden;border:1px solid var(--rule);font-family:var(--font-mono);font-size:11.5px;white-space:nowrap}
+.anat .tseg span{padding:3px 7px;display:inline-block}
+.anat .tseg .lab{background:var(--sunk);color:var(--muted)}
+.anat .tseg.pol .lab{background:var(--pt-soft);color:var(--pt)} .anat .tseg.env .lab{background:var(--sta-soft);color:var(--sta)} .anat .tseg.tpl .lab{background:var(--sunk);color:var(--muted)}
+.anat .tseg .m1{color:var(--good);font-weight:600} .anat .tseg .m0{color:var(--faint)}
+.anat .tseg.off{opacity:.45}
+.step-tag{display:inline-block;font-family:var(--font-mono);font-size:11.5px;letter-spacing:.06em;padding:1px 8px;border-radius:999px;border:1px solid var(--rule);color:var(--muted);vertical-align:middle}
+.cmd b{font-weight:600}
+.cmd .k1{color:var(--hl-key)} .cmd .k2{color:var(--hl-fn)} .cmd .k3{color:var(--hl-str)} .cmd .k4{color:var(--hl-num)} .cmd .k5{color:var(--hl-built)} .cmd .k6{color:var(--hl-com)}
+.pipeline{display:grid;gap:0;margin:22px 0;border:1px solid var(--rule);border-radius:var(--radius);overflow:hidden;background:var(--panel)}
+.pipeline .stage{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;padding:14px 16px;border-bottom:1px solid var(--rule)}
+.pipeline .stage:last-child{border-bottom:0}
+.pipeline .stage .num{font-family:var(--font-mono);font-weight:600;color:var(--accent);font-size:13px;padding-top:3px}
+.pipeline .stage h5{margin:0 0 4px;font-size:15.5px;font-weight:700}
+.pipeline .stage p{margin:0;font-size:14.5px;color:var(--muted)}
+.pipeline .stage code{font-size:.85em}
+
+.part-head{margin:84px 0 8px;padding-top:26px;border-top:2px solid var(--fg)}
+.part-head .part-no{font-size:12.5px;letter-spacing:.16em;color:var(--muted);font-weight:600;text-transform:uppercase}
+.part-head h2{font-family:var(--font-display);font-weight:900;font-size:clamp(26px,4vw,34px);line-height:1.3;margin:6px 0 8px;text-wrap:balance}
+.part-head p{color:var(--muted);margin:0}
+
+section.chap{margin-top:56px}
+h3{font-family:var(--font-display);font-weight:700;font-size:clamp(21px,3vw,25px);line-height:1.4;margin:0 0 14px;text-wrap:balance;display:flex;gap:12px;align-items:baseline}
+h3 .no{font-family:var(--font-mono);font-size:.62em;color:var(--accent);font-weight:600;flex:none}
+h4{font-size:17px;font-weight:700;margin:30px 0 8px;text-wrap:balance}
+p{margin:0 0 16px}
+main ul,main ol{padding-left:1.4em;margin:0 0 16px}
+main li{margin:4px 0}
+strong{font-weight:700}
+.muted{color:var(--muted)}
+hr.soft{border:0;border-top:1px dashed var(--rule);margin:32px 0}
+
+code{font-family:var(--font-mono);font-size:.88em;background:var(--code-bg);color:var(--code-fg);padding:.1em .38em;border-radius:5px;word-break:break-word}
+.c-q{color:var(--q);font-weight:600} .c-p0{color:var(--p0);font-weight:600} .c-pt{color:var(--pt);font-weight:600}
+mjx-container .cq{color:var(--q)} mjx-container .cz{color:var(--p0)} mjx-container .ct{color:var(--pt)}
+mjx-container[display="true"]{overflow-x:auto;overflow-y:hidden;max-width:100%;padding-block:4px;margin:14px 0 !important}
+mjx-container{color:inherit;position:relative}
+mjx-assistive-mml{max-width:100% !important;right:0 !important}
+.wrap{overflow-x:clip}
+
+/* ---------- 信息块 ---------- */
+.box{border-radius:var(--radius);padding:16px 18px 6px;margin:22px 0;border:1px solid var(--rule);background:var(--panel)}
+.box > .box-label{font-size:12px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;margin:0 0 6px;display:block}
+.box.clarify{border-left:4px solid var(--accent)} .box.clarify > .box-label{color:var(--accent)}
+.box.recap{background:var(--accent-soft);border-color:transparent} .box.recap > .box-label{color:var(--accent)}
+.box.think{border-style:dashed} .box.think > .box-label{color:var(--p0)}
+.box.warn{border-left:4px solid var(--warn)} .box.warn > .box-label{color:var(--warn)}
+.box.impl{border-left:4px solid var(--pt)} .box.impl > .box-label{color:var(--pt)}
+.box ol,.box ul{margin-bottom:12px}
+
+/* ---------- 图 ---------- */
+figure{margin:26px 0;padding:0}
+figure .fig-body{background:var(--panel);border:1px solid var(--rule);border-radius:var(--radius);padding:16px;overflow-x:auto}
+.fig-body > svg{display:block;width:100%;height:auto;color:var(--fg)}
+.fig-body > svg text{font-family:var(--font-body)}
+.fig-body > svg .mono{font-family:var(--font-mono)}
+@media (max-width:640px){.fig-body > svg{min-width:620px}}
+figcaption{font-size:14px;color:var(--muted);margin-top:10px;line-height:1.7}
+figcaption b{color:var(--fg)}
+.svg-fg{fill:var(--fg)} .svg-muted{fill:var(--muted)} .svg-faint{fill:var(--faint)}
+.svg-panel{fill:var(--panel)} .svg-sunk{fill:var(--sunk)} .svg-rule{stroke:var(--rule)}
+.svg-q{fill:var(--q)} .svg-p0{fill:var(--p0)} .svg-pt{fill:var(--pt)} .svg-acc{fill:var(--accent)}
+.svg-qs{fill:var(--q-soft)} .svg-p0s{fill:var(--p0-soft)} .svg-pts{fill:var(--pt-soft)} .svg-accs{fill:var(--accent-soft)}
+.st-q{stroke:var(--q)} .st-p0{stroke:var(--p0)} .st-pt{stroke:var(--pt)} .st-acc{stroke:var(--accent)} .st-fg{stroke:var(--fg)} .st-muted{stroke:var(--muted)} .st-rule{stroke:var(--rule)} .st-bad{stroke:var(--bad)}
+.svg-bad{fill:var(--bad)} .svg-good{fill:var(--good)}
+
+/* ---------- 表格 ---------- */
+.table-wrap{overflow-x:auto;margin:20px 0;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:14.5px;line-height:1.6}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule)}
+th{font-weight:700;background:var(--sunk);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td code{white-space:nowrap}
+
+/* ---------- 源码 ---------- */
+.src{margin:22px 0;border:1px solid var(--rule);border-radius:var(--radius);overflow:hidden;background:var(--code-bg)}
+.src-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:8px 14px;font-family:var(--font-mono);font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--rule);background:var(--sunk)}
+.src-head a{color:var(--muted)}
+.src pre{margin:0;padding:14px 16px;overflow-x:auto;font-family:var(--font-mono);font-size:13px;line-height:1.65;color:var(--code-fg);tab-size:4}
+.src pre code{background:none;padding:0;font-size:inherit;border-radius:0;word-break:normal;white-space:pre}
+.hljs-keyword,.hljs-meta .hljs-keyword{color:var(--hl-key)}
+.hljs-string{color:var(--hl-str)}
+.hljs-number,.hljs-literal{color:var(--hl-num)}
+.hljs-comment{color:var(--hl-com);font-style:italic}
+.hljs-title,.hljs-title.function_{color:var(--hl-fn)}
+.hljs-built_in{color:var(--hl-built)}
+.hljs-params{color:inherit}
+.hljs-variable,.hljs-attr{color:var(--hl-fn)}
+
+/* ---------- 交互实验 ---------- */
+.lab{margin:26px 0;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel);overflow:hidden}
+.lab-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--rule);background:var(--sunk)}
+.lab-head .lab-title{font-weight:700;font-size:15px}
+.lab-head .lab-tag{font-size:11.5px;letter-spacing:.14em;color:var(--accent);font-weight:700;text-transform:uppercase}
+.lab-body{padding:14px 16px 16px;display:grid;gap:14px}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 18px}
+.ctl{display:grid;gap:2px;font-size:13.5px;min-width:0}
+.ctl label{display:flex;justify-content:space-between;gap:8px;color:var(--muted)}
+.ctl label output{font-family:var(--font-mono);color:var(--fg)}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.seg button{font:inherit;font-size:13px;padding:5px 12px;border:0;background:var(--panel);color:var(--muted);cursor:pointer;border-right:1px solid var(--rule)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--panel)}
+.btn{font:inherit;font-size:13px;padding:5px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--panel);color:var(--fg);cursor:pointer}
+.btn:hover{border-color:var(--accent)}
+.readout{font-family:var(--font-mono);font-size:13px;line-height:1.75;background:var(--sunk);border-radius:8px;padding:10px 12px;overflow-x:auto;white-space:pre}
+.readout .ok{color:var(--good)} .readout .bad{color:var(--bad)} .readout .q{color:var(--q)} .readout .pt{color:var(--pt)} .readout .p0{color:var(--p0)} .readout .acc{color:var(--accent)}
+.plot-scroll{overflow-x:auto;min-width:0}
+.plot-scroll > svg{display:block;width:100%;height:auto;color:var(--fg)}
+.plot-scroll > svg text{font-family:var(--font-body)}
+@media (max-width:640px){.plot-scroll > svg{min-width:540px}}
+.lab-body{min-width:0}
+.lab-note{font-size:13.5px;color:var(--muted);margin:0}
+.reward-cells{display:flex;flex-wrap:wrap;gap:6px}
+.reward-cells button{font-family:var(--font-mono);font-size:14px;width:44px;height:38px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--fg);cursor:pointer}
+.reward-cells button.on{background:var(--good);border-color:var(--good);color:var(--panel)}
+.row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.row > span.lbl{font-size:13.5px;color:var(--muted)}
+
+/* ---------- 尾部 ---------- */
+.refs{font-size:14.5px;line-height:1.75}
+.refs li{margin:6px 0}
+footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--rule);font-size:13px;color:var(--faint)}
+</style>
+
+<div class="wrap">
+<nav class="toc" aria-label="目录">
+  <p class="toc-title">目录</p>
+  <ol>
+    <li><a href="#clarify">先把问题说清楚</a></li>
+    <li class="toc-part">第一部分 · 形式化</li>
+    <li><a href="#s1">§1 从一次生成到一个循环</a></li>
+    <li><a href="#s2">§2 哪些尺度变了</a></li>
+    <li class="toc-part">第二部分 · 算法层差分</li>
+    <li><a href="#s3">§3 token 的来源与 loss mask</a></li>
+    <li><a href="#s4">§4 advantage 的粒度与信用分配</a></li>
+    <li><a href="#s5">§5 奖励从哪里来</a></li>
+    <li><a href="#s6">§6 off-policy 的新来源</a></li>
+    <li><a href="#s7">§7 预算、分支与采样约束</a></li>
+    <li class="toc-part">第三部分 · Infra 层差分</li>
+    <li><a href="#s8">§8 环境即基建</a></li>
+    <li><a href="#s9">§9 协议适配：token 进、token 出</a></li>
+    <li><a href="#s10">§10 长尾、异步与并发预算</a></li>
+    <li><a href="#s11">§11 数据面与状态面的膨胀</a></li>
+    <li><a href="#s12">§12 serving 拓扑与可观测</a></li>
+    <li class="toc-part">收尾</li>
+    <li><a href="#s13">§13 名词表</a></li>
+    <li><a href="#s14">§14 全篇 Recap 与思考</a></li>
+    <li><a href="#refs">参考资料</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="hero">
+  <p class="eyebrow">slime · agentic RL · preliminary</p>
+  <h1>Agentic RL：<br>算法和 Infra 到底改了什么</h1>
+  <p class="lede">前两篇讲了单轮 RL 的算法和 infra。把 “agent” 加进去之后，策略不再只被调用一次，中间穿插着外部世界的输入：工具返回、沙箱输出、子 agent 的结果。这一篇只回答差分问题：哪些假设被打破、算法怎么改、infra 多出了什么。每一处都对回 slime 的 agent 接口、adapter 和 coding-agent 样例。</p>
+  <div class="meta"><span>源码基线：THUDM/slime main @ 05e3b01（2026-10-12）</span><span>slime/agent · examples/coding_agent_rl · examples/search-r1</span></div>
+  <div class="legend" role="list" aria-label="全文固定使用的 token 来源配色">
+    <div class="pol-card pt" role="listitem"><b>策略生成</b>模型采样出来的 token：思考、工具调用、最终回答。唯一参与梯度的部分。</div>
+    <div class="pol-card sta" role="listitem"><b>环境 / 工具</b>工具返回、沙箱输出、检索结果。进入上下文，但不是策略的动作。</div>
+    <div class="pol-card ctl" role="listitem"><b>模板 / 系统</b>chat template、system prompt、工具 schema。由框架渲染，同样不参与梯度。</div>
+    <div class="pol-card wgt" role="listitem"><b>奖励 / 评测</b>测试、验证器、rubric judge 产生的信号，在轨迹之外计算。</div>
+  </div>
+</header>
+
+<details class="toc-mobile">
+  <summary>目录</summary>
+  <ol>
+    <li><a href="#clarify">先把问题说清楚</a></li>
+    <li><a href="#s1">第一部分 · 形式化（§1–§2）</a></li>
+    <li><a href="#s3">第二部分 · 算法层差分（§3–§7）</a></li>
+    <li><a href="#s8">第三部分 · Infra 层差分（§8–§12）</a></li>
+    <li><a href="#s13">名词表与 Recap</a></li>
+    <li><a href="#refs">参考资料</a></li>
+  </ol>
+</details>
+
+<section class="box clarify" id="clarify">
+  <span class="box-label">先把问题说清楚</span>
+  <p>路线图那篇把各家的共性问题讲得很细，但有一组更基础的问题没有展开：<strong>agentic RL 的目标函数和单轮 RL 是同一个吗？多轮轨迹在训练器眼里长什么样？“环境” 在系统里是什么组件？</strong>这篇按三层回答：</p>
+  <ol>
+    <li><strong>形式化</strong>：把多轮交互写成策略和环境交替的概率模型，看策略梯度公式哪里变了、哪里没变（答案是：公式没变，求和的范围变了）。</li>
+    <li><strong>算法层差分</strong>：token 来源与 loss mask、advantage 的粒度、奖励来源、off-policy 的新来源、预算与分支。每一条都对回上一篇的算法。</li>
+    <li><strong>Infra 层差分</strong>：沙箱、协议适配、长尾调度、数据面膨胀、serving 拓扑。每一条都对回上一篇的六块积木。</li>
+  </ol>
+  <p>一句话的答案先放在这里：<strong>agentic RL 没有换掉 RL 的数学，它换掉的是 “谁产生了序列里的每一个 token” 和 “一条样本要花多久、经过多少外部系统才能拿到奖励”。</strong>前者决定算法层的全部改动，后者决定 infra 层的全部改动。</p>
+</section>
+
+<!-- ======================= 第一部分 ======================= -->
+<div class="part-head" id="part1">
+  <div class="part-no">第一部分</div>
+  <h2>形式化：从一次生成到一个循环</h2>
+  <p>先把 “agent” 写成概率模型，再看策略梯度的推导在哪一步需要改。</p>
+</div>
+
+<section class="chap" id="s1">
+<h3><span class="no">§1</span>从一次生成到一个循环</h3>
+<p>单轮 RLVR 的一条样本是 prompt $x$ 加一段回答 $y$：所有 response token 都由策略采样，环境只在结尾给一个分数。Agentic 任务里，策略在一个循环中被调用 $K$ 次，每次调用之间插入外部世界的输入：</p>
+$$\tau=(x,\ a_1,\ o_1,\ a_2,\ o_2,\ \ldots,\ a_K),\qquad a_k=(a_{k,1},\ldots,a_{k,T_k}).$$
+<p>$a_k$ 是第 $k$ 个 <strong>turn</strong>：模型一次连续生成的 token 序列（思考、工具调用、或最终回答）。$o_k$ 是环境对 $a_k$ 的响应：工具返回、命令输出、检索结果、子 agent 的报告。$h_{k,t}$ 是生成第 $k$ 轮第 $t$ 个 token 时的完整上下文。</p>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 820 300" role="img" aria-label="agent 循环：策略在上下文上生成一个 turn，turn 里的工具调用交给环境执行，环境的观测追加回上下文，循环直到最终回答，奖励在循环之外由评测器计算">
+    <defs><marker id="ag1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <rect x="20" y="40" width="250" height="200" rx="10" class="svg-panel st-rule" stroke-width="1.2"/>
+    <text x="145" y="64" text-anchor="middle" font-size="13" font-weight="700" class="svg-fg">上下文 h（模型能看到的一切）</text>
+    <g font-size="11.5">
+      <rect x="36" y="78" width="218" height="22" rx="4" class="svg-sunk"/><text x="44" y="93" class="svg-muted">system · 工具 schema · 模板</text>
+      <rect x="36" y="104" width="218" height="22" rx="4" class="svg-sunk"/><text x="44" y="119" class="svg-muted">user：任务描述 x</text>
+      <rect x="36" y="130" width="218" height="22" rx="4" class="svg-pts"/><text x="44" y="145" class="svg-pt">a₁：思考 + tool_call(Read …)</text>
+      <rect x="36" y="156" width="218" height="22" rx="4" class="svg-stas"/><text x="44" y="171" class="svg-sta">o₁：文件内容（环境返回）</text>
+      <rect x="36" y="182" width="218" height="22" rx="4" class="svg-pts"/><text x="44" y="197" class="svg-pt">a₂：思考 + tool_call(Edit …)</text>
+      <rect x="36" y="208" width="218" height="22" rx="4" class="svg-stas"/><text x="44" y="223" class="svg-sta">o₂：编辑结果 … 直到 a_K</text>
+    </g>
+    <rect x="330" y="80" width="180" height="60" rx="10" class="svg-pts st-pt" stroke-width="1.6"/>
+    <text x="420" y="105" text-anchor="middle" font-size="13.5" font-weight="700" class="svg-fg">策略 π_θ</text>
+    <text x="420" y="124" text-anchor="middle" font-size="11.5" class="svg-muted">逐 token 采样出 a_k</text>
+    <rect x="330" y="180" width="180" height="60" rx="10" class="svg-stas st-sta" stroke-width="1.6"/>
+    <text x="420" y="205" text-anchor="middle" font-size="13.5" font-weight="700" class="svg-fg">环境 E</text>
+    <text x="420" y="224" text-anchor="middle" font-size="11.5" class="svg-muted">沙箱 · 工具 · 检索 · 子 agent</text>
+    <path d="M270,110 H324" stroke="currentColor" stroke-width="1.4" marker-end="url(#ag1)"/><text x="297" y="102" text-anchor="middle" font-size="10.5" class="svg-muted">h</text>
+    <path d="M420,140 V174" stroke="currentColor" stroke-width="1.4" marker-end="url(#ag1)"/><text x="432" y="162" font-size="10.5" class="svg-muted">a_k 中的调用</text>
+    <path d="M330,210 H300 V232 H276" fill="none" stroke="currentColor" stroke-width="1.4" marker-end="url(#ag1)"/><text x="300" y="250" text-anchor="middle" font-size="10.5" class="svg-muted">o_k 追加</text>
+    <path d="M510,110 H560 V40 H145 V34" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ag1)"/><text x="560" y="30" font-size="10.5" class="svg-muted">a_k 也追加回上下文</text>
+    <rect x="600" y="80" width="200" height="160" rx="10" class="svg-wgts st-wgt" stroke-width="1.6"/>
+    <text x="700" y="106" text-anchor="middle" font-size="13.5" font-weight="700" class="svg-fg">评测器</text>
+    <text x="700" y="128" text-anchor="middle" font-size="11.5" class="svg-muted">在干净沙箱里跑官方测试</text>
+    <text x="700" y="146" text-anchor="middle" font-size="11.5" class="svg-muted">或 exact match / rubric judge</text>
+    <text x="700" y="176" text-anchor="middle" font-size="12" font-weight="700" class="svg-wgt">R(τ) ∈ {0, 1}</text>
+    <text x="700" y="196" text-anchor="middle" font-size="11.5" class="svg-muted">只在循环结束后出现一次</text>
+    <text x="700" y="214" text-anchor="middle" font-size="11.5" class="svg-muted">可选：逐 turn 的过程奖励 r_k</text>
+    <path d="M510,210 H594" stroke="currentColor" stroke-width="1.4" class="st-wgt" marker-end="url(#ag1)" style="color:var(--wgt)"/><text x="552" y="202" text-anchor="middle" font-size="10.5" class="svg-muted">最终产物</text>
+    <text x="410" y="282" text-anchor="middle" font-size="12" class="svg-fg">一条轨迹 = K 个 turn 交替着 K−1 个观测；上下文长度随 turn 单调增长，直到 compact 或截断</text>
+  </svg>
+  </div>
+  <figcaption><b>图 1</b>　agent 循环。和单轮 RL 比，多了右下角的环境这一个组件，但它改变了序列里一半 token 的来源：蓝色由策略采样，琥珀色由环境产生。</figcaption>
+</figure>
+
+<h4>策略梯度公式哪里变了</h4>
+<p>轨迹的概率是策略和环境两部分的乘积：</p>
+$$p_\theta(\tau)=\prod_{k=1}^{K}\Big[\prod_{t=1}^{T_k}p_\theta(a_{k,t}\mid h_{k,t})\Big]\cdot\prod_{k=1}^{K-1}P_{\rm env}(o_k\mid x,a_{\le k},o_{&lt;k}).$$
+<p>环境项不依赖 $\theta$，取对数求梯度时直接消失：</p>
+$$\nabla_\theta\log p_\theta(\tau)=\sum_{k=1}^{K}\sum_{t=1}^{T_k}\nabla_\theta\log p_\theta(a_{k,t}\mid h_{k,t})+\underbrace{\nabla_\theta\log P_{\rm env}(\cdots)}_{=\,0}.$$
+<p>于是策略梯度的形式和上一篇完全一样：$\nabla J=\E_\tau\big[R(\tau)\sum_{k,t}s_{a_{k,t}}\big]$。<strong>唯一的变化是求和只跑过策略生成的 token。</strong>工程上这就是 <code>loss_mask</code>：策略 token 为 1，观测、模板为 0。它不是一个 “技巧”，而是 $\nabla\log P_{\rm env}=0$ 的直接翻译。</p>
+<div class="box warn">
+  <span class="box-label">如果忘了 mask 会怎样</span>
+  <p>loss 里会多出 $R(\tau)\sum_k\nabla\log p_\theta(o_k\mid h)$：奖励越高的轨迹，越把模型往 “预测工具会返回什么” 的方向推。这相当于在策略里偷偷训了一个带奖励加权的世界模型。它不是目标函数的一部分，并且会直接诱发幻觉：模型学会自己 “写出” 看起来像工具输出的内容。</p>
+</div>
+
+<h4>它是一个 POMDP</h4>
+<p>单轮 RL 的 “状态” 就是前缀，完全可观测。Agentic 任务里环境有自己的内部状态 $e_k$（文件系统、浏览器页面、数据库），模型只能通过观测 $o_k$ 窥见一部分。模型的上下文 $h$ 是它对世界的<strong>信念状态</strong>：所有决策都只能基于 $h$，而 $h$ 会被截断、被 compact、被子 agent 分叉。这解释了后面几件事为什么重要：观测太长要截断（信念丢失）、compact 会改写历史（信念被重写）、同一个 $h$ 在不同轨迹里可能对应不同的 $e_k$（信用分配的噪声）。</p>
+</section>
+
+<section class="chap" id="s2">
+<h3><span class="no">§2</span>哪些尺度变了</h3>
+<p>数学形式没变，但每个量的尺度都变了一到两个数量级。路线图把它归纳为四个挑战（轨迹变长、环境变杂、奖励变稀疏、长尾严重），下面展开成一张对照表，右侧的数字来自 slime 的 coding-agent 样例和路线图引用的报告：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>维度</th><th>单轮 RLVR</th><th>Agentic RL</th><th>对算法 / infra 的直接后果</th></tr></thead>
+<tbody>
+<tr><td>轨迹长度</td><td>一段回答，10³–10⁴ token</td><td>数十到数百 turn，10⁴–10⁶ token；coding 样例上下文 64k、单 turn 上限 8k、最多 40 turn</td><td>序列级 IS 连乘更不可用；显存与 KV 按最长轨迹预算</td></tr>
+<tr><td>token 来源</td><td>全部由策略采样</td><td>策略 / 环境 / 模板三种来源交替</td><td>loss mask 成为训练正确性的前提（§3）</td></tr>
+<tr><td>转移</td><td>确定性拼接</td><td>外部系统：有延迟、有随机性、会失败</td><td>同一份 token 不保证同一份奖励；噪声要和 “答错” 分开（§5）</td></tr>
+<tr><td>观测大小</td><td>无</td><td>一次 <code>cat</code> 可能返回几万 token</td><td>截断与 compact 成为必需；上下文是有损的信念</td></tr>
+<tr><td>奖励</td><td>结尾一次，验证器毫秒级</td><td>结尾一次，但要在干净沙箱里跑测试（秒到分钟）；或 rubric judge</td><td>奖励也是一个有延迟的服务；信用分配跨 turn（§4）</td></tr>
+<tr><td>墙钟时间</td><td>秒级</td><td>分钟级：coding 样例 agent 预算 1200 s，评测 180 s，整条 rollout 守卫 agent+eval+300 s</td><td>同步训练几乎不可行；异步与 partial 成为默认（§10）</td></tr>
+<tr><td>长尾</td><td>回复长度的长尾</td><td>完成时间的长尾：约 5% 样本占约 80% 生成成本</td><td>按样本调度、超采样、窗口化</td></tr>
+<tr><td>采样分支</td><td>同 prompt 采 G 条</td><td>一次运行可分叉：子 agent、compact 前后、并行工具</td><td>一个 rollout 对应多个训练片段（§4、§11）</td></tr>
+<tr><td>off-policy 来源</td><td>引擎差异、staleness</td><td>再加：轨迹跨多个权重版本、历史被重写、协议层重分词漂移</td><td>逐 token 记版本与 log q；drift 要 fork（§6）</td></tr>
+<tr><td>GPU 占用</td><td>rollout 时间 ≈ decode 时间</td><td>大半时间在等沙箱和工具，GPU 空闲</td><td>环境外置 CPU 池，并发预算要按墙钟算（§8、§10）</td></tr>
+</tbody></table></div>
+<div class="box recap">
+  <span class="box-label">第一部分 Recap</span>
+  <ol>
+    <li>轨迹是策略 turn 与环境观测的交替序列；环境项不依赖 $\theta$，策略梯度的求和只跑策略 token，这就是 loss mask 的数学含义。</li>
+    <li>问题从 MDP 变成 POMDP，上下文是信念状态，截断与 compact 都是对信念的有损操作。</li>
+    <li>每个量的尺度都变了：长度、时间、来源、分支、噪声。后面两部分分别处理 “来源” 带来的算法改动和 “时间” 带来的 infra 改动。</li>
+  </ol>
+</div>
+</section>
+
+<!-- ======================= 第二部分 ======================= -->
+<div class="part-head" id="part2">
+  <div class="part-no">第二部分</div>
+  <h2>算法层差分：被打破的五个假设</h2>
+  <p>单轮 RL 默认：序列全由策略采样、advantage 可以整条广播、奖励是一次廉价的验证、off-policy 只来自引擎、一个 prompt 对应 G 条独立样本。Agentic 任务把这五条逐一打破。</p>
+</div>
+
+<section class="chap" id="s3">
+<h3><span class="no">§3</span>假设一：序列全由策略采样 → token 的来源与 loss mask</h3>
+<p>训练只认 token，不认文本。一条可训练的轨迹必须满足：<strong>被优化的 token 就是 rollout 时模型实际采样出来的 token</strong>，并且每个 token 带着它的 $\log q$。Agentic 场景里这件事有三个难点：</p>
+<ol>
+  <li><strong>观测要进上下文，但不能进梯度。</strong>它们要以 token 形式拼进序列（模型下一轮要看到），同时 <code>loss_mask=0</code>、$\log q$ 填 0 占位。</li>
+  <li><strong>agent 框架说的是文本。</strong>Claude Code、Codex 这类 harness 通过 Messages / Responses 协议发消息，拿回文本和工具调用；训练需要的却是 token id。中间必须有一层把 “消息历史” 和 “token 序列” 对上。</li>
+  <li><strong>历史会漂移。</strong>同一段历史被客户端回传、再经 chat template 渲染，分词结果不一定逐字节相同；compact 会直接改写历史。</li>
+</ol>
+
+<div class="lab" id="lab-anat">
+  <div class="lab-head"><span class="lab-title">实验 A · 一条多轮轨迹在训练器眼里的样子</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="row"><span class="lbl">显示</span>
+      <div class="seg" id="an-view"><button type="button" data-v="src" aria-pressed="true">按来源着色</button><button type="button" data-v="mask" aria-pressed="false">loss mask</button><button type="button" data-v="logq" aria-pressed="false">是否有 log q</button></div>
+      <label class="row" style="gap:6px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="an-compact"> 第 3 轮前发生 compact（历史被摘要重写）</label>
+    </div>
+    <div class="anat" id="an-strip" aria-label="轨迹片段序列"></div>
+    <div class="readout" id="an-out"></div>
+    <p class="lab-note">片段里的数字是示意的 token 数。打开 compact 后，TrajectoryManager 会把它切成两个训练片段：前一段保留原始 prompt 与采样 token，后一段以重写后的历史作为 loss_mask=0 的上下文重新开始。</p>
+  </div>
+</div>
+
+<h4>最小的多轮循环：search-r1</h4>
+<p>slime 的 search-r1 样例是最短的多轮生成函数，可以把上面三件事看得很清楚：每轮向 SGLang 发 <code>prompt + response</code>，拿回 token 和 log-prob 追加为可训练段；解析出搜索动作后执行，把观测分词后追加为不可训练段。</p>
+<div class="src">
+  <div class="src-head"><span>examples/search-r1/generate_with_search.py · generate（节选）</span><a href="https://github.com/THUDM/slime/blob/main/examples/search-r1/generate_with_search.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">for _turn_idx in range(SEARCH_R1_CONFIGS["max_turns"]):
+    output = await post(url, {"text": prompt_text + response, "sampling_params": sampling_params,
+                              "return_logprob": True})
+    if output["meta_info"]["finish_reason"]["type"] == "abort":
+        sample.status = Sample.Status.ABORTED; return sample          # 权重更新前被中止 → 回 buffer
+
+    cur_response_token_ids = [item[1] for item in output["meta_info"]["output_token_logprobs"]]
+    cur_response_log_probs = [item[0] for item in output["meta_info"]["output_token_logprobs"]]
+    sample.append_response_tokens(args, tokens=cur_response_token_ids,
+                                  log_probs=cur_response_log_probs, trainable=True)   # loss_mask = 1
+
+    if output["meta_info"]["finish_reason"]["type"] == "length": break
+    next_obs, done = await execute_predictions(cur_response)         # 执行 &lt;search&gt; → 检索
+    if done: break
+    obs_tokens_ids = state.tokenizer(next_obs, add_special_tokens=False)["input_ids"]
+    sample.append_response_tokens(args, tokens=obs_tokens_ids, trainable=False)       # loss_mask = 0，log q 占位 0</code></pre>
+</div>
+<p>这段代码里有两个细节值得注意。第一，采样参数里加了 <code>stop=["&lt;/search&gt;", "&lt;/answer&gt;"]</code>：让引擎在工具边界停下，否则模型会在闭合标签后继续生成垃圾 token，这些 token 带着 <code>loss_mask=1</code> 进入训练。第二，<strong>token 直接取自 <code>output_token_logprobs</code>，而不是把文本重新分词</strong>，否则 token 和 log-prob 会错位。</p>
+
+<h4>真实 agent 框架：adapter 与 TrajectoryManager</h4>
+<p>coding-agent 样例里，模型由 Claude Code 或 Codex CLI 驱动，它们只会说 Messages / Responses 协议。slime 的 <code>AnthropicAdapter</code> / <code>OpenAIAdapter</code> / <code>ResponsesAdapter</code> 在中间做 <strong>token-in、token-out</strong>：</p>
+<ul>
+  <li>第一次收到消息历史时，用服务模型的 chat template 渲染成 <code>input_ids</code> 发给 SGLang，带 <code>return_logprob=True</code>。</li>
+  <li>客户端回传未改动的历史时，adapter <strong>复用原来的 prompt 和输出 token</strong>（包括客户端省略掉的 thinking），只渲染新增的后缀，再发下一轮请求。采样和训练因此使用同一段连续历史。</li>
+  <li>并行工具调用按 <code>tool_use_id</code> 对齐回调用顺序，因为有些模板不带 id，按完成顺序排会把文件内容配到错误的 <code>Read</code> 上。</li>
+  <li>缺 log-prob、token 数对不上、非有限 log-prob，直接让请求失败，不产出残缺轨迹。</li>
+</ul>
+<p>每轮的 <code>TurnRecord</code>（prompt_ids、output_ids、finish_reason、logprobs、replay 元数据）交给 <code>TrajectoryManager</code>，它把每个会话维护成一棵消息树，最后线性化成 <code>list[Sample]</code>。漂移的处理分三类：</p>
+<div class="src">
+  <div class="src-head"><span>slime/agent/trajectory.py · DriftKind / classify_token_drift（节选）</span><a href="https://github.com/THUDM/slime/blob/main/slime/agent/trajectory.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">class DriftKind(enum.Enum):
+    CLEAN = "clean"      # 新 prompt 恰好扩展已持有的 token：直接追加尾部
+    REALIGN = "realign"  # 漂移落在最近一段 response 内且很短：用 prompt 覆盖那一段（loss_mask=0），继续累积
+    FORK = "fork"        # 其他情况：关闭当前 builder，另起一个片段
+
+def classify_token_drift(self, turn):
+    # R3 的路由快照即使 token 前缀相同也可能不同 → 必须 FORK；top-p / SC 的分布可以拼接
+    if "rollout_routed_experts" in held_replay or ...: return DriftKind.FORK
+    realign_at = _common_prefix_len(self.tokens, turn.prompt_ids)
+    drift = len(self.tokens) - realign_at
+    if drift == 0: return DriftKind.CLEAN
+    if start is not None and realign_at &gt;= start and len(turn.output_ids) &lt; self._fork_threshold:
+        return DriftKind.REALIGN
+    return DriftKind.FORK</code></pre>
+</div>
+<p>FORK 的结果就是实验 A 里的 “两个片段”：前一段保留原始 token 与 log-prob，新一段把重新渲染的历史当作 <code>loss_mask=0</code> 的上下文。被多个分支共享的生成前缀只在一个片段里计 loss，避免同一段 token 被训练两次。</p>
+</section>
+
+<section class="chap" id="s4">
+<h3><span class="no">§4</span>假设二：advantage 可以整条广播 → 粒度与信用分配</h3>
+<p>GRPO 把一个回答级的 $A_i$ 广播给所有 token。单轮时这只是 “没有 token 级信用分配”；多轮时它变成 “没有 turn 级信用分配”：一条 20 轮的轨迹只有一个 bit 的反馈，前 10 轮兜圈子、后 10 轮修好了 bug，前 10 轮的每个 token 也拿到正向信号。三种粒度：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>粒度</th><th>advantage 怎么算</th><th>代价</th><th>代表</th></tr></thead>
+<tbody>
+<tr><td>轨迹级</td><td>组内 outcome 标准化，广播到所有 turn 的所有 token</td><td>最便宜；信用分配全靠 “多采几条平均掉”</td><td>GRPO 多轮版，大多数 SWE RL 的起点</td></tr>
+<tr><td>turn / step 级</td><td>给每个 turn 一个 $A_k$：过程奖励、turn 级 critic，或把不同轨迹里<strong>相同状态</strong>下的动作分成一组做相对比较</td><td>需要过程信号或状态匹配；状态匹配在 POMDP 下只能用上下文近似</td><td>step-level grouping、turn-level GRM 打分</td></tr>
+<tr><td>token 级</td><td>critic + GAE</td><td>10⁵ token 的 critic 难学、难放</td><td>PPO 阵营、VAPO</td></tr>
+</tbody></table></div>
+<p>轨迹级为什么会 “错怪好动作”：设第 1 轮做对的概率是 $p_1$，做对之后第 2 轮成功的概率是 $p_2$，奖励只在两轮都对时为 1。一条第 1 轮做对、第 2 轮失败的轨迹 reward 为 0，组内标准化后 $A&lt;0$，第 1 轮的正确动作被惩罚。这种事发生的概率就是 $1-p_2$。如果用 “第 1 轮做对之后的状态价值” $V=p_2$ 当 baseline，第 1 轮正确动作的信用是 $p_2-p_1p_2=p_2(1-p_1)\ge0$，不再依赖第 2 轮的运气。</p>
+
+<div class="lab" id="lab-credit">
+  <div class="lab-head"><span class="lab-title">实验 B · 轨迹级 vs turn 级信用分配</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="controls">
+      <div class="ctl"><label for="cr-p1">第 1 轮做对的概率 p₁ <output id="cr-p1o"></output></label><input type="range" id="cr-p1" min="0.05" max="0.95" step="0.05" value="0.5"></div>
+      <div class="ctl"><label for="cr-p2">第 1 轮做对后第 2 轮成功的概率 p₂ <output id="cr-p2o"></output></label><input type="range" id="cr-p2" min="0.05" max="0.95" step="0.05" value="0.4"></div>
+      <div class="ctl"><label for="cr-g">组大小 G <output id="cr-go"></output></label><input type="range" id="cr-g" min="4" max="64" step="4" value="8"></div>
+    </div>
+    <div class="plot-scroll"><svg id="cr-svg" viewBox="0 0 620 200" role="img" aria-label="第 1 轮正确动作在两种信用分配下得到的 advantage 分布"></svg></div>
+    <div class="readout" id="cr-out"></div>
+    <p class="lab-note">用固定随机序列重复采样 2000 个组。左边是轨迹级 GRPO 给 “第 1 轮做对的那些轨迹” 的 advantage 直方图，右边是用 $V(s_1)=p_2$ 做 baseline 的 turn 级信用。前者有一大块落在负数区，后者集中在一个正数附近。</p>
+  </div>
+</div>
+
+<h4>片段、分支与归一化：slime 的 fan-out 语义</h4>
+<p>agentic 轨迹还会分叉：子 agent 的轨迹、主 agent 的后续、compact 前后的两段，都要参与训练。slime 让 <code>custom_generate</code> 直接返回 <code>list[Sample]</code>，并规定了几条语义：</p>
+<ul>
+  <li>同一次运行拆出的片段共享同一个 <code>rollout_id</code>，保留原 <code>group_index</code>；<strong>每个片段都拿到整条运行的 outcome reward</strong>。</li>
+  <li>GRPO 在每个 <code>group_index</code> 内按不同的 <code>rollout_id</code> 算均值和标准差，再把 advantage 广播到各片段。20 个片段的运行和 1 个片段的运行在统计里都只算一个 outcome。</li>
+  <li>loss 已按整条 rollout 中未被 mask 的 token 总数归一化（跨 microbatch 也是），所以<strong>不要</strong>再把 reward 除以片段数，否则多片段的轨迹被二次降权。</li>
+  <li>多个分支共享的生成前缀只计一次 loss。</li>
+</ul>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 820 230" role="img" aria-label="一次 agent 运行的消息树被线性化为三个训练片段：主 agent 的前半段、被派出的子 agent 轨迹、compact 之后的主 agent 后半段；三者共享 rollout_id 与奖励">
+    <defs><marker id="ag2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <g font-size="11.5">
+      <rect x="20" y="30" width="120" height="30" rx="5" class="svg-sunk"/><text x="80" y="49" text-anchor="middle" class="svg-muted">任务 x</text>
+      <rect x="160" y="30" width="80" height="30" rx="5" class="svg-pts"/><text x="200" y="49" text-anchor="middle" class="svg-pt">a₁</text>
+      <rect x="250" y="30" width="80" height="30" rx="5" class="svg-stas"/><text x="290" y="49" text-anchor="middle" class="svg-sta">o₁</text>
+      <rect x="340" y="30" width="80" height="30" rx="5" class="svg-pts"/><text x="380" y="49" text-anchor="middle" class="svg-pt">a₂ 派子 agent</text>
+      <rect x="520" y="30" width="80" height="30" rx="5" class="svg-stas"/><text x="560" y="49" text-anchor="middle" class="svg-sta">o₂ 子报告</text>
+      <rect x="610" y="30" width="60" height="30" rx="5" class="svg-sunk st-bad" stroke-width="1.2"/><text x="640" y="49" text-anchor="middle" class="svg-bad">compact</text>
+      <rect x="680" y="30" width="60" height="30" rx="5" class="svg-pts"/><text x="710" y="49" text-anchor="middle" class="svg-pt">a₃…a_K</text>
+      <path d="M140,45 H154 M240,45 H244 M330,45 H334 M420,45 H514 M600,45 H604 M670,45 H674" stroke="currentColor" stroke-width="1.2" marker-end="url(#ag2)"/>
+      <path d="M380,60 V86" stroke="currentColor" stroke-width="1.2" marker-end="url(#ag2)"/>
+      <rect x="300" y="90" width="80" height="26" rx="5" class="svg-sunk"/><text x="340" y="107" text-anchor="middle" class="svg-muted">子任务</text>
+      <rect x="390" y="90" width="60" height="26" rx="5" class="svg-pts"/><text x="420" y="107" text-anchor="middle" class="svg-pt">b₁</text>
+      <rect x="460" y="90" width="60" height="26" rx="5" class="svg-stas"/><text x="490" y="107" text-anchor="middle" class="svg-sta">o</text>
+      <rect x="530" y="90" width="60" height="26" rx="5" class="svg-pts"/><text x="560" y="107" text-anchor="middle" class="svg-pt">b₂</text>
+      <path d="M380,103 H384 M450,103 H454 M520,103 H524" stroke="currentColor" stroke-width="1.2" marker-end="url(#ag2)"/>
+      <path d="M590,103 H600 V66" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#ag2)"/>
+    </g>
+    <g font-size="11.5">
+      <text x="20" y="150" font-weight="700" class="svg-fg">线性化后的训练片段（同一 rollout_id，同一 reward R）</text>
+      <rect x="20" y="162" width="300" height="24" rx="5" class="svg-pts st-pt" stroke-width="1"/><text x="170" y="178" text-anchor="middle" class="svg-fg">片段 1：x · a₁ · o₁ · a₂（主 agent 前半）</text>
+      <rect x="330" y="162" width="220" height="24" rx="5" class="svg-pts st-pt" stroke-width="1"/><text x="440" y="178" text-anchor="middle" class="svg-fg">片段 2：子任务 · b₁ · o · b₂</text>
+      <rect x="560" y="162" width="240" height="24" rx="5" class="svg-pts st-pt" stroke-width="1"/><text x="680" y="178" text-anchor="middle" class="svg-fg">片段 3：摘要（mask 0）· a₃ … a_K</text>
+      <text x="20" y="212" class="svg-muted">组内统计按 rollout_id 只算一次 outcome；loss 分母 = 三个片段未被 mask 的 token 总数；片段 1 的前缀不会在片段 3 里再算一次。</text>
+    </g>
+  </svg>
+  </div>
+  <figcaption><b>图 2</b>　一次运行、三个片段。coding-agent 样例把片段标为 <code>subagent</code>、<code>wipe</code>（compact 前被冻结的链）、<code>final</code>，展平后的样本数可以超过 <code>rollout_batch_size × n_samples_per_prompt</code>。</figcaption>
+</figure>
+<p>上一篇 §12 讨论过的 “sample mean 还是 token mean” 在这里赌注更大：一条 10⁵ token 的轨迹和一条 10³ token 的轨迹，按 token 平均会让长轨迹主导，按样本平均又会稀释长轨迹里每个决策的信号。slime 的默认是按 rollout 的 token 总数归一化，再对 rollout 求平均。</p>
+</section>
+
+<section class="chap" id="s5">
+<h3><span class="no">§5</span>假设三：奖励是一次廉价验证 → 奖励从哪里来</h3>
+<p>单轮 RLVR 的奖励是对字符串做一次毫秒级检查。Agentic 任务的奖励本身就是一个有延迟、会失败、可能被攻击的服务：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>来源</th><th>怎么算</th><th>成本与风险</th><th>slime 落点</th></tr></thead>
+<tbody>
+<tr><td>可验证 outcome</td><td>把 agent 的产物（<code>git diff</code>）应用到<strong>干净</strong>沙箱，跑官方测试</td><td>每条样本一个评测沙箱、秒到分钟；测试本身可能 flaky</td><td>coding 样例的 <code>swe.py</code> 独立 evaluator；<code>eval_cmd</code>、<code>eval_user</code> 在 metadata 的 grading payload 里，不进 prompt</td></tr>
+<tr><td>精确匹配 / 规则</td><td>answer 标签内的内容与 label 比较</td><td>便宜；格式错误会被判 0</td><td>search-r1 的 <code>reward_func</code>（EM + 格式检查）</td></tr>
+<tr><td>生成式奖励 / rubric</td><td>judge 模型按 rubric 打分，或两两比较排锦标赛</td><td>一次模型调用；judge 偏置与可被诱导</td><td>冻结 judge 挂在 <code>--sglang-config</code> 多模型下，<code>get_model_url(args, "reward", …)</code></td></tr>
+<tr><td>过程 / 塑形</td><td>格式、工具调用合法性、步数或 token 效率、每 turn 的 GRM 分</td><td>容易被 “刷分”；需要和 outcome 加权</td><td>multi-agent 样例的 <code>correct_reward_weight</code> / <code>incorrect_reward_weight</code>；自定义 <code>custom_rm</code></td></tr>
+<tr><td>远程奖励服务</td><td>HTTP 调用外部 RM</td><td>网络延迟与超时</td><td><code>--rm-type remote_rm --rm-url</code>；<code>--group-rm</code> 批量</td></tr>
+</tbody></table></div>
+<p>两条在单轮里不存在的原则：</p>
+<ul>
+  <li><strong>评测与运行隔离。</strong>agent 跑过的沙箱不可信：它可能改了测试、读了 git 历史、伪造了产物。评测在新沙箱里重做，测试补丁在评测时才打进去。这是对 reward hacking 的结构性防御，而不是事后检测。</li>
+  <li><strong>噪声不是负奖励。</strong>沙箱启动失败、工具超时、评测超时，都不应该变成 $R=0$ 进入梯度。slime 用 <code>Sample.Status.FAILED</code> 标记可恢复失败，用 <code>remove_sample</code> 把整条样本从 loss 里剔除；路线图把 “把基础设施故障当成毒信号” 列为单独的问题。</li>
+</ul>
+<p>还有一条实践建议来自 coding 样例的 <code>check_rollout</code>：训练前先在未修改的镜像上建立<strong>失败基线</strong>（确认原始仓库确实跑不过测试），再确认至少一条样本能拿到 reward 1。奖励管道本身要先被验证，才轮到验证模型。</p>
+</section>
+
+<section class="chap" id="s6">
+<h3><span class="no">§6</span>假设四：off-policy 只来自引擎 → 新的来源</h3>
+<p>上一篇把 off-policy 拆成 “引擎差异 $\rho=p_0/q$” 和 “更新步长 $r=p_\theta/p_0$”，路线图又加了 “参数过期 $r^{\rm stale}$”。Agentic 轨迹上还会出现几种单轮里没有的：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>来源</th><th>发生了什么</th><th>处理</th></tr></thead>
+<tbody>
+<tr><td>一条轨迹跨多个权重版本</td><td>分钟级的运行跨过了几次权重更新（async）或被 partial 切断续写；不同 turn 由不同的 $q_{v(k)}$ 生成</td><td>逐 token 记录真正生成它的 $\log q$ 与版本；比值用 $p_\theta/q_{v(t)}$，不能用一个当前 sampler 替代整条回复；staleness 按最旧 token 算</td></tr>
+<tr><td>历史被重写（compact、摘要）</td><td>后续 turn 的条件分布换了前缀；旧 turn 的 token 还在，但它们的 $h$ 已经不是现在的 $h$</td><td>按 FORK 切片段：旧 turn 保留原 prompt 与 token，新片段用重写后的历史作 mask 0 的上下文</td></tr>
+<tr><td>协议层重分词漂移</td><td>客户端回传的历史经模板重新渲染，和已采样的 token 在边界处差几个 id</td><td>REALIGN：用 prompt 覆盖那一小段并置 mask 0；超阈值则 FORK</td></tr>
+<tr><td>“外来” 的 assistant 消息</td><td>harness 自己插入的、不是本模型生成的 assistant 内容</td><td>当作 routing-only 节点，<code>loss_mask=0</code>，没有 $\log q$</td></tr>
+<tr><td>观测 token</td><td>根本不是策略的样本，比值没有定义</td><td>mask 掉；对 TIS / SC 填占位的 $\log q$、空的 top-p span 或 dummy top-k 分布</td></tr>
+</tbody></table></div>
+<p>这些来源让两件事更明确。第一，<strong>序列级比值在 agentic 轨迹上更不可用</strong>：10⁵ 个 token 的连乘，其中一部分还来自不同版本，方差没有意义；token 级的 TIS / ICE-POP 和逐 token 的版本记录是实际可用的形态。第二，上一篇说 “单步更新时 $r\equiv1$，PPO clip 不生效”，在 agentic 里几乎不成立：partial rollout、多 microbatch、跨版本续写都让 $r\neq1$ 成为常态，clip 与掩码真的在起作用。</p>
+</section>
+
+<section class="chap" id="s7">
+<h3><span class="no">§7</span>假设五：一个 prompt 对应 G 条独立样本 → 预算、分支与采样约束</h3>
+<p>单轮时 “采 G 条、算一次 advantage” 是一句话。Agentic 里一次运行有一串预算，每个预算都会改变轨迹的分布：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>预算</th><th>coding 样例默认</th><th>超出时的状态</th><th>训练含义</th></tr></thead>
+<tbody>
+<tr><td>单 turn 输出上限</td><td>8192 token（<code>--rollout-max-response-len</code>，adapter 再按剩余上下文收紧）</td><td>finish_reason = length → <code>TRUNCATED</code></td><td>截断的 turn 仍可训练，但最终 reward 通常为 0</td></tr>
+<tr><td>总上下文</td><td>64k，70% 时自动 compact</td><td>compact → 新片段</td><td>compact 的摘要是 mask 0 的上下文</td></tr>
+<tr><td>最大 turn 数</td><td>40</td><td>停止，按当时产物评测</td><td>限制轨迹长度分布的尾部</td></tr>
+<tr><td>墙钟时间</td><td>agent 1200 s，评测 180 s，整条 rollout agent+eval+300 s</td><td>超时 → <code>FAILED</code> 或 <code>ABORTED</code></td><td>超时样本不应作为负例进入梯度</td></tr>
+<tr><td>并发</td><td>每 prompt 2–8 个样本；沙箱启动并发 2</td><td>排队</td><td>决定 staleness 与吞吐</td></tr>
+</tbody></table></div>
+<p>采样参数本身也受约束。coding 样例用 temperature 1.0、top-p 0.95、不截 top-k，并且<strong>记录每个 turn 的 nucleus id 与偏移</strong>，训练时在同一支撑集上归一化 $p_\theta$；加 <code>--use-score-centering</code> 则保留每个 nucleus token 的原始采样概率。上一篇 SC 那节的 “采样参数必须固定” 在多轮里意味着：每一轮、每一个请求都不能单独改温度或 top-p。</p>
+<p>分支方面，“G 条独立样本” 变成 “G 次独立运行，每次可能展开成多个片段”。组内统计按 <code>rollout_id</code>，所以 G 仍然是组的大小；展平后的样本数则由分支决定。</p>
+
+<div class="box recap">
+  <span class="box-label">第二部分 Recap</span>
+  <ol>
+    <li>loss mask 是 $\nabla\log P_{\rm env}=0$ 的翻译；真正困难的是让 “被优化的 token” 等于 “被采样的 token”，adapter 的 token-in-token-out 与 TrajectoryManager 的 CLEAN / REALIGN / FORK 就是为此存在的。</li>
+    <li>轨迹级 advantage 会以 $1-p_2$ 的概率错怪前面的正确动作；turn 级 baseline 或状态分组能消掉这一项，代价是需要过程信号或状态匹配。</li>
+    <li>奖励是一个服务：在干净沙箱里评测，把基础设施故障和 “答错” 分开。</li>
+    <li>off-policy 多了跨版本、历史重写、重分词漂移三种来源，逐 token 的版本与 $\log q$ 记录是底线；序列级比值在这里更不可用。</li>
+    <li>一串预算（turn 长度、上下文、turn 数、时间、并发）共同塑造轨迹分布；采样参数在每一轮都必须一致。</li>
+  </ol>
+</div>
+<div class="box think">
+  <span class="box-label">启发思考</span>
+  <ul>
+    <li>把观测 token 也算进梯度（不 mask）等价于在训练一个奖励加权的世界模型。有没有场景下这反而是想要的？如果有，它应该用同一个 advantage 吗？</li>
+    <li>实验 B 里 turn 级 baseline 用了真实的 $p_2$。真实系统里 $V(s_1)$ 只能估计，估计误差会把多少 “错怪” 换成 “偏差”？这和上一篇 GAE 的 $\lambda$ 是同一个折中吗？</li>
+    <li>compact 之后的片段以摘要为上下文。模型在训练里学到的是 “在摘要之后怎么做”，而摘要是谁写的？如果摘要也由同一个模型生成，它该不该是策略的动作？</li>
+  </ul>
+</div>
+</section>
+
+<!-- ======================= 第三部分 ======================= -->
+<div class="part-head" id="part3">
+  <div class="part-no">第三部分</div>
+  <h2>Infra 层差分：多出来的组件与约束</h2>
+  <p>上一篇的六块积木（模型、训推布局、精度、训推一致、推理引擎、启动）都还在。Agentic 在它们旁边加了第七块：环境。它不占 GPU，却决定了墙钟时间，进而改写了布局、调度和数据面的全部默认值。</p>
+</div>
+
+<section class="chap" id="s8">
+<h3><span class="no">§8</span>环境即基建：沙箱的生命周期</h3>
+<p>单轮 RL 的 “环境” 是一个验证函数。Agentic RL 的环境是一组真实的进程：容器、文件系统、浏览器、工具服务。它有启动延迟、资源限制、故障率，还要和 GPU 集群通信。coding-agent 样例的一条样本要经过两个沙箱：</p>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 820 330" role="img" aria-label="一条 coding-agent 样本的数据流：训练节点上的 SGLang 与 adapter 通过 HTTP 服务沙箱节点里的 agent CLI；agent 在任务镜像的沙箱里读写代码、运行命令；结束后捕获 git diff，交给另一个干净沙箱里的评测器跑官方测试得到 reward；adapter 记录的 token 经 TrajectoryManager 变成训练样本">
+    <defs><marker id="ag3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <rect x="16" y="20" width="330" height="290" rx="10" class="svg-panel st-ctl" stroke-width="1.5"/>
+    <text x="181" y="42" text-anchor="middle" font-size="13" font-weight="700" class="svg-ctl">训练 / serving 节点（GPU）</text>
+    <rect x="32" y="56" width="140" height="56" rx="8" class="svg-stas st-sta" stroke-width="1.3"/>
+    <text x="102" y="79" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">SGLang</text>
+    <text x="102" y="97" text-anchor="middle" font-size="10.5" class="svg-muted">input_ids → tokens + log q</text>
+    <rect x="190" y="56" width="140" height="56" rx="8" class="svg-dats st-dat" stroke-width="1.3"/>
+    <text x="260" y="79" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">Adapter</text>
+    <text x="260" y="97" text-anchor="middle" font-size="10.5" class="svg-muted">Messages / Responses ↔ token</text>
+    <path d="M172,84 H184" stroke="currentColor" stroke-width="1.3" marker-end="url(#ag3)"/><path d="M190,96 H178" stroke="currentColor" stroke-width="1.3" marker-end="url(#ag3)"/>
+    <rect x="32" y="140" width="298" height="54" rx="8" class="svg-dats st-dat" stroke-width="1.2"/>
+    <text x="181" y="162" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">TrajectoryManager → list[Sample]</text>
+    <text x="181" y="180" text-anchor="middle" font-size="10.5" class="svg-muted">tokens · loss_mask · log q · replay 元数据 · 片段</text>
+    <path d="M260,112 V134" stroke="currentColor" stroke-width="1.3" marker-end="url(#ag3)"/>
+    <rect x="32" y="220" width="298" height="54" rx="8" class="svg-ctls st-ctl" stroke-width="1.2"/>
+    <text x="181" y="242" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">Megatron 训练</text>
+    <text x="181" y="260" text-anchor="middle" font-size="10.5" class="svg-muted">同一 rollout_id 的片段进同一个 step</text>
+    <path d="M181,194 V214" stroke="currentColor" stroke-width="1.3" marker-end="url(#ag3)"/>
+    <text x="181" y="298" text-anchor="middle" font-size="10.5" class="svg-muted">adapter 监听 ADAPTER_PORT，向沙箱节点公布可达地址</text>
+    <rect x="390" y="20" width="414" height="290" rx="10" class="svg-panel st-sta" stroke-width="1.5"/>
+    <text x="597" y="42" text-anchor="middle" font-size="13" font-weight="700" class="svg-sta">沙箱节点（CPU，sunabako）</text>
+    <rect x="406" y="56" width="190" height="120" rx="8" class="svg-stas st-sta" stroke-width="1.2"/>
+    <text x="501" y="78" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">agent 沙箱</text>
+    <text x="501" y="96" text-anchor="middle" font-size="10.5" class="svg-muted">任务镜像 rootfs · workdir</text>
+    <text x="501" y="112" text-anchor="middle" font-size="10.5" class="svg-muted">Claude Code / Codex CLI</text>
+    <text x="501" y="128" text-anchor="middle" font-size="10.5" class="svg-muted">Bash · Read · Edit · Write · Glob · Grep</text>
+    <text x="501" y="146" text-anchor="middle" font-size="10.5" class="svg-muted">cgroup 内存限制 · 1200 s 预算</text>
+    <text x="501" y="164" text-anchor="middle" font-size="10.5" class="svg-muted">以 agent 用户运行</text>
+    <rect x="612" y="56" width="180" height="120" rx="8" class="svg-wgts st-wgt" stroke-width="1.2"/>
+    <text x="702" y="78" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">评测沙箱（干净）</text>
+    <text x="702" y="96" text-anchor="middle" font-size="10.5" class="svg-muted">同一镜像重新启动</text>
+    <text x="702" y="112" text-anchor="middle" font-size="10.5" class="svg-muted">apply git diff</text>
+    <text x="702" y="128" text-anchor="middle" font-size="10.5" class="svg-muted">重置测试路径 · 打官方测试补丁</text>
+    <text x="702" y="146" text-anchor="middle" font-size="10.5" class="svg-muted">跑 eval_cmd（180 s）</text>
+    <text x="702" y="164" text-anchor="middle" font-size="10.5" class="svg-wgt">→ R = 测试是否通过</text>
+    <path d="M596,116 H606" stroke="currentColor" stroke-width="1.3" marker-end="url(#ag3)"/>
+    <text x="601" y="106" text-anchor="middle" font-size="9.5" class="svg-muted">diff</text>
+    <path d="M330,84 H400 V70 M400,84 H406" fill="none" stroke="currentColor" stroke-width="1.3" marker-end="url(#ag3)"/>
+    <text x="368" y="76" text-anchor="middle" font-size="10" class="svg-muted">HTTP</text>
+    <path d="M406,100 H336" stroke="currentColor" stroke-width="1.3" marker-end="url(#ag3)"/>
+    <path d="M702,176 V212 H330 V252" fill="none" class="st-wgt" stroke-width="1.5" marker-end="url(#ag3)" style="color:var(--wgt)"/>
+    <text x="520" y="206" text-anchor="middle" font-size="10.5" class="svg-wgt">reward 回到样本</text>
+    <g font-size="10.5" class="svg-muted">
+      <text x="406" y="236">沙箱节点经 cluster.json 注册、SSH 分发；镜像 OCI 导入，无需 Docker daemon</text>
+      <text x="406" y="254">SWE_BOOT_CONCURRENCY 限制同时启动数；命令、CLI 轨迹、评测输出落盘</text>
+      <text x="406" y="272">评测以 root 跑，agent 以普通用户跑：权限边界也是防 hack 的一部分</text>
+      <text x="406" y="290">沙箱与训练集群只靠 HTTP 相连，可放在可抢占的独立机器池</text>
+    </g>
+  </svg>
+  </div>
+  <figcaption><b>图 3</b>　coding-agent 样例里一条样本的数据流。GPU 节点只做两件事：生成 token、记录 token；读代码、跑命令、跑测试全在 CPU 侧的沙箱里。这就是路线图里 “环境外置” 共识的具体形态。</figcaption>
+</figure>
+<p>沙箱在 slime 里是一个很小的协议，任何后端只要实现四个方法就能接入：</p>
+<div class="src">
+  <div class="src-head"><span>slime/agent/sandbox.py · Sandbox 协议</span><a href="https://github.com/THUDM/slime/blob/main/slime/agent/sandbox.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">class Sandbox(Protocol):
+    async def __aenter__(self) -> Sandbox: ...            # 启动（镜像、资源限制、生命周期）
+    async def __aexit__(self, exc_type, exc, tb) -> None: ...   # 回收
+    async def exec(self, cmd, *, user=..., check=..., timeout=...) -> ...   # 在沙箱里跑命令
+    async def write_file(self, sandbox_path, content_or_host_path, *, user="root") -> None: ...
+    async def read_file(self, sandbox_path, *, user="root") -> str: ...
+
+# 使用：async with create_sandbox(image) as sb: ...
+# 内置实现：sunabako（默认）、E2B；可重试的 RPC、done-marker 等待、agent 用户创建都在这个文件里</code></pre>
+</div>
+<p>环境作为基建带来三条新的运维约束：<strong>镜像管理</strong>（每个任务一个镜像，全量数据集的镜像可能占大量磁盘）、<strong>资源隔离</strong>（cgroup 内存池；RSS 监控不能强制总量上限）、<strong>产物留存</strong>（CLI 轨迹、命令、评测输出先落盘再清理沙箱，这是 debug 的唯一依据）。</p>
+</section>
+
+<section class="chap" id="s9">
+<h3><span class="no">§9</span>协议适配：token 进、token 出</h3>
+<p>单轮 RL 里 rollout 函数直接调 SGLang 的 <code>/generate</code>。Agentic 里真正发请求的是 agent 框架（Claude Code、Codex、OpenAI Agents SDK 风格的 client），它们只认 Messages / Chat Completions / Responses 协议。于是 serving 边界上多了一层 adapter，它的合同是 “消息历史进，采样 token 出”：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>adapter 要做的事</th><th>为什么单轮不需要</th></tr></thead>
+<tbody>
+<tr><td>用服务模型的 chat template 渲染消息历史、工具 schema，生成 <code>input_ids</code></td><td>单轮的 prompt 在数据集里已经渲染好</td></tr>
+<tr><td>无状态请求：每一轮客户端都回传完整历史（Responses 协议 <code>store=false</code>）</td><td>单轮只有一个请求</td></tr>
+<tr><td>前缀复用：历史未改动时复用原 prompt / 输出 token，只渲染新后缀</td><td>没有 “上一轮” 可复用</td></tr>
+<tr><td>解析工具调用（tool parser）、思考段（reasoning parser），再按协议格式回给客户端</td><td>单轮的输出直接给验证器</td></tr>
+<tr><td>并行工具结果按 <code>tool_use_id</code> 对齐到调用顺序</td><td>没有工具</td></tr>
+<tr><td>给请求带 <code>X-SMG-Routing-Key = session_id</code>，让 router 把同一会话送到同一引擎</td><td>单轮的 G 条样本本来就共享 prompt 前缀</td></tr>
+<tr><td>把每轮的 prompt_ids、output_ids、log q、replay 元数据记成 <code>TurnRecord</code></td><td>单轮一次 <code>meta_info</code> 就够</td></tr>
+</tbody></table></div>
+<p>对 serving 的影响是实实在在的：每一轮都是一个带完整历史的新请求，没有前缀缓存时 prefill 开销随 turn 数平方增长。所以上一篇推理引擎那一块的三个选项在 agentic 里从 “可选” 变成 “默认考虑”：<strong>会话亲和路由</strong>让 radix cache 命中、<strong>PD 分离</strong>让长 prompt 的 prefill 不拖慢 decode、<strong>HiCache</strong> 让被换出的前缀还能从主机内存回来。slime 的 agent 文档直接写了 “多轮或 agentic RL 通常建议评估 PD 分离”。</p>
+<div class="box impl">
+  <span class="box-label">对回上一篇的六块积木</span>
+  <p><strong>推理引擎</strong>：多模型 serving（judge、tool-side model）、PD、HiCache、EAGLE（长 decode 受益最大，但目标模型每轮在变）。<strong>训推一致</strong>：adapter 会把 top-p nucleus、SC head、R3 路由逐 turn 带回来，R3 快照按 turn 分段保存（提示部分的路由也会不同）。<strong>精度</strong>：不变。<strong>模型</strong>：parser 标志必须匹配服务模型（<code>qwen3_coder</code> 工具解析、<code>qwen3</code> 思考解析）。</p>
+</div>
+</section>
+
+<section class="chap" id="s10">
+<h3><span class="no">§10</span>长尾、异步与并发预算</h3>
+<p>一条 agentic 样本的墙钟时间里，GPU 只在 decode 那一小段在工作：沙箱启动、工具执行、评测都在 CPU 侧。这改变了上一篇 §6 的全部算术：</p>
+<ul>
+  <li><strong>同卡同步不再可行。</strong>一轮的 $t_R$ 是分钟级，而且由最慢那条决定；同卡时训练卡在生成相要空等整个墙钟。</li>
+  <li><strong>并发必须按墙钟算。</strong>要让引擎吃饱，在途样本数不是 “引擎并发上限”，而是引擎并发上限除以 “一条样本里 GPU 真正忙碌的时间占比”。</li>
+  <li><strong>长尾决定调度粒度。</strong>路线图记录的三派（partial rollout、全流式异步、窗口 FIFO）和样本级调度，本质上都是在回答 “不等最慢的，又不让分布漂向最快的”。</li>
+</ul>
+<div class="lab" id="lab-wall">
+  <div class="lab-head"><span class="lab-title">实验 C · 一条 agentic 样本的墙钟时间都去了哪里</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="controls">
+      <div class="ctl"><label for="wl-k">turn 数 K <output id="wl-ko"></output></label><input type="range" id="wl-k" min="1" max="60" step="1" value="20"></div>
+      <div class="ctl"><label for="wl-tok">每 turn 生成 token 数 <output id="wl-toko"></output></label><input type="range" id="wl-tok" min="50" max="4000" step="50" value="600"></div>
+      <div class="ctl"><label for="wl-dec">单请求 decode 速度（token/s） <output id="wl-deco"></output></label><input type="range" id="wl-dec" min="10" max="200" step="5" value="60"></div>
+      <div class="ctl"><label for="wl-tool">每 turn 工具执行时间（s） <output id="wl-toolo"></output></label><input type="range" id="wl-tool" min="0" max="30" step="0.5" value="4"></div>
+      <div class="ctl"><label for="wl-boot">沙箱启动（s） <output id="wl-booto"></output></label><input type="range" id="wl-boot" min="0" max="120" step="5" value="30"></div>
+      <div class="ctl"><label for="wl-eval">评测（s） <output id="wl-evalo"></output></label><input type="range" id="wl-eval" min="0" max="300" step="10" value="90"></div>
+      <div class="ctl"><label for="wl-cap">引擎并发容量（同时 decode 的请求数） <output id="wl-capo"></output></label><input type="range" id="wl-cap" min="16" max="1024" step="16" value="128"></div>
+    </div>
+    <div class="plot-scroll"><svg id="wl-svg" viewBox="0 0 620 120" role="img" aria-label="一条样本的墙钟时间分解条"></svg></div>
+    <div class="readout" id="wl-out"></div>
+    <p class="lab-note">prefill 时间按 “每 turn 重新 prefill 整段历史、有前缀缓存时只算新增部分” 的理想情况忽略不计。把工具时间拖到 0、评测拖到 0，就回到单轮 RL 的形态：GPU 忙碌占比接近 1，需要的在途样本数等于引擎容量。</p>
+  </div>
+</div>
+<p>路线图里的数字和这个模型是一致的：StepFun 的 search agent 约 5% 样本占约 80% 生成成本，改成 fully async 后效率约提升 10 倍；MiMo 的 25 个数据源平均 token 数相差约 90 倍，活跃时长相差约 66 倍。slime 的 fully async worker 维持固定数量的在途轨迹，权重更新前暂停接收、把 ABORTED 的组退回 buffer，正是为这种分布设计的；straw 则把生成进程铺到每个有 CPU 的 Ray 节点，组槽位 $K=\lfloor CE/G\rfloor$。</p>
+<p>长尾还带来一个单轮里不明显的偏差：<strong>谁先完成谁先进 batch</strong>。短轨迹（很快放弃的、任务简单的）会主导早期 batch。路线图记录的缓解办法是按数据集限制并发、丢弃过早返回的短样本，让 batch 的长度分布平滑过渡到稳态。</p>
+</section>
+
+<section class="chap" id="s11">
+<h3><span class="no">§11</span>数据面与状态面的膨胀</h3>
+<p>上一篇的四个平面在 agentic 里各自变重，数据面和状态面尤其明显：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>平面</th><th>单轮</th><th>Agentic 多出来的</th><th>slime 的处理</th></tr></thead>
+<tbody>
+<tr><td><span class="c-dat">数据面</span></td><td>一条 Sample：tokens、mask、log q、reward</td><td>一次运行 → 多个片段；每个片段带自己的 top-p / SC / R3 元数据；观测可能很长</td><td>fan-out 返回 <code>list[Sample]</code>，共享 <code>rollout_id</code>；replay 字段按片段拼接，R3 按 turn 分段；大张量走磁盘引用与 straw typed tensor</td></tr>
+<tr><td><span class="c-sta">状态面</span></td><td>KV cache、partial 前缀</td><td>沙箱里的文件系统与进程、工具会话、agent 的内部计划；partial 续写时这些外部副作用<strong>不能自动恢复</strong></td><td>partial rollout 只保存 tokens 与 sampler metadata；文档明确 “保存工具调用的文本不代表外部副作用可以恢复”；沙箱产物落盘</td></tr>
+<tr><td><span class="c-ctl">控制面</span></td><td>轮次、版本号</td><td>每条样本的多级预算与超时；沙箱启动并发；按样本而非按 batch 的调度；FAILED / ABORTED / TRUNCATED 的分流</td><td>rollout 守卫时间；fully async worker 的在途池；<code>Sample.Status</code> 四态</td></tr>
+<tr><td><span class="c-wgt">权重面</span></td><td>每轮同步一次</td><td>不变，但同步窗口里在途的分钟级运行会跨版本；adapter 要在暂停期间拒绝或排队新请求</td><td>权重更新前 <code>pause_rollout_admission</code>，在途请求收到 abort 后以 ABORTED 回 buffer</td></tr>
+</tbody></table></div>
+<p>状态面里最容易被忽略的一条是 <strong>checkpoint 的边界</strong>：训练 checkpoint 可以保存队列、partial 前缀、dataset 游标，但沙箱里跑到一半的 agent 不在其中。恢复之后，被切断的轨迹要么从头跑（浪费），要么续写时沙箱状态已经不是原来的（分布不一致）。coding 样例的做法是把整条 rollout 当成原子单位：要么在守卫时间内完成，要么标记失败。</p>
+</section>
+
+<section class="chap" id="s12">
+<h3><span class="no">§12</span>serving 拓扑与可观测</h3>
+<p>最后两块积木。<strong>serving 拓扑</strong>上，agentic 训练往往同时需要：被训练的 actor、冻结的 judge 或 reward 模型、可能还有工具侧模型（检索的 embedding、子 agent 用的小模型）。slime 用 <code>--sglang-config</code> 的多模型定义把它们放在各自的 router 后面，只有 <code>update_weights: true</code> 的模型接收权重同步，自定义生成函数用 <code>get_model_url(args, name, endpoint)</code> 访问。</p>
+<p><strong>可观测</strong>上，单轮 RL 看 reward 曲线和 log-prob 差异就够；agentic 要多看几层：</p>
+<ul>
+  <li><strong>先看轨迹本身。</strong>slime 文档的排查顺序是 “先看生成文本，再看 reward”。coding 样例的 <code>check_rollout</code> 在不启动训练器的情况下跑完整的生成 + 评测，保存 token、mask、log-prob 和每个任务的结果。</li>
+  <li><strong>按状态分流统计。</strong>COMPLETED / TRUNCATED / ABORTED / FAILED 的比例，比平均 reward 更早暴露环境问题。</li>
+  <li><strong>trace 到 span 级。</strong><code>trace_span(sample, "reward_model")</code>、生成与工具调用各自的耗时，用于判断长尾来自模型、工具还是评测。</li>
+  <li><strong>serving 指标。</strong>队列长度、prefix cache 命中、PD 的 KV 传输，这些在多轮下直接决定吞吐。</li>
+  <li><strong>训练指标照旧。</strong><code>train_rollout_logprob_abs_diff</code>、<code>tis_clipfrac</code>、staleness；多了一个 “每条 rollout 的片段数” 和 “被 mask 的 token 占比”。</li>
+</ul>
+<div class="box recap">
+  <span class="box-label">第三部分 Recap</span>
+  <ol>
+    <li>环境是第七块积木：有生命周期、资源限制和产物，用一个四方法的协议接入，放在 GPU 池之外。</li>
+    <li>协议适配层把 “消息历史” 和 “采样 token” 对上，是训练正确性的前提；它也让会话亲和、PD、前缀缓存从可选变成默认考虑。</li>
+    <li>墙钟时间由 CPU 侧决定，GPU 忙碌占比可能很低；并发按墙钟算，调度按样本做，同步训练基本退出。</li>
+    <li>数据面膨胀成多片段与逐 turn 元数据；状态面多出不可恢复的外部副作用；控制面多出多级预算与四态分流。</li>
+    <li>多模型 serving 与按状态、按 span 的观测是 agentic 训练能否被 debug 的基础。</li>
+  </ol>
+</div>
+</section>
+
+<section class="chap" id="s13">
+<h3><span class="no">§13</span>名词表</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>名词</th><th>含义</th><th>在 slime 里</th></tr></thead>
+<tbody>
+<tr><td>turn</td><td>模型一次连续生成的 token 序列，以工具调用或最终回答结束</td><td>一次 SGLang <code>/generate</code>；adapter 记为 <code>TurnRecord</code></td></tr>
+<tr><td>observation / 观测</td><td>环境对一个 turn 的响应，进入上下文</td><td><code>append_response_tokens(trainable=False)</code>，loss_mask 0</td></tr>
+<tr><td>trajectory / episode</td><td>从任务到最终回答的全部 turn 与观测</td><td>一次 <code>custom_generate</code> 调用，返回一个或多个 Sample</td></tr>
+<tr><td>scaffold / harness</td><td>驱动模型的 agent 程序：工具集、循环、compact 策略</td><td><code>slime.agent.harness</code>（Claude Code / Codex）、search-r1 的手写循环</td></tr>
+<tr><td>adapter</td><td>把 agent 协议翻译成 token 级模型调用的中间层</td><td><code>AnthropicAdapter</code>、<code>OpenAIAdapter</code>、<code>ResponsesAdapter</code></td></tr>
+<tr><td>TITO（token in, token out）</td><td>以 token id 为模型边界，不从文本重分词</td><td>adapter 复用 prompt / 输出 token，只渲染新后缀</td></tr>
+<tr><td>loss mask</td><td>标记哪些 token 参与梯度</td><td><code>Sample.loss_mask</code>；<code>remove_sample</code> 全部置零</td></tr>
+<tr><td>segment / fan-out</td><td>一次运行拆出的多个训练片段</td><td><code>list[Sample]</code> 共享 <code>rollout_id</code>；<code>subagent</code> / <code>wipe</code> / <code>final</code></td></tr>
+<tr><td>drift：CLEAN / REALIGN / FORK</td><td>新一轮 prompt 与已持有 token 的偏差及处理方式</td><td><code>TrajectoryManager</code>；R3 快照必须 FORK</td></tr>
+<tr><td>compaction / compact</td><td>上下文接近上限时把历史压缩成摘要</td><td>coding 样例在 70% 触发；产生新片段，摘要为 mask 0 上下文</td></tr>
+<tr><td>subagent</td><td>主 agent 派出的子运行，有自己的上下文</td><td>独立片段，共享奖励与 <code>rollout_id</code></td></tr>
+<tr><td>sandbox / 沙箱</td><td>隔离的执行环境：镜像、资源限制、生命周期</td><td><code>Sandbox</code> 协议；sunabako、E2B</td></tr>
+<tr><td>grader / evaluator</td><td>在干净环境里对产物打分的组件</td><td>coding 样例 <code>swe.py</code>；<code>eval_cmd</code> 在 metadata</td></tr>
+<tr><td>outcome / process reward</td><td>只看最终结果的奖励 / 对中间步骤的奖励</td><td><code>custom_rm</code>；turn 级信号需自定义</td></tr>
+<tr><td>rubric / GRM</td><td>按评分标准由 judge 模型打分；生成式奖励模型</td><td>多模型 serving 下的冻结模型</td></tr>
+<tr><td>reward hacking</td><td>agent 用非预期方式满足评测</td><td>干净沙箱评测、隐藏测试、权限分离、奖励置零</td></tr>
+<tr><td>staleness</td><td>样本生成时的权重版本落后当前的步数，按最旧 token 算</td><td><code>staleness/mean</code>、<code>staleness/max</code></td></tr>
+<tr><td>partial rollout</td><td>同步边界上保存未完成前缀、更新后续写</td><td><code>--partial-rollout</code>；外部副作用不随之恢复</td></tr>
+<tr><td>session affinity / 会话亲和</td><td>同一会话的请求固定到同一引擎以复用前缀缓存</td><td><code>--router-policy consistent_hashing</code>，<code>X-SMG-Routing-Key</code></td></tr>
+<tr><td>Sample.Status 四态</td><td>COMPLETED / TRUNCATED / ABORTED / FAILED</td><td>ABORTED 回 buffer；FAILED 可恢复、保留部分输出</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="chap" id="s14">
+<h3><span class="no">§14</span>全篇 Recap 与启发思考</h3>
+<div class="box recap">
+  <span class="box-label">一页回顾</span>
+  <ol>
+    <li><strong>数学没变，求和范围变了。</strong>轨迹概率里环境项不依赖 $\theta$，策略梯度只跑策略 token；loss mask 是这条推导的工程名字。</li>
+    <li><strong>算法层的五个差分</strong>：token 来源（TITO、drift 处理）、advantage 粒度（轨迹级会以 $1-p_2$ 的概率错怪正确动作）、奖励来源（干净沙箱、噪声分流）、off-policy 新来源（跨版本、历史重写、重分词）、预算与分支（fan-out 按 rollout_id 归一）。</li>
+    <li><strong>Infra 层的差分</strong>：环境成为第七块积木；adapter 成为 serving 边界；墙钟由 CPU 侧决定，并发按墙钟算、调度按样本做；数据面与状态面膨胀；多模型 serving 与分状态观测成为必需。</li>
+    <li><strong>贯穿两层的一句话</strong>：agentic RL 改变的是 “谁产生了每个 token” 和 “拿到奖励要多久”。前者决定算法，后者决定 infra。</li>
+  </ol>
+</div>
+<div class="box think">
+  <span class="box-label">启发思考</span>
+  <ul>
+    <li><strong>观测该不该有梯度？</strong>如果观测来自另一个也在训练的模型（子 agent、judge），$\nabla\log P_{\rm env}$ 就不再是零。多 agent 联合训练时，谁的 token 进谁的梯度？</li>
+    <li><strong>信用分配的状态匹配在 POMDP 下怎么做？</strong>两条轨迹的上下文相同不代表环境状态相同（文件系统可能已被改动）。按上下文分组会把不同状态混在一起，偏差有多大？</li>
+    <li><strong>评测沙箱也是环境的一部分。</strong>评测 flaky 时，同一份 diff 两次得到不同 reward。这应当被当成噪声剔除，还是当成需要 agent 学会规避的真实不确定性？</li>
+    <li><strong>并发预算与 staleness 的耦合。</strong>实验 C 说 GPU 忙碌占比低就要更多在途样本，上一篇实验 E 说在途样本多 staleness 就高。agentic 任务是否天然处于 “吞吐与 on-policy 不可兼得” 的区域？</li>
+    <li><strong>compact 应该是动作吗？</strong>如果让模型自己决定何时压缩、压缩成什么，它就成了策略的一部分，需要奖励；如果由 harness 决定，它就是环境的一部分，需要 mask。两种选择分别把什么交给了谁？</li>
+  </ul>
+</div>
+<p class="muted" style="font-size:14px">来源说明：slime 侧内容来自 <code>slime/agent</code>、<code>examples/coding_agent_rl</code>、<code>examples/search-r1</code>、<code>examples/multi_agent</code>、<code>docs/zh/get_started/agent.md</code> 与 <code>customization.md</code>（main @ 05e3b01）；各团队数字转述自 Agentic RL infra 路线图；实验 B 与 C 的数值为示意模型。</p>
+</section>
+
+<section class="chap" id="refs">
+<h3><span class="no">参考</span>资料</h3>
+<ol class="refs">
+  <li>slime：<a href="https://thudm.github.io/slime/zh/get_started/agent.html" target="_blank" rel="noopener">Agentic RL 训练路线图</a>、<a href="https://thudm.github.io/slime/zh/get_started/customization.html" target="_blank" rel="noopener">自定义指南</a>、<a href="https://github.com/THUDM/slime/tree/main/examples/coding_agent_rl" target="_blank" rel="noopener">examples/coding_agent_rl</a>、<a href="https://github.com/THUDM/slime/tree/main/examples/search-r1" target="_blank" rel="noopener">examples/search-r1</a>、<a href="https://github.com/THUDM/slime/tree/main/examples/multi_agent" target="_blank" rel="noopener">examples/multi_agent</a>、<a href="https://github.com/THUDM/slime/blob/main/slime/agent/trajectory.py" target="_blank" rel="noopener">slime/agent/trajectory.py</a></li>
+  <li>weiziyang. <a href="https://weiziyang.wiki/posts/post-training-rl/agentic-rl-infra-technical-roadmap-overview" target="_blank" rel="noopener">Agentic RL Infra 技术路线图综述</a></li>
+  <li>Jin et al. <a href="https://arxiv.org/abs/2503.09516" target="_blank" rel="noopener">Search-R1</a>（多轮检索 RL，loss mask 观测 token）；Feng et al. <a href="https://arxiv.org/abs/2505.10978" target="_blank" rel="noopener">GiGPO</a>（按状态分组的 step 级信用分配）</li>
+  <li>Jimenez et al. <a href="https://arxiv.org/abs/2310.06770" target="_blank" rel="noopener">SWE-bench</a>；<a href="https://huggingface.co/datasets/XiaomiMiMo/MiMo-V2.6-RL-oss" target="_blank" rel="noopener">MiMo-V2.6-RL-oss 数据集</a></li>
+  <li>sunabako 沙箱（slime 配套项目）；<a href="https://e2b.dev" target="_blank" rel="noopener">E2B</a></li>
+  <li>前两篇：<a href="https://claude.ai/artifact/8ZCArhWB3FHYs2KrD8tFBi" target="_blank" rel="noopener">LLM 强化学习与训推一致性</a>、<a href="https://claude.ai/artifact/G6VjvmvrXzTh31ByJ3ftkv" target="_blank" rel="noopener">RL Infra 结构与流水线</a></li>
+</ol>
+</section>
+
+<footer>
+  依据 slime main @ 05e3b01（2026-10-12）的 agent 库、样例与文档整理；共性问题与各团队数字转述自 weiziyang 的 Agentic RL Infra 路线图。实验中的概率、耗时均为示意参数。
+</footer>
+</main>
+</div>
+
+<script>
+window.MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$']],
+    packages: {'[+]': ['html']},
+    macros: { E: '\\mathbb{E}', sg: '\\operatorname{sg}', clip: '\\operatorname{clip}' }
+  },
+  svg: { fontCache: 'global', mtextInheritFont: true },
+  options: { enableMenu: false }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg-full.js" async></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  try { if (window.hljs) window.hljs.highlightAll(); } catch (e) {}
+
+  var NS = 'http://www.w3.org/2000/svg';
+  function $(id) { return document.getElementById(id); }
+  function el(tag, attrs, text) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function seg(id, cb) {
+    var box = $(id); if (!box) return;
+    var btns = box.querySelectorAll('button');
+    btns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        btns.forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+        cb(b.getAttribute('data-v'));
+      });
+    });
+  }
+  function span(cls, text) { return '<span class="' + cls + '">' + text + '</span>'; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  /* ---------------- 实验 A：轨迹解剖 ---------------- */
+  (function () {
+    var strip = $('an-strip'); if (!strip) return;
+    var view = 'src';
+    var base = [
+      { k: 'tpl', lb: 'system+工具schema', n: 420 },
+      { k: 'tpl', lb: 'user 任务', n: 180 },
+      { k: 'pol', lb: 'a₁ think+Read', n: 260 },
+      { k: 'env', lb: 'o₁ 文件内容', n: 1900 },
+      { k: 'pol', lb: 'a₂ think+Grep', n: 140 },
+      { k: 'env', lb: 'o₂ grep 结果', n: 650 },
+      { k: 'pol', lb: 'a₃ think+Edit', n: 520 },
+      { k: 'env', lb: 'o₃ 编辑确认', n: 40 },
+      { k: 'pol', lb: 'a₄ Bash 跑测试', n: 90 },
+      { k: 'env', lb: 'o₄ 测试输出', n: 1200 },
+      { k: 'pol', lb: 'a₅ 最终说明', n: 210 }
+    ];
+    function draw() {
+      var compact = $('an-compact').checked;
+      var segs = base.slice();
+      var segments = [[]];
+      if (compact) {
+        // 第 3 轮（a₃）前 compact：前两轮归片段 1；片段 2 以摘要开头
+        segments = [segs.slice(0, 6), [{ k: 'tpl', lb: 'system+工具schema', n: 420 }, { k: 'env', lb: '摘要（重写的历史）', n: 380 }].concat(segs.slice(6))];
+      } else segments = [segs];
+      clear(strip);
+      var pol = 0, all = 0, logq = 0;
+      segments.forEach(function (sg, si) {
+        if (segments.length > 1) {
+          var h = document.createElement('div'); h.style.cssText = 'flex-basis:100%;font-size:12px;color:var(--muted);margin-top:' + (si ? '8px' : '0');
+          h.textContent = '片段 ' + (si + 1) + '（rollout_id 相同，reward 相同）'; strip.appendChild(h);
+        }
+        sg.forEach(function (s) {
+          var d = document.createElement('div');
+          var m = s.k === 'pol' ? 1 : 0;
+          d.className = 'tseg ' + s.k;
+          var isTpl = s.k === 'tpl';
+          if (view === 'mask') d.innerHTML = '<span class="lab">' + esc(s.lb) + '</span><span class="' + (m ? 'm1' : 'm0') + '">mask ' + m + ' × ' + s.n + '</span>';
+          else if (view === 'logq') d.innerHTML = '<span class="lab">' + esc(s.lb) + '</span><span class="' + (m ? 'm1' : 'm0') + '">' + (m ? 'log q ✓' : (isTpl ? 'prompt，无' : 'log q = 0 占位')) + '</span>';
+          else d.innerHTML = '<span class="lab">' + esc(s.lb) + '</span><span>' + s.n + ' tok</span>';
+          if (view !== 'src' && !m) d.classList.add('off');
+          strip.appendChild(d);
+          all += s.n; if (m) { pol += s.n; logq += s.n; }
+        });
+      });
+      $('an-out').innerHTML =
+        '总 token ' + all + '   ' + span('pt', '策略生成（参与梯度）' + pol + '，占 ' + (100 * pol / all).toFixed(0) + '%') + '   ' + span('q', '环境 / 模板 ' + (all - pol)) + '\n' +
+        '带 log q 的 token = ' + logq + '（只有策略生成的才有真实采样概率）' + (compact ? '\n' + span('acc', 'compact 产生了第 2 个片段：摘要以 loss_mask=0 进入，a₃ 之后的 turn 在新上下文下训练；片段 1 的 a₁、a₂ 保留原 prompt 与 log q') : '');
+    }
+    seg('an-view', function (v) { view = v; draw(); });
+    $('an-compact').addEventListener('change', draw);
+    draw();
+  })();
+
+  /* ---------------- 实验 B：信用分配 ---------------- */
+  (function () {
+    var svg = $('cr-svg'); if (!svg) return;
+    function rng(seed) { var s = seed >>> 0; return function () { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; }; }
+    function draw() {
+      var p1 = +$('cr-p1').value, p2 = +$('cr-p2').value, G = +$('cr-g').value;
+      $('cr-p1o').textContent = p1.toFixed(2); $('cr-p2o').textContent = p2.toFixed(2); $('cr-go').textContent = String(G);
+      var r = rng(4242), trials = 2000, traj = [], turn = [];
+      for (var t = 0; t < trials; t++) {
+        var c1 = [], R = [];
+        for (var i = 0; i < G; i++) { var ok1 = r() < p1; c1.push(ok1); R.push(ok1 && r() < p2 ? 1 : 0); }
+        var mean = R.reduce(function (a, b) { return a + b; }, 0) / G;
+        var sd = Math.sqrt(R.reduce(function (a, b) { return a + (b - mean) * (b - mean); }, 0) / (G - 1));
+        var n1 = c1.filter(Boolean).length; if (!n1) continue;
+        var v1 = 0; for (i = 0; i < G; i++) if (c1[i]) v1 += R[i]; v1 /= n1;       // 组内对 “第 1 轮做对” 这一状态的价值估计
+        for (i = 0; i < G; i++) if (c1[i]) {
+          traj.push(sd > 0 ? (R[i] - mean) / (sd + 1e-6) : 0);
+          turn.push(sd > 0 ? (v1 - mean) / (sd + 1e-6) : 0);
+        }
+      }
+      function hist(arr, bins, lo, hi) { var h = new Array(bins).fill(0); arr.forEach(function (v) { var b = Math.floor((v - lo) / (hi - lo) * bins); if (b < 0) b = 0; if (b >= bins) b = bins - 1; h[b]++; }); return h; }
+      var lo = -2.5, hi = 3.5, bins = 24, hT = hist(traj, bins, lo, hi), hS = hist(turn, bins, lo, hi);
+      clear(svg);
+      var panels = [[hT, traj, '轨迹级 GRPO 广播', 'svg-bad', 20], [hS, turn, 'turn 级：V̂(s₁ 做对) 作 baseline', 'svg-acc', 320]];
+      panels.forEach(function (p) {
+        var h = p[0], arr = p[1], x0 = p[4], w = 280, y0 = 150, peak = Math.max.apply(null, h.concat([1])), bw = w / bins;
+        svg.appendChild(el('text', { x: x0, y: 18, 'font-size': 12, 'font-weight': 700, 'class': 'svg-fg' }, p[2]));
+        var neg = arr.filter(function (v) { return v < 0; }).length / (arr.length || 1);
+        var mean = arr.reduce(function (a, b) { return a + b; }, 0) / (arr.length || 1);
+        svg.appendChild(el('text', { x: x0, y: 36, 'font-size': 11, 'class': 'svg-muted' }, '负值占 ' + (100 * neg).toFixed(0) + '%，均值 ' + mean.toFixed(2)));
+        for (var b = 0; b < bins; b++) {
+          var hh = h[b] / peak * 100, xx = x0 + b * bw;
+          var v = lo + (b + 0.5) * (hi - lo) / bins;
+          svg.appendChild(el('rect', { x: xx + 1, y: y0 - hh, width: Math.max(bw - 2, 1), height: hh, 'class': v < 0 ? 'svg-bad' : p[3], opacity: v < 0 ? 0.9 : 0.85 }));
+        }
+        var zx = x0 + (0 - lo) / (hi - lo) * w;
+        svg.appendChild(el('line', { x1: x0, y1: y0, x2: x0 + w, y2: y0, stroke: 'currentColor' }));
+        svg.appendChild(el('line', { x1: zx, y1: 40, x2: zx, y2: y0, 'class': 'st-muted', 'stroke-dasharray': '3 3' }));
+        [-2, -1, 0, 1, 2, 3].forEach(function (tk) { var tx = x0 + (tk - lo) / (hi - lo) * w; svg.appendChild(el('text', { x: tx, y: y0 + 14, 'text-anchor': 'middle', 'font-size': 10.5, 'class': 'svg-muted' }, String(tk))); });
+        svg.appendChild(el('text', { x: x0 + w, y: y0 + 30, 'text-anchor': 'end', 'font-size': 11, 'class': 'svg-fg' }, '第 1 轮正确动作拿到的 A'));
+      });
+      var negT = traj.filter(function (v) { return v < 0; }).length / (traj.length || 1);
+      $('cr-out').innerHTML =
+        '理论：第 1 轮做对却被整条惩罚的概率 = 1 − p₂ = ' + (1 - p2).toFixed(2) + '；模拟中轨迹级 A &lt; 0 的比例 = ' + span('bad', (100 * negT).toFixed(0) + '%') + '\n' +
+        'turn 级信用 = V(s₁ 做对) − E[R] = p₂ − p₁p₂ = ' + (p2 - p1 * p2).toFixed(3) + '（恒非负）；组内估计时只有 V̂ 的采样噪声，没有 “第 2 轮运气” 这一项\n' +
+        '代价：turn 级需要能识别 “相同状态”（这里是作弊地知道第 1 轮对错）；真实 POMDP 里只能用上下文近似。';
+    }
+    ['cr-p1', 'cr-p2', 'cr-g'].forEach(function (id) { $(id).addEventListener('input', draw); });
+    draw();
+  })();
+
+  /* ---------------- 实验 C：墙钟时间分解 ---------------- */
+  (function () {
+    var svg = $('wl-svg'); if (!svg) return;
+    function draw() {
+      var K = +$('wl-k').value, tok = +$('wl-tok').value, dec = +$('wl-dec').value, tool = +$('wl-tool').value, boot = +$('wl-boot').value, ev = +$('wl-eval').value, cap = +$('wl-cap').value;
+      $('wl-ko').textContent = String(K); $('wl-toko').textContent = String(tok); $('wl-deco').textContent = String(dec); $('wl-toolo').textContent = tool.toFixed(1); $('wl-booto').textContent = String(boot); $('wl-evalo').textContent = String(ev); $('wl-capo').textContent = String(cap);
+      var tDec = K * tok / dec, tTool = K * tool, total = boot + tDec + tTool + ev;
+      var parts = [['沙箱启动', boot, 'svg-sunk'], ['decode（GPU）', tDec, 'svg-pt'], ['工具执行', tTool, 'svg-sta'], ['评测', ev, 'svg-wgt']];
+      clear(svg);
+      var x0 = 20, w = 580, x = x0;
+      parts.forEach(function (p) {
+        var ww = p[1] / total * w;
+        svg.appendChild(el('rect', { x: x, y: 30, width: Math.max(ww, 0), height: 36, 'class': p[2], stroke: 'currentColor', 'stroke-width': 0.4 }));
+        if (ww > 44) svg.appendChild(el('text', { x: x + ww / 2, y: 53, 'text-anchor': 'middle', 'font-size': 11, 'class': 'svg-fg' }, p[0] + ' ' + (100 * p[1] / total).toFixed(0) + '%'));
+        x += ww;
+      });
+      svg.appendChild(el('text', { x: x0, y: 18, 'font-size': 12, 'class': 'svg-fg' }, '一条样本的墙钟时间 ' + total.toFixed(0) + ' s，其中 GPU 在 decode 的只有 ' + tDec.toFixed(0) + ' s'));
+      var lx = x0; [['svg-sunk', '沙箱启动'], ['svg-pt', 'decode'], ['svg-sta', '工具'], ['svg-wgt', '评测']].forEach(function (it) {
+        svg.appendChild(el('rect', { x: lx, y: 84, width: 12, height: 12, rx: 2, 'class': it[0] })); svg.appendChild(el('text', { x: lx + 17, y: 94, 'font-size': 11.5, 'class': 'svg-fg' }, it[1])); lx += 110;
+      });
+      var busy = tDec / total, need = Math.ceil(cap / Math.max(busy, 1e-6));
+      $('wl-out').innerHTML =
+        'GPU 忙碌占比 = decode / 总墙钟 = ' + span('acc', (100 * busy).toFixed(1) + '%') + '\n' +
+        '要让引擎的 ' + cap + ' 个并发槽位一直有活干，平均需要 ' + span('acc', need + ' 条在途样本') + '（≈ 容量 / 忙碌占比）\n' +
+        '每条样本 ' + (K * tok).toLocaleString() + ' 个生成 token；同步训练时一轮至少等 ' + total.toFixed(0) + ' s，还要加上最慢样本的长尾\n' +
+        (busy < 0.3 ? span('bad', '忙碌占比很低：同卡布局下训练卡会在生成相空等大部分时间，这就是分离 + 环境外置成为默认的原因') : '忙碌占比较高：接近单轮 RL 的形态');
+    }
+    ['wl-k', 'wl-tok', 'wl-dec', 'wl-tool', 'wl-boot', 'wl-eval', 'wl-cap'].forEach(function (id) { $(id).addEventListener('input', draw); });
+    draw();
+  })();
+
+  /* ---------------- 目录高亮 ---------------- */
+  (function () {
+    var links = document.querySelectorAll('nav.toc a');
+    if (!links.length || !('IntersectionObserver' in window)) return;
+    var map = {};
+    links.forEach(function (a) { map[a.getAttribute('href').slice(1)] = a; });
+    var current = null;
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting && map[e.target.id]) {
+          if (current) current.classList.remove('active');
+          current = map[e.target.id]; current.classList.add('active');
+        }
+      });
+    }, { rootMargin: '-20% 0px -70% 0px' });
+    Object.keys(map).forEach(function (id) { var t = document.getElementById(id); if (t) io.observe(t); });
+  })();
+})();
+</script>

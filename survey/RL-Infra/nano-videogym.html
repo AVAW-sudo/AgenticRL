@@ -1,0 +1,1623 @@
+<title>nano-videogym 设计</title>
+<meta name="description" content="Agentic RL 的环境与沙箱详解：环境接口、隔离技术谱系、沙箱生命周期；从单机 toy 到万级并发的工程跨度（DSec、KwaiEnv、GLM-5、MiniMax、Poolside、MiMo）；SWE、终端、浏览器、GUI、安全、具身等场景的环境形态；agent 攻击环境、噪声、grader、harness 等问题与主流做法">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700;900&display=swap">
+<style>
+/* Layout: 左侧粘性目录 + 约 780px 正文栏；图、交互实验、源码块都在正文栏内，窄屏退化为单栏。环境四件套各有固定配色：任务 / 数据集 = 紫，沙箱 = 琥珀，脚手架 / harness = 蓝，评测器 / grader = 绿 */
+:root{
+  --bg:#F4F6F8; --panel:#FFFFFF; --sunk:#EBEFF3; --fg:#161A21; --muted:#5A6371; --faint:#8A93A0; --rule:#D9DEE5;
+  --accent:#0B7A69; --accent-soft:#DDF0EB;
+  /* 三种策略的固定配色：q = SGLang 行为策略，p0 = 冻结训练策略，pθ = 当前可训练策略 */
+  --q:#B26A00; --q-soft:#FAEBD3;
+  --p0:#7044B5; --p0-soft:#ECE4F8;
+  --pt:#1C5DC0; --pt-soft:#E0EAF9;
+  --ctl:#7044B5; --ctl-soft:#ECE4F8; --dat:#1C5DC0; --dat-soft:#E0EAF9; --sta:#B26A00; --sta-soft:#FAEBD3; --wgt:#2E7A48; --wgt-soft:#DFF0E4;
+  --good:#2E7A48; --warn:#A16300; --bad:#B53C27;
+  --code-bg:#EDF0F4; --code-fg:#1F2430;
+  --hl-key:#8B2FA8; --hl-str:#2E7A48; --hl-num:#A15C00; --hl-com:#7A8494; --hl-fn:#1C5DC0; --hl-built:#0B7A69;
+  --font-display:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong",serif;
+  --font-body:"Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono","SFMono-Regular",Menlo,Consolas,monospace;
+  --radius:10px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0F1318; --panel:#161B22; --sunk:#1C222B; --fg:#E5E9EF; --muted:#9BA4B2; --faint:#6E7785; --rule:#2B323D;
+    --accent:#3CC4AE; --accent-soft:#12302B;
+    --q:#F0A93C; --q-soft:#3A2A12; --p0:#B79AF2; --p0-soft:#2A2140; --pt:#71A6F6; --pt-soft:#15284A;
+    --ctl:#B79AF2; --ctl-soft:#2A2140; --dat:#71A6F6; --dat-soft:#15284A; --sta:#F0A93C; --sta-soft:#3A2A12; --wgt:#5DBB7E; --wgt-soft:#15301F;
+    --good:#5DBB7E; --warn:#E5A93E; --bad:#F07A63;
+    --code-bg:#1A2029; --code-fg:#D9DEE6;
+    --hl-key:#D49BEA; --hl-str:#8FD19E; --hl-num:#F2B866; --hl-com:#7D8796; --hl-fn:#86B4F8; --hl-built:#5ED3BF;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0F1318; --panel:#161B22; --sunk:#1C222B; --fg:#E5E9EF; --muted:#9BA4B2; --faint:#6E7785; --rule:#2B323D;
+  --accent:#3CC4AE; --accent-soft:#12302B;
+  --q:#F0A93C; --q-soft:#3A2A12; --p0:#B79AF2; --p0-soft:#2A2140; --pt:#71A6F6; --pt-soft:#15284A;
+  --ctl:#B79AF2; --ctl-soft:#2A2140; --dat:#71A6F6; --dat-soft:#15284A; --sta:#F0A93C; --sta-soft:#3A2A12; --wgt:#5DBB7E; --wgt-soft:#15301F;
+  --good:#5DBB7E; --warn:#E5A93E; --bad:#F07A63;
+  --code-bg:#1A2029; --code-fg:#D9DEE6;
+  --hl-key:#D49BEA; --hl-str:#8FD19E; --hl-num:#F2B866; --hl-com:#7D8796; --hl-fn:#86B4F8; --hl-built:#5ED3BF;
+  color-scheme:dark;
+}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:16.5px;line-height:1.85;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+
+.wrap{display:grid;grid-template-columns:minmax(0,1fr);max-width:1160px;margin:0 auto;padding-inline:20px;padding-block:0 96px;gap:0}
+@media (min-width:1100px){.wrap{grid-template-columns:232px minmax(0,780px);column-gap:60px;justify-content:center}}
+main{min-width:0}
+
+/* ---------- 目录 ---------- */
+nav.toc{display:none}
+@media (min-width:1100px){
+  nav.toc{display:block;position:sticky;top:calc(env(safe-area-inset-top,0px) + 28px);align-self:start;max-height:calc(100vh - 56px);overflow:auto;padding-block:36px 24px;font-size:13.5px;line-height:1.55;scrollbar-width:thin}
+}
+nav.toc .toc-title{font-family:var(--font-display);font-weight:700;font-size:15px;margin:0 0 12px}
+nav.toc ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+nav.toc .toc-part{margin-top:14px;font-size:11.5px;letter-spacing:.12em;color:var(--faint);text-transform:uppercase}
+nav.toc a{display:block;color:var(--muted);text-decoration:none;padding:4px 10px;border-left:2px solid transparent;border-radius:0 6px 6px 0}
+nav.toc a:hover{color:var(--fg);background:var(--sunk)}
+nav.toc a.active{color:var(--fg);border-left-color:var(--accent);background:var(--accent-soft)}
+details.toc-mobile{margin:0 0 28px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel);padding:10px 16px}
+details.toc-mobile summary{cursor:pointer;font-weight:600}
+details.toc-mobile ol{margin:8px 0 4px;padding-left:20px;font-size:14.5px;line-height:1.7}
+@media (min-width:1100px){details.toc-mobile{display:none}}
+
+/* ---------- 标题与排版 ---------- */
+header.hero{padding-block:56px 28px}
+.eyebrow{font-size:12.5px;letter-spacing:.14em;color:var(--accent);font-weight:600;text-transform:uppercase;margin:0 0 14px}
+h1{font-family:var(--font-display);font-weight:900;font-size:clamp(30px,5.2vw,46px);line-height:1.22;letter-spacing:-.005em;margin:0 0 18px;text-wrap:balance}
+.lede{font-size:18px;color:var(--muted);max-width:40em;margin:0 0 22px}
+.meta{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--faint);font-family:var(--font-mono)}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:28px 0 0}
+.legend .pol-card{border-radius:var(--radius);padding:12px 14px;border:1px solid var(--rule);background:var(--panel);font-size:14px;line-height:1.6;min-width:0}
+.legend .pol-card b{font-family:var(--font-mono);font-size:16px;display:block;margin-bottom:2px}
+.pol-card.q{border-top:3px solid var(--q)} .pol-card.q b{color:var(--q)}
+.pol-card.p0{border-top:3px solid var(--p0)} .pol-card.p0 b{color:var(--p0)}
+.pol-card.pt{border-top:3px solid var(--pt)} .pol-card.pt b{color:var(--pt)}
+.pol-card.ctl{border-top:3px solid var(--ctl)} .pol-card.ctl b{color:var(--ctl)}
+.pol-card.dat{border-top:3px solid var(--dat)} .pol-card.dat b{color:var(--dat)}
+.pol-card.sta{border-top:3px solid var(--sta)} .pol-card.sta b{color:var(--sta)}
+.pol-card.wgt{border-top:3px solid var(--wgt)} .pol-card.wgt b{color:var(--wgt)}
+.c-ctl{color:var(--ctl);font-weight:600} .c-dat{color:var(--dat);font-weight:600} .c-sta{color:var(--sta);font-weight:600} .c-wgt{color:var(--wgt);font-weight:600}
+.svg-ctl{fill:var(--ctl)} .svg-dat{fill:var(--dat)} .svg-sta{fill:var(--sta)} .svg-wgt{fill:var(--wgt)}
+.svg-ctls{fill:var(--ctl-soft)} .svg-dats{fill:var(--dat-soft)} .svg-stas{fill:var(--sta-soft)} .svg-wgts{fill:var(--wgt-soft)}
+.st-ctl{stroke:var(--ctl)} .st-dat{stroke:var(--dat)} .st-sta{stroke:var(--sta)} .st-wgt{stroke:var(--wgt)}
+.tok{display:inline-block;padding:1px 6px;border-radius:4px;font-family:var(--font-mono);font-size:12px;line-height:1.5;margin:1px 0}
+.tok.pol{background:var(--pt-soft);color:var(--pt)} .tok.env{background:var(--sta-soft);color:var(--sta)} .tok.tpl{background:var(--sunk);color:var(--muted)} .tok.rew{background:var(--wgt-soft);color:var(--wgt)}
+.anat{display:flex;flex-wrap:wrap;gap:6px;align-items:center;line-height:1.3}
+.anat .tseg{display:inline-flex;align-items:stretch;border-radius:6px;overflow:hidden;border:1px solid var(--rule);font-family:var(--font-mono);font-size:11.5px;white-space:nowrap}
+.anat .tseg span{padding:3px 7px;display:inline-block}
+.anat .tseg .lab{background:var(--sunk);color:var(--muted)}
+.anat .tseg.pol .lab{background:var(--pt-soft);color:var(--pt)} .anat .tseg.env .lab{background:var(--sta-soft);color:var(--sta)} .anat .tseg.tpl .lab{background:var(--sunk);color:var(--muted)}
+.anat .tseg .m1{color:var(--good);font-weight:600} .anat .tseg .m0{color:var(--faint)}
+.anat .tseg.off{opacity:.45}
+.ladder{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:20px 0}
+.ladder .rung{border:1px solid var(--rule);border-radius:var(--radius);padding:12px 14px;background:var(--panel);min-width:0}
+.ladder .rung b{display:block;font-family:var(--font-mono);font-size:13px;color:var(--accent);margin-bottom:4px}
+.ladder .rung p{margin:0;font-size:13.5px;line-height:1.6;color:var(--muted)}
+.ladder .rung p strong{color:var(--fg)}
+.case{border:1px solid var(--rule);border-left:4px solid var(--sta);border-radius:var(--radius);padding:14px 18px 6px;margin:22px 0;background:var(--panel)}
+.case .box-label{font-size:12px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;color:var(--sta);display:block;margin-bottom:6px}
+.step-tag{display:inline-block;font-family:var(--font-mono);font-size:11.5px;letter-spacing:.06em;padding:1px 8px;border-radius:999px;border:1px solid var(--rule);color:var(--muted);vertical-align:middle}
+.cmd b{font-weight:600}
+.cmd .k1{color:var(--hl-key)} .cmd .k2{color:var(--hl-fn)} .cmd .k3{color:var(--hl-str)} .cmd .k4{color:var(--hl-num)} .cmd .k5{color:var(--hl-built)} .cmd .k6{color:var(--hl-com)}
+.pipeline{display:grid;gap:0;margin:22px 0;border:1px solid var(--rule);border-radius:var(--radius);overflow:hidden;background:var(--panel)}
+.pipeline .stage{display:grid;grid-template-columns:52px minmax(0,1fr);gap:12px;padding:14px 16px;border-bottom:1px solid var(--rule)}
+.pipeline .stage:last-child{border-bottom:0}
+.pipeline .stage .num{font-family:var(--font-mono);font-weight:600;color:var(--accent);font-size:13px;padding-top:3px}
+.pipeline .stage h5{margin:0 0 4px;font-size:15.5px;font-weight:700}
+.pipeline .stage p{margin:0;font-size:14.5px;color:var(--muted)}
+.pipeline .stage code{font-size:.85em}
+
+.part-head{margin:84px 0 8px;padding-top:26px;border-top:2px solid var(--fg)}
+.part-head .part-no{font-size:12.5px;letter-spacing:.16em;color:var(--muted);font-weight:600;text-transform:uppercase}
+.part-head h2{font-family:var(--font-display);font-weight:900;font-size:clamp(26px,4vw,34px);line-height:1.3;margin:6px 0 8px;text-wrap:balance}
+.part-head p{color:var(--muted);margin:0}
+
+section.chap{margin-top:56px}
+h3{font-family:var(--font-display);font-weight:700;font-size:clamp(21px,3vw,25px);line-height:1.4;margin:0 0 14px;text-wrap:balance;display:flex;gap:12px;align-items:baseline}
+h3 .no{font-family:var(--font-mono);font-size:.62em;color:var(--accent);font-weight:600;flex:none}
+h4{font-size:17px;font-weight:700;margin:30px 0 8px;text-wrap:balance}
+p{margin:0 0 16px}
+main ul,main ol{padding-left:1.4em;margin:0 0 16px}
+main li{margin:4px 0}
+strong{font-weight:700}
+.muted{color:var(--muted)}
+hr.soft{border:0;border-top:1px dashed var(--rule);margin:32px 0}
+
+code{font-family:var(--font-mono);font-size:.88em;background:var(--code-bg);color:var(--code-fg);padding:.1em .38em;border-radius:5px;word-break:break-word}
+.c-q{color:var(--q);font-weight:600} .c-p0{color:var(--p0);font-weight:600} .c-pt{color:var(--pt);font-weight:600}
+mjx-container .cq{color:var(--q)} mjx-container .cz{color:var(--p0)} mjx-container .ct{color:var(--pt)}
+mjx-container[display="true"]{overflow-x:auto;overflow-y:hidden;max-width:100%;padding-block:4px;margin:14px 0 !important}
+mjx-container{color:inherit;position:relative}
+mjx-assistive-mml{max-width:100% !important;right:0 !important}
+.wrap{overflow-x:clip}
+
+/* ---------- 信息块 ---------- */
+.box{border-radius:var(--radius);padding:16px 18px 6px;margin:22px 0;border:1px solid var(--rule);background:var(--panel)}
+.box > .box-label{font-size:12px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;margin:0 0 6px;display:block}
+.box.clarify{border-left:4px solid var(--accent)} .box.clarify > .box-label{color:var(--accent)}
+.box.recap{background:var(--accent-soft);border-color:transparent} .box.recap > .box-label{color:var(--accent)}
+.box.think{border-style:dashed} .box.think > .box-label{color:var(--p0)}
+.box.warn{border-left:4px solid var(--warn)} .box.warn > .box-label{color:var(--warn)}
+.box.impl{border-left:4px solid var(--pt)} .box.impl > .box-label{color:var(--pt)}
+.box ol,.box ul{margin-bottom:12px}
+
+/* ---------- 图 ---------- */
+figure{margin:26px 0;padding:0}
+figure .fig-body{background:var(--panel);border:1px solid var(--rule);border-radius:var(--radius);padding:16px;overflow-x:auto}
+.fig-body > svg{display:block;width:100%;height:auto;color:var(--fg)}
+.fig-body > svg text{font-family:var(--font-body)}
+.fig-body > svg .mono{font-family:var(--font-mono)}
+@media (max-width:640px){.fig-body > svg{min-width:620px}}
+figcaption{font-size:14px;color:var(--muted);margin-top:10px;line-height:1.7}
+figcaption b{color:var(--fg)}
+.svg-fg{fill:var(--fg)} .svg-muted{fill:var(--muted)} .svg-faint{fill:var(--faint)}
+.svg-panel{fill:var(--panel)} .svg-sunk{fill:var(--sunk)} .svg-rule{stroke:var(--rule)}
+.svg-q{fill:var(--q)} .svg-p0{fill:var(--p0)} .svg-pt{fill:var(--pt)} .svg-acc{fill:var(--accent)}
+.svg-qs{fill:var(--q-soft)} .svg-p0s{fill:var(--p0-soft)} .svg-pts{fill:var(--pt-soft)} .svg-accs{fill:var(--accent-soft)}
+.st-q{stroke:var(--q)} .st-p0{stroke:var(--p0)} .st-pt{stroke:var(--pt)} .st-acc{stroke:var(--accent)} .st-fg{stroke:var(--fg)} .st-muted{stroke:var(--muted)} .st-rule{stroke:var(--rule)} .st-bad{stroke:var(--bad)}
+.svg-bad{fill:var(--bad)} .svg-good{fill:var(--good)}
+
+/* ---------- 表格 ---------- */
+.table-wrap{overflow-x:auto;margin:20px 0;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:14.5px;line-height:1.6}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule)}
+th{font-weight:700;background:var(--sunk);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td code{white-space:nowrap}
+
+/* ---------- 源码 ---------- */
+.src{margin:22px 0;border:1px solid var(--rule);border-radius:var(--radius);overflow:hidden;background:var(--code-bg)}
+.src-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:8px 14px;font-family:var(--font-mono);font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--rule);background:var(--sunk)}
+.src-head a{color:var(--muted)}
+.src pre{margin:0;padding:14px 16px;overflow-x:auto;font-family:var(--font-mono);font-size:13px;line-height:1.65;color:var(--code-fg);tab-size:4}
+.src pre code{background:none;padding:0;font-size:inherit;border-radius:0;word-break:normal;white-space:pre}
+.hljs-keyword,.hljs-meta .hljs-keyword{color:var(--hl-key)}
+.hljs-string{color:var(--hl-str)}
+.hljs-number,.hljs-literal{color:var(--hl-num)}
+.hljs-comment{color:var(--hl-com);font-style:italic}
+.hljs-title,.hljs-title.function_{color:var(--hl-fn)}
+.hljs-built_in{color:var(--hl-built)}
+.hljs-params{color:inherit}
+.hljs-variable,.hljs-attr{color:var(--hl-fn)}
+
+/* ---------- 交互实验 ---------- */
+.lab{margin:26px 0;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel);overflow:hidden}
+.lab-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--rule);background:var(--sunk)}
+.lab-head .lab-title{font-weight:700;font-size:15px}
+.lab-head .lab-tag{font-size:11.5px;letter-spacing:.14em;color:var(--accent);font-weight:700;text-transform:uppercase}
+.lab-body{padding:14px 16px 16px;display:grid;gap:14px}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 18px}
+.ctl{display:grid;gap:2px;font-size:13.5px;min-width:0}
+.ctl label{display:flex;justify-content:space-between;gap:8px;color:var(--muted)}
+.ctl label output{font-family:var(--font-mono);color:var(--fg)}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.seg button{font:inherit;font-size:13px;padding:5px 12px;border:0;background:var(--panel);color:var(--muted);cursor:pointer;border-right:1px solid var(--rule)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--panel)}
+.btn{font:inherit;font-size:13px;padding:5px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--panel);color:var(--fg);cursor:pointer}
+.btn:hover{border-color:var(--accent)}
+.readout{font-family:var(--font-mono);font-size:13px;line-height:1.75;background:var(--sunk);border-radius:8px;padding:10px 12px;overflow-x:auto;white-space:pre}
+.readout .ok{color:var(--good)} .readout .bad{color:var(--bad)} .readout .q{color:var(--q)} .readout .pt{color:var(--pt)} .readout .p0{color:var(--p0)} .readout .acc{color:var(--accent)}
+.plot-scroll{overflow-x:auto;min-width:0}
+.plot-scroll > svg{display:block;width:100%;height:auto;color:var(--fg)}
+.plot-scroll > svg text{font-family:var(--font-body)}
+@media (max-width:640px){.plot-scroll > svg{min-width:540px}}
+.lab-body{min-width:0}
+.lab-note{font-size:13.5px;color:var(--muted);margin:0}
+.reward-cells{display:flex;flex-wrap:wrap;gap:6px}
+.reward-cells button{font-family:var(--font-mono);font-size:14px;width:44px;height:38px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--fg);cursor:pointer}
+.reward-cells button.on{background:var(--good);border-color:var(--good);color:var(--panel)}
+.row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.row > span.lbl{font-size:13.5px;color:var(--muted)}
+
+/* ---------- 尾部 ---------- */
+.refs{font-size:14.5px;line-height:1.75}
+.refs li{margin:6px 0}
+footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--rule);font-size:13px;color:var(--faint)}
+</style>
+
+<div class="wrap">
+<nav class="toc" aria-label="目录">
+  <p class="toc-title">目录</p>
+  <ol>
+    <li><a href="#clarify">先把问题说清楚</a></li>
+    <li class="toc-part">第一部分 · VideoGym 的算法与本质</li>
+    <li><a href="#s1">§1 问题设定：记忆之上的多轮决策</a></li>
+    <li><a href="#s2">§2 两层反馈环：GRPO 内环与 EXP3 外环</a></li>
+    <li><a href="#s3">§3 本质：训练分布本身是一个被优化的策略</a></li>
+    <li><a href="#s4">§4 奖励解剖：复合奖励能做什么、会被怎么绕</a></li>
+    <li class="toc-part">第二部分 · VideoGym 目前的实现</li>
+    <li><a href="#s5">§5 论文给出的系统</a></li>
+    <li><a href="#s6">§6 它停在哪一层：逐维诊断</a></li>
+    <li class="toc-part">第三部分 · 到 nano-videogym 要解决的问题</li>
+    <li><a href="#s7">§7 先定义 nano：目标规格</a></li>
+    <li><a href="#s8">§8 问题一：VLM 策略的训推</a></li>
+    <li><a href="#s9">§9 问题二：记忆即环境，环境即服务</a></li>
+    <li><a href="#s10">§10 问题三：异步世界里的课程控制器</a></li>
+    <li><a href="#s11">§11 问题四：辅助模型池与增广供应链</a></li>
+    <li><a href="#s12">§12 问题五：失败语义与噪声</a></li>
+    <li><a href="#s13">§13 问题六：reward hacking 面与防线</a></li>
+    <li><a href="#s14">§14 问题七：可观测性与评测</a></li>
+    <li class="toc-part">第四部分 · nano-videogym 全景与核心设计</li>
+    <li><a href="#s15">§15 全景图：五个平面</a></li>
+    <li><a href="#s16">§16 设计 1：数据契约与 Sample</a></li>
+    <li><a href="#s17">§17 设计 2：rollout 侧 harness</a></li>
+    <li><a href="#s18">§18 设计 3：课程控制器</a></li>
+    <li><a href="#s19">§19 设计 4：记忆服务</a></li>
+    <li><a href="#s20">§20 设计 5：奖励、打分与失败</a></li>
+    <li><a href="#s21">§21 部署形态与启动</a></li>
+    <li><a href="#s22">§22 实施路线：M0–M4</a></li>
+    <li class="toc-part">收尾</li>
+    <li><a href="#s23">§23 全篇 Recap 与思考</a></li>
+    <li><a href="#refs">参考资料</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="hero">
+  <p class="eyebrow">agentic RL · from paper to system</p>
+  <h1>nano-videogym：<br>把 VideoGym 从算法验证做成系统</h1>
+  <p class="lede">VideoGym 是一篇 ICLR 2027 投稿（审稿中）：给长视频 QA 的记忆增强 agent 做 RL，并用一个对抗式老虎机（EXP3）在线决定每一期训练哪种模态的问题。它的算法层是干净的，但系统层停在 “一台 8 卡机、一个 HTTP 检索服务、一个单进程课程控制器、约 2K 条 prompt”。这一篇做两件事：先把 VideoGym 的算法和本质讲透，指出论文留给实现者自己拍板的几处；再沿着前四篇建立的框架（算法 → RL infra → agentic 差异 → 环境即基建），设计一个系统级的 nano-videogym：它要解决什么问题、各问题的通用解法、全景图、核心设计、部署与实施路线。全程落在 slime 上。</p>
+  <div class="meta"><span>论文：VideoGym（ICLR 2027 审稿版，20 页 PDF）</span><span>slime main @ 05e3b01 · examples/geo3k_vlm_multi_turn · slime.data.DataSource</span></div>
+  <div class="legend" role="list" aria-label="全文固定配色">
+    <div class="pol-card ctl" role="listitem"><b>课程 / 控制面</b>EXP3 的 arm、权重、抽样分布；nano 里的课程控制器。决定 “练什么”。</div>
+    <div class="pol-card sta" role="listitem"><b>策略 / rollout</b>VideoAgent 规划器、推理引擎、GRPO 更新。决定 “怎么练”。</div>
+    <div class="pol-card dat" role="listitem"><b>记忆 / 数据</b>三种记忆索引、题库、增广库；nano 里的记忆服务。决定 “在什么上练”。</div>
+    <div class="pol-card wgt" role="listitem"><b>评测 / 辅助模型</b>选项匹配打分、TaskGenerator、Verifier、查询编码器、证据匹配。决定 “练得对不对”。</div>
+  </div>
+</header>
+
+<details class="toc-mobile">
+  <summary>目录</summary>
+  <ol>
+    <li><a href="#clarify">先把问题说清楚</a></li>
+    <li><a href="#s1">第一部分 · VideoGym 的算法与本质（§1–§4）</a></li>
+    <li><a href="#s5">第二部分 · VideoGym 目前的实现（§5–§6）</a></li>
+    <li><a href="#s7">第三部分 · 到 nano-videogym 要解决的问题（§7–§14）</a></li>
+    <li><a href="#s15">第四部分 · 全景与核心设计（§15–§22）</a></li>
+    <li><a href="#s23">收尾（§23）</a></li>
+    <li><a href="#refs">参考资料</a></li>
+  </ol>
+</details>
+
+<section class="box clarify" id="clarify">
+  <span class="box-label">先把问题说清楚</span>
+  <p>“nano-videogym” 这个词是你起的，我先说明我对它的理解，后文都按这个理解展开：</p>
+  <ol>
+    <li><strong>nano 不是 “更小的 VideoGym”，而是 “系统完整的 VideoGym”。</strong>取 nanoGPT / nanochat 的含义：每个生产组件都真实存在、没有 toy 捷径、规模适中、代码可读。论文里的实现缺的不是算法，而是服务化的环境、异步可恢复的课程控制器、独立的辅助模型池、失败语义和可观测性。</li>
+    <li><strong>这是一份设计文档，不是代码交付。</strong>我会给出接口、数据契约、关键模块的代码骨架（基于 slime 现有的 <code>geo3k_vlm_multi_turn</code> 样例和 <code>DataSource</code> 抽象）、部署形态和分阶段路线，但不会声称任何实验结果。</li>
+    <li><strong>算法层基本沿用论文。</strong>VideoAgent 的记忆与动作接口、GRPO + 复合奖励、EXP3 课程、TaskGenerator + Verifier 增广都保留；但有几处论文没有、而系统实现必须回答的问题（弱点信号的形式、每期的 arm 配额、更新的触发时机、增广与打分模型的部署位置），我会逐一指出并给出我的选择。</li>
+    <li><strong>离线索引流水线不展开。</strong>Whisper / 字幕 / ImageBind 这条 “环境生产线” 按论文配置视为既有资产，nano 只关心怎样存、怎样服务、怎样版本化。</li>
+  </ol>
+  <p>如果你心里的 nano-videogym 是另一个意思（比如 “最小可复现的训练脚本”），告诉我，第四部分可以按那个方向重写。</p>
+</section>
+
+<!-- ======================= 第一部分 ======================= -->
+<div class="part-head" id="part1">
+  <div class="part-no">第一部分</div>
+  <h2>VideoGym 的算法与本质</h2>
+  <p>先把论文的两层循环拆开，再问它到底在优化什么。</p>
+</div>
+
+<section class="chap" id="s1">
+<h3><span class="no">§1</span>问题设定：记忆之上的多轮决策</h3>
+<p>长视频 QA 的难点不是模型容量而是<strong>观测策略</strong>：一小时视频里的证据稀疏分布，单遍 “抽固定关键帧 + 压缩” 的方法在需要主动寻证（定位某个动作、跨片段追踪实体、验证时间断言）的问题上失效。VideoGym 的 agent（VideoAgent）把视频离线索引成三种记忆，让规划器按需检索：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>记忆</th><th>内容</th><th>擅长的证据类型</th><th>对应动作</th></tr></thead>
+<tbody>
+<tr><td>$\mathcal M_{\rm text}$</td><td>片段级字幕 + ASR 转写的稠密块索引</td><td>事实回忆、叙事总结、台词</td><td><code>search_text</code></td></tr>
+<tr><td>$\mathcal M_{\rm graph}$</td><td>从字幕抽取的实体 – 关系三元组，跨片段链接</td><td>多跳推理、跨片段实体追踪、“为什么 / 目的”</td><td><code>search_graph</code></td></tr>
+<tr><td>$\mathcal M_{\rm visual}$</td><td>带时间戳的帧 / 片段视觉嵌入（ImageBind）</td><td>外观验证、字幕没写的屏幕文字、细粒度定位</td><td><code>search_visual</code></td></tr>
+<tr><td>（复用 $\mathcal M_{\rm visual}$）</td><td>时间窗口内的扫描</td><td>连续事件、“22:10–22:30 发生了什么”</td><td><code>search_time_range</code></td></tr>
+</tbody></table></div>
+<p>一个训练实例是 $s=(\mathcal V,x,y,c)$：视频、问题、参考答案、主导证据类型 $c\in\mathcal C=\{\text{text},\text{graph},\text{visual},\text{time}\}$。一条轨迹是</p>
+$$\tau=(u_1,e_1,\dots,u_{T-1},e_{T-1},u_T,\hat y),\qquad u_T=\texttt{answer},\quad T\le T_{\max}=10,$$
+<p>其中 $u_t$ 是动作、$e_t$ 是检索回来的证据。规划器按 think–act–observe 循环工作：每轮产出一段 <code>&lt;think&gt;</code> 和恰好一个动作标签，观测追加进证据缓冲区。环境规则很少：重复查询被阻止（dedup guard），畸形标签触发重试或记一次 blocked，到 $T_{\max}$ 还没 <code>answer</code> 就从当前证据强制作答。</p>
+<p>用前几篇的语言，这是一个<strong>环境驱动性极弱</strong>的 agentic 任务：环境是只读的、确定性的、预先索引好的；每个 episode 的全部状态就是证据缓冲区和轮次计数。这一点会决定 nano-videogym 的很多设计（§9）——它和 SWE 沙箱几乎是两个世界。</p>
+</section>
+
+<section class="chap" id="s2">
+<h3><span class="no">§2</span>两层反馈环：GRPO 内环与 EXP3 外环</h3>
+<p>论文的训练数据有一个硬事实：按主导模态分，text 约 58%、visual 约 17%、graph 约 15%、time-range 约 10%。SFT 之后模型在 text 上 70.1%，graph 只有 44.2%，visual 46.8%。固定分布的 RL 把梯度按数据比例花，于是 text 继续涨、graph 几乎不动（RL w/o VideoGym：graph 47.0%）。简单重加权也不够，因为 graph 问题在绝对数量上就少——2K 条 prompt 里只有约 300 条，重加权只是把同一批题反复抽。</p>
+<p>VideoGym 的回答是两层循环（图 1）：</p>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 820 372" role="img" aria-label="VideoGym 的两层反馈环：内环是每条轨迹的 GRPO——规划器在记忆服务上多轮检索，选项精确匹配给出二值正确性，复合奖励进入 GRPO；外环是每个课程期的 EXP3——8 个 arm（4 种模态 × raw/aug）按分布 p 抽样，aug 时经 TaskGenerator 与 Verifier 生成新题，二值正确性按 arm 汇总后更新权重">
+    <defs><marker id="nv1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <!-- 内环 -->
+    <rect x="14" y="18" width="470" height="336" rx="12" class="svg-panel st-sta" stroke-width="1.5"/>
+    <text x="30" y="42" font-size="13" font-weight="700" class="svg-sta">内环 · 每条轨迹 · GRPO</text>
+    <rect x="34" y="62" width="150" height="58" rx="9" class="svg-stas st-sta" stroke-width="1.2"/>
+    <text x="109" y="86" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">规划器 π_θ（VLM）</text>
+    <text x="109" y="104" text-anchor="middle" font-size="11" class="svg-muted">think → 一个动作标签</text>
+    <rect x="300" y="62" width="160" height="58" rx="9" class="svg-dats st-dat" stroke-width="1.2"/>
+    <text x="380" y="86" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">记忆 M(V)</text>
+    <text x="380" y="104" text-anchor="middle" font-size="11" class="svg-muted">text · graph · visual 索引</text>
+    <path d="M184,80 H298" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv1)" fill="none"/>
+    <text x="241" y="74" text-anchor="middle" font-size="10.5" class="svg-muted">search_*(q)</text>
+    <path d="M298,104 H186" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv1)" fill="none"/>
+    <text x="241" y="118" text-anchor="middle" font-size="10.5" class="svg-muted">证据 e_t（片段 + 帧）</text>
+    <text x="34" y="236" font-size="10.5" class="svg-faint">去重阻止 · 畸形标签重试 · T_max=10 强制作答</text>
+    <!-- answer -->
+    <path d="M109,120 V168" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv1)" fill="none"/>
+    <text x="118" y="150" font-size="10.5" class="svg-muted">answer ŷ</text>
+    <rect x="34" y="170" width="150" height="50" rx="9" class="svg-wgts st-wgt" stroke-width="1.2"/>
+    <text x="109" y="191" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">选项匹配</text>
+    <text x="109" y="208" text-anchor="middle" font-size="11" class="svg-muted">ρ = 1[ŷ = y] 精确匹配</text>
+    <rect x="220" y="170" width="240" height="50" rx="9" class="svg-stas st-sta" stroke-width="1.2"/>
+    <text x="340" y="191" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">复合奖励 R(τ)</text>
+    <text x="340" y="208" text-anchor="middle" font-size="11" class="svg-muted">ρ(1 + λ_e b_evid − λ_lazy 1[T_search=0]) − λ_eff c_eff</text>
+    <path d="M184,195 H218" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv1)" fill="none"/>
+    <rect x="220" y="250" width="240" height="50" rx="9" class="svg-stas st-sta" stroke-width="1.2"/>
+    <text x="340" y="271" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">GRPO 更新（组 G=8）</text>
+    <text x="340" y="288" text-anchor="middle" font-size="11" class="svg-muted">组内标准化 R → advantage → 更新 θ</text>
+    <path d="M340,220 V248" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv1)" fill="none"/>
+    <path d="M220,275 H60 V122" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv1)" fill="none" stroke-dasharray="4 3"/>
+    <text x="120" y="268" font-size="10.5" class="svg-muted">新的 θ 用于下一批 rollout</text>
+    <text x="30" y="338" font-size="11" class="svg-faint">正确轨迹奖励落在 [0.85, 1.25]：有证据且短 ≈1.25，强制作答 ≈0.85；错误 ≈ −0.05 ~ −0.15</text>
+    <!-- 外环 -->
+    <rect x="500" y="18" width="306" height="336" rx="12" class="svg-panel st-ctl" stroke-width="1.5"/>
+    <text x="516" y="42" font-size="13" font-weight="700" class="svg-ctl">外环 · 每个课程期 · EXP3</text>
+    <g font-size="10.5">
+      <rect x="518" y="56" width="128" height="22" rx="5" class="svg-ctls st-ctl" stroke-width="1"/><text x="582" y="71" text-anchor="middle" class="svg-fg">text · raw / aug</text>
+      <rect x="658" y="56" width="128" height="22" rx="5" class="svg-ctls st-ctl" stroke-width="1"/><text x="722" y="71" text-anchor="middle" class="svg-fg">graph · raw / aug</text>
+      <rect x="518" y="84" width="128" height="22" rx="5" class="svg-ctls st-ctl" stroke-width="1"/><text x="582" y="99" text-anchor="middle" class="svg-fg">visual · raw / aug</text>
+      <rect x="658" y="84" width="128" height="22" rx="5" class="svg-ctls st-ctl" stroke-width="1"/><text x="722" y="99" text-anchor="middle" class="svg-fg">time · raw / aug</text>
+    </g>
+    <text x="653" y="126" text-anchor="middle" font-size="11" class="svg-muted">K = 8 个 arm，分布 p^(t) = (1−γ) w/Σw + γ/K</text>
+    <path d="M653,132 V150" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv1)" fill="none"/>
+    <rect x="536" y="152" width="234" height="40" rx="9" class="svg-ctls st-ctl" stroke-width="1.2"/>
+    <text x="653" y="170" text-anchor="middle" font-size="12" font-weight="700" class="svg-fg">i.i.d. 抽 B=128 个 arm，各取一道种子题</text>
+    <text x="653" y="185" text-anchor="middle" font-size="10.5" class="svg-muted">m=raw：直接用；m=aug：走下面</text>
+    <path d="M653,192 V210" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv1)" fill="none"/>
+    <rect x="536" y="212" width="110" height="44" rx="9" class="svg-wgts st-wgt" stroke-width="1.2"/>
+    <text x="591" y="230" text-anchor="middle" font-size="12" font-weight="700" class="svg-fg">TaskGenerator</text>
+    <text x="591" y="246" text-anchor="middle" font-size="10.5" class="svg-muted">按字幕 / 图谱改写更难题</text>
+    <rect x="660" y="212" width="110" height="44" rx="9" class="svg-wgts st-wgt" stroke-width="1.2"/>
+    <text x="715" y="230" text-anchor="middle" font-size="12" font-weight="700" class="svg-fg">Verifier</text>
+    <text x="715" y="246" text-anchor="middle" font-size="10.5" class="svg-muted">可答 · 不重复 · 合规</text>
+    <path d="M646,234 H658" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv1)" fill="none"/>
+    <text x="653" y="278" text-anchor="middle" font-size="10.5" class="svg-muted">拒绝 → 退回 (c, raw)，rollout 预算不变</text>
+    <rect x="536" y="292" width="234" height="44" rx="9" class="svg-ctls st-ctl" stroke-width="1.2"/>
+    <text x="653" y="310" text-anchor="middle" font-size="12" font-weight="700" class="svg-fg">更新 w_z ← w_z · exp(γ ℓ_z / (p_z K))</text>
+    <text x="653" y="326" text-anchor="middle" font-size="10.5" class="svg-muted">ℓ_z = min(1−ρ̂_z, δ)；只更新本期抽到的 arm</text>
+    <!-- 跨环箭头 -->
+    <path d="M536,172 H496 V52 H190" stroke="currentColor" stroke-width="1.4" marker-end="url(#nv1)" fill="none" class="st-ctl"/>
+    <text x="330" y="47" text-anchor="middle" font-size="10.5" class="svg-ctl">实例 s 进入 rollout（每个 prompt 展开 G=8 条）</text>
+    <path d="M109,220 V314 H536" stroke="currentColor" stroke-width="1.4" marker-end="url(#nv1)" fill="none" class="st-wgt"/>
+    <text x="320" y="326" text-anchor="middle" font-size="10.5" class="svg-wgt">每条轨迹的 ρ 按 arm 记账 → 每 BG=1,024 条更新一次</text>
+  </svg>
+  </div>
+  <figcaption><b>图 1</b>　VideoGym 的两层反馈环。内环是标准的多轮 agentic GRPO；外环把 “这一期练什么” 当成一个 8 臂对抗式老虎机问题。两环读的是不同的量：外环只看二值正确性 $\rho$（多选题的选项精确匹配），内环看复合奖励 $R(\tau)$，论文强调两者按构造解耦。</figcaption>
+</figure>
+<p><strong>内环</strong>就是前几篇讲过的多轮 agentic GRPO：每个 prompt 展开 $G=8$ 条轨迹，组内标准化奖励得到 advantage，观测 token 的 loss mask 为 0。特别的只有奖励（§4）。</p>
+<p><strong>外环</strong>把课程分配写成一个 arm 空间 $\mathcal A_{\rm gym}=\mathcal C\times\{raw, aug\}$、$K=8$ 的对抗式老虎机。每个课程期：按 $p^{(t)}$ 独立抽 $B=128$ 个 arm（期内 $p$ 不变），raw 直接从题库取题，aug 让 TaskGenerator 按同一视频的字幕和实体图改写出更难的题（四个选项 + 正确项），Verifier 过滤掉畸形、不可答、重复的候选（拒绝就退回 raw，保证 rollout 预算不变）。每道题跑 $G=8$ 条轨迹，正确性 $\rho$ 是<strong>预测选项与标准选项的精确匹配</strong>——没有 LLM judge。$BG=1{,}024$ 条轨迹收齐后，按 arm 汇总成 $\hat\rho_z^{(t)}$，做一次 EXP3 更新，只更新本期抽到的 arm：</p>
+$$\ell_z^{(t)}=\min\!\big(1-\hat\rho_z^{(t)},\,\delta\big),\qquad \tilde\ell_z^{(t)}=\ell_z^{(t)}/p_z^{(t)},\qquad w_z^{(t+1)}=w_z^{(t)}\exp\!\big(\gamma\,\tilde\ell_z^{(t)}/K\big),\qquad p_z^{(t+1)}=(1-\gamma)\frac{w_z^{(t+1)}}{\sum_{z'}w_{z'}^{(t+1)}}+\frac{\gamma}{K}.$$
+<p>$\gamma=0.1$，$\delta=0.8$；cap 作用在误差信号上、在重要性加权之前，只对本期正确率低于 20% 的 arm 生效，用来限制 “策略几乎全错” 的 arm 的权重增速。为什么选 EXP3 而不是 UCB / Thompson：arm 的奖励分布随策略更新而漂移，是非平稳的，EXP3 的遗憾界对任意奖励序列成立。论文的消融（五基准平均，所有 RL 变体都用同一复合奖励）：RL w/o 60.4 → 均匀采样 62.2 → EXP3 无增广 63.4 → 增广无 Verifier 64.3 → 完整 64.8；即老虎机 +2.6、增广 +1.4、Verifier +0.5。按模态拆，收益集中在 graph（+10.5pp）与 visual（+7.5pp），正是 SFT 最弱、EXP3 最先上调的 arm。</p>
+<div class="box impl">
+  <span class="box-label">论文定了的、和留给实现者的</span>
+  <p><strong>论文已经定了的（审稿版写得一致）</strong>：弱点信号 $\ell=\min(1-\hat\rho,\delta)$，cap 在重要性加权之前、只对正确率 &lt;20% 的 arm 生效；每期按 $p^{(t)}$ i.i.d. 抽 $B=128$ 个 arm，期内 $p$ 固定，没抽到的 arm 权重不变；$BG=1{,}024$ 条轨迹收齐触发一次更新；教师、TaskGenerator、Verifier 都是 GPT-4o；打分是选项精确匹配；一台 8×H100。nano 全部照搬，不另起炉灶。</p>
+  <p><strong>留给实现者的（论文没有、系统必须回答）</strong>：</p>
+  <ol>
+    <li><em>i.i.d. 抽样的零样本期。</em>在探索底线 $p=\gamma/K=0.0125$ 上的 arm，一期 128 次抽样一次都抽不到的概率约 $(1-0.0125)^{128}\approx 20\%$，它的权重那一期原地不动。这是 EXP3 的正常行为，但意味着弱 arm 的恢复速度有噪声。nano 保留 i.i.d. 作为默认，提供可选的每 arm 下限 $m$（默认 0）；实验 A 可以看 $m$ 的影响。</li>
+    <li><em>信号函数的形式。</em>$\min(1-\hat\rho,\delta)$ 的 cap 只把 “几乎全错” 的 arm 的信号从 1 压到 0.8，对一个因数据质量差而 “学不会” 的 arm 仍会持续倾斜。论文靠 Verifier 让这种 arm 不出现。nano 把信号做成可插拔：默认论文信号，备选 learnability $4\hat\rho(1-\hat\rho)$（§3 的实验对比两者）。</li>
+    <li><em>异步下 “期” 的定义。</em>论文的期 = 同步收齐 1,024 条。rollout 一旦异步，“期” 要改成按回报计数触发，且重要性权重要用抽样时的 $p$（§10）。</li>
+    <li><em>$\gamma$ 与步长耦合。</em>原版 EXP3 里探索率和权重更新的步长是同一个 $\gamma$，nano 把两者拆成 $\gamma$ 与 $\eta$，默认都取 0.1 以保持可复现。</li>
+  </ol>
+</div>
+</section>
+
+<section class="chap" id="s3">
+<h3><span class="no">§3</span>本质：训练分布本身是一个被优化的策略</h3>
+<p>把两层循环放到前几篇的坐标系里：</p>
+<ul>
+  <li><strong>内环优化的是 $\theta$</strong>，目标 $\E_{s\sim p}\E_{\tau\sim\pi_\theta(\cdot|s)}[R(\tau)]$，用策略梯度。</li>
+  <li><strong>外环优化的是 $p$</strong>，即 “从哪个 arm 抽 $s$”。它没有梯度可用（arm 是离散的、奖励是黑盒的），所以用老虎机：每一期观察各 arm 的正确率，往 “弱” 的方向挪预算。</li>
+</ul>
+<p>这就是 VideoGym 的本质：<strong>训练分布不再是数据集的既定属性，而是一个在线学习的对象</strong>。它和几条已有线索同源，但位置不同：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>方法</th><th>调节的量</th><th>信号</th><th>粒度</th><th>与 VideoGym 的关系</th></tr></thead>
+<tbody>
+<tr><td>DAPO 动态采样</td><td>丢掉组内全对 / 全错的 prompt</td><td>组内奖励方差</td><td>单个 prompt、事后</td><td>被动过滤；VideoGym 是事前分配。两者可叠加，但会互相干扰（§10）</td></tr>
+<tr><td>PLR / 按难度排课</td><td>从经验池里优先重放哪一关</td><td>TD 误差、regret 代理</td><td>单个任务</td><td>同属 “按学习信号重加权”；VideoGym 的 arm 更粗（模态），估计更稳</td></tr>
+<tr><td>GenEnv / 环境协同演化</td><td>生成器产出的任务难度</td><td>策略在生成任务上的通过率</td><td>生成器参数</td><td>VideoGym 的 aug arm 就是一个不学习的生成器 + 一个过滤器</td></tr>
+<tr><td>Learnability 采样</td><td>采样权重 ∝ $\hat p(1-\hat p)$</td><td>通过率方差</td><td>单个 prompt</td><td>和 VideoGym 的弱点信号不同：弱点信号会给 “学不会” 的 arm 持续加码</td></tr>
+<tr><td>VideoGym</td><td>8 个 arm 的抽样分布 $p$</td><td>封顶的 $1-\hat\rho$</td><td>arm × batch</td><td>—</td></tr>
+</tbody></table></div>
+<p>有两个值得多想一步的细节。<strong>第一，重要性加权 $\ell/p$ 是 EXP3 的无偏修正</strong>：抽得少的 arm 每条样本代表更多的权重质量，于是一个 arm 一旦被压低，只要它还弱，就会被较快拉回——这是 “每个 arm 都保持可达” 的机制来源，不只是 $\gamma/K$ 的混合项。<strong>第二，$\gamma$ 同时是探索底线和学习步长</strong>（权重更新里也带 $\gamma$）。这在原版 EXP3 里是为了遗憾界的推导方便，对系统而言是一种耦合：想让分布动得快一点就得放大探索底线。nano 里把两者分开（学习率 $\eta$ 与探索率 $\gamma$ 独立配置，EXP3.P / Exp3-IX 的做法），默认值仍取 $\eta=\gamma=0.1$ 以便复现。</p>
+<p>下面的实验用一个简化模型把这些机制放在一起看。模型里每种模态有一条学习曲线（SFT 起点 → 上限，按 “有效样本数” 饱和），raw arm 受题库大小限制（同一题反复出现时有效信息递减，题库按 2K prompt 的 58/15/17/10 切分），aug arm 没有题库限制但每条样本的效率打折。它只用来看机制，不用来预测论文的数字。</p>
+<div class="lab" id="lab-exp3">
+  <div class="lab-head"><span class="lab-title">实验 A · EXP3 课程在玩具模型上怎么动</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="row" style="gap:10px 18px">
+      <span class="lbl">弱点信号</span>
+      <div class="seg" id="ex-sig"><button type="button" data-v="weak" aria-pressed="true">min(1−ρ̂, δ)（论文）</button><button type="button" data-v="floor" aria-pressed="false">1−min(ρ̂, δ)（上限封顶变体）</button><button type="button" data-v="learn" aria-pressed="false">4ρ̂(1−ρ̂)（learnability）</button><button type="button" data-v="uniform" aria-pressed="false">均匀（对照）</button></div>
+    </div>
+    <div class="controls">
+      <div class="ctl"><label for="ex-g">γ（探索 = 步长） <output id="ex-go"></output></label><input type="range" id="ex-g" min="0.02" max="0.5" step="0.02" value="0.1"></div>
+      <div class="ctl"><label for="ex-m">每 arm 下限 m <output id="ex-mo"></output></label><input type="range" id="ex-m" min="0" max="16" step="1" value="0"></div>
+      <div class="ctl"><label for="ex-t">课程期数 <output id="ex-to"></output></label><input type="range" id="ex-t" min="10" max="100" step="5" value="40"></div>
+      <div class="ctl"><label for="ex-d">cap δ <output id="ex-do"></output></label><input type="range" id="ex-d" min="0.5" max="1" step="0.05" value="0.8"></div>
+    </div>
+    <div class="row" style="gap:8px 18px">
+      <label class="row" style="gap:6px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="ex-aug" checked> 开启 aug arm（K=8；关掉则 K=4 只有 raw）</label>
+      <label class="row" style="gap:6px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="ex-bad"> graph-aug 的 Verifier 失灵：85% 候选不可答</label>
+    </div>
+    <div class="plot-scroll"><svg id="ex-svg" viewBox="0 0 620 250" role="img" aria-label="左：各 arm 抽样概率随 batch 的轨迹；右：四种模态训练前后的正确率"></svg></div>
+    <div class="readout" id="ex-out"></div>
+    <p class="lab-note">读法：左图是 $p_z^{(t)}$，右图是每种模态的 “技能” 从 SFT 起点到训练结束的变化（评测按自然分布 58/15/17/10 加权）。默认 m=0 即论文的纯 i.i.d. 抽样。试试：① 把 m 拉到 16（相当于每 arm 固定配额 ⌊128/8⌋）——老虎机完全失效，所有曲线平成一条；② 关掉 aug——只重加权时弱模态几乎涨不动，因为题库太小；③ 勾上 Verifier 失灵——论文信号会持续给一个学不会的 arm 加码（cap 只把它的信号从 0.85 压到 0.8），learnability 信号则会撤资；④ 把 γ 调大看分布挪得多快。</p>
+  </div>
+</div>
+<p>这个玩具模型给出的定性结论和论文一致：<strong>增广提供新的信息，老虎机决定把预算花在哪</strong>；两者缺一不可，前者解决 “绝对数量不够”，后者解决 “相对比例错配”。它也暴露了弱点信号的软肋——对一个因为数据质量差而 “学不会” 的 arm，$1-\hat\rho$ 永远很大，EXP3 会持续向它倾斜。VideoGym 用 Verifier 把这类 arm 的奖励估计 “保持干净” 来避免这个问题（论文原话：Verifier 让 arm 奖励追踪真实的策略缺陷），这正是为什么在 nano 里 Verifier 的接受率必须作为一等公民被监控（§11、§14）。</p>
+</section>
+
+<section class="chap" id="s4">
+<h3><span class="no">§4</span>奖励解剖：复合奖励能做什么、会被怎么绕</h3>
+<p>内环的奖励不是二值的：</p>
+$$R(\tau)=\rho\,\big(1+\lambda_e\,b_{\rm evid}-\lambda_{\rm lazy}\,\mathbf 1[T_{\rm search}=0]\big)-\lambda_{\rm eff}\,c_{\rm eff},\qquad \lambda_e=\lambda_{\rm eff}=0.3,\ \lambda_{\rm lazy}=0.2.$$
+<p>$b_{\rm evid}\in[0,1]$ 是 “检索回来的片段里支持标准答案的比例”（与参考答案做证据匹配），只对正确轨迹计入，避免猜对也拿证据分；$c_{\rm eff}$ 是归一化轮数、强制作答、blocked 标签比例、格式重试比例的加权和（权重 0.2 / 0.4 / 0.2 / 0.2，强制作答罚最重）；lazy 项把 “不检索直接答对” 从 1 压到 0.8，不奖励背答案。于是正确轨迹落在 $[0.85,1.25]$，错误轨迹在 $-0.05\sim-0.15$。</p>
+<p>论文给复合奖励的理由是<strong>恢复组内方差</strong>：text 问题 SFT 后已有 70% 正确率，二值奖励下很多组接近全对，GRPO 的 advantage 标准差塌向零；把正确轨迹按过程质量摊开到一个 0.4 宽的区间，组内就重新有了排序。下面的实验把一个 8 人组摆出来，看两种奖励各自给出什么 advantage，以及一个最直接的绕法。</p>
+<div class="lab" id="lab-rew">
+  <div class="lab-head"><span class="lab-title">实验 B · 一个 G=8 的组：二值 vs 复合奖励的 advantage</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="controls">
+      <div class="ctl"><label for="rw-k">组内答对的条数 k <output id="rw-ko"></output></label><input type="range" id="rw-k" min="0" max="8" step="1" value="6"></div>
+      <div class="ctl"><label for="rw-b">答对者的证据命中 b_evid <output id="rw-bo"></output></label><input type="range" id="rw-b" min="0" max="1" step="0.05" value="0.6"></div>
+      <div class="ctl"><label for="rw-l">答对者中 “不检索直接答” 的条数 <output id="rw-lo"></output></label><input type="range" id="rw-l" min="0" max="8" step="1" value="2"></div>
+      <div class="ctl"><label for="rw-f">答错者中被强制作答的条数 <output id="rw-fo"></output></label><input type="range" id="rw-f" min="0" max="8" step="1" value="1"></div>
+    </div>
+    <div class="row" style="gap:8px 18px">
+      <label class="row" style="gap:6px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="rw-hack"> 懒人学会了绕：先发一次无关检索（T_search=1，b_evid=0）再直接答</label>
+    </div>
+    <div class="plot-scroll"><svg id="rw-svg" viewBox="0 0 620 230" role="img" aria-label="8 条轨迹在二值奖励与复合奖励下的 advantage 条形图"></svg></div>
+    <div class="readout" id="rw-out"></div>
+    <p class="lab-note">复合奖励按论文公式计算，$c_{\rm eff}$ 用典型值（有检索者 0.1，强制作答者 0.5）。勾上 “学会了绕” 之后，lazy 轨迹的奖励从 0.8 回到约 0.97——一次假检索就抵消了 lazy 惩罚，而 $c_{\rm eff}$ 只多扣 0.03。这就是 §13 要讨论的事：过程奖励是一个会被策略探索的表面。</p>
+  </div>
+</div>
+<p>两点结论。其一，复合奖励确实让 “全对组” 重新可学——但它学到的是<strong>过程偏好</strong>（多拿证据、少用轮次、别被强制作答），这些偏好是否等于 “更会找证据” 取决于 $b_{\rm evid}$ 的测量质量。其二，lazy 惩罚是可绕的，而且绕法是策略空间里最便宜的那条路。论文在失败模式里也承认 early-stop 仍存在。nano 的做法不是加更多项，而是把过程项的<strong>计量放到评测侧</strong>并留出审计（§13、§20）。</p>
+<div class="box think">
+  <span class="box-label">启发思考</span>
+  <p>EXP3 只消费 $\rho$，GRPO 消费 $R$。这个 “两环读不同的量” 的设计可以推广：<strong>课程层应该看的是任务层面的能力指标，策略层看的是轨迹层面的过程信号</strong>。一旦让课程层也看复合奖励，一个学会了刷 $b_{\rm evid}$ 的策略就会把课程层也带偏。在 nano 里这条原则体现为：控制器的回报接口只接受二值或经校准的正确性，过程项不进控制器。</p>
+</div>
+
+<div class="box recap">
+  <span class="box-label">第一部分 Recap</span>
+  <ol>
+    <li>VideoAgent = 三种离线记忆 + 四个检索动作 + 一个 think–act–observe 规划器，$T_{\max}=10$；环境只读、确定、状态极小。</li>
+    <li>VideoGym = 内环 GRPO（复合奖励）+ 外环 EXP3（8 臂：模态 × raw/aug）+ TaskGenerator/Verifier 增广；外环只看二值正确性。</li>
+    <li>本质是把训练分布当成被在线优化的对象：增广解决绝对稀缺，老虎机解决相对错配；弱点信号对 “学不会” 的 arm 有倾斜风险，Verifier 的干净度是前提。</li>
+    <li>论文定了信号、抽样、更新时机、模型与打分方式；留给实现者的是 i.i.d. 的零样本期、信号函数的形式、异步下 “期” 的定义、$\gamma$ 与步长的耦合，以及过程奖励的可绕性。</li>
+  </ol>
+</div>
+</section>
+
+<!-- ======================= 第二部分 ======================= -->
+<div class="part-head" id="part2">
+  <div class="part-no">第二部分</div>
+  <h2>VideoGym 目前的实现</h2>
+  <p>论文附录 A.3 / A.4 / E.1 其实把系统说得很清楚，它停在哪一层也因此很清楚。</p>
+</div>
+
+<section class="chap" id="s5">
+<h3><span class="no">§5</span>论文给出的系统</h3>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 820 342" role="img" aria-label="VideoGym 论文中的实现：离线索引流水线把每个视频处理成本地工作目录；一个 HTTP 检索服务暴露三个端点并按视频缓存 VideoAgent 实例；多轮 rollout 引擎加环境包装器调用检索服务；GRPO 训练与 rollout 同在一台 8×H100；一个单独的课程进程持有 EXP3 状态，每次 rollout 前被查询 arm，aug 时同步调用 GPT-4o 的 TaskGenerator 与 Verifier；打分是选项精确匹配">
+    <defs><marker id="nv2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <!-- 离线 -->
+    <rect x="14" y="18" width="200" height="306" rx="12" class="svg-panel st-dat" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="114" y="42" text-anchor="middle" font-size="13" font-weight="700" class="svg-dat">离线 · 一次性</text>
+    <rect x="30" y="56" width="168" height="40" rx="8" class="svg-dats st-dat" stroke-width="1"/>
+    <text x="114" y="74" text-anchor="middle" font-size="12" font-weight="700" class="svg-fg">视频语料</text>
+    <text x="114" y="89" text-anchor="middle" font-size="10.5" class="svg-muted">LLaVA-Video-178K 多选子集</text>
+    <path d="M114,96 V112" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv2)" fill="none"/>
+    <rect x="30" y="114" width="168" height="86" rx="8" class="svg-dats st-dat" stroke-width="1"/>
+    <text x="114" y="132" text-anchor="middle" font-size="12" font-weight="700" class="svg-fg">索引流水线</text>
+    <text x="114" y="149" text-anchor="middle" font-size="10.5" class="svg-muted">关键帧：均匀 + 镜头切分</text>
+    <text x="114" y="164" text-anchor="middle" font-size="10.5" class="svg-muted">Whisper ASR · Qwen3-VL 字幕</text>
+    <text x="114" y="179" text-anchor="middle" font-size="10.5" class="svg-muted">ImageBind 嵌入 · 实体 / 关系抽取</text>
+    <text x="114" y="194" text-anchor="middle" font-size="10.5" class="svg-muted">不计入训练预算</text>
+    <path d="M114,200 V216" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv2)" fill="none"/>
+    <rect x="30" y="218" width="168" height="54" rx="8" class="svg-dats st-dat" stroke-width="1"/>
+    <text x="114" y="236" text-anchor="middle" font-size="12" font-weight="700" class="svg-fg">每视频工作目录</text>
+    <text x="114" y="252" text-anchor="middle" font-size="10.5" class="svg-muted">M_text · M_graph · M_visual</text>
+    <text x="114" y="266" text-anchor="middle" font-size="10.5" class="svg-muted">本地磁盘，SFT / RL / 评测共用</text>
+    <text x="114" y="300" text-anchor="middle" font-size="10.5" class="svg-faint">教师轨迹 96K 条（SFT）</text>
+    <text x="114" y="314" text-anchor="middle" font-size="10.5" class="svg-faint">RL prompt 约 2K 条（Parquet）</text>
+    <!-- 检索服务 -->
+    <rect x="236" y="18" width="190" height="150" rx="12" class="svg-panel st-dat" stroke-width="1.5"/>
+    <text x="331" y="42" text-anchor="middle" font-size="13" font-weight="700" class="svg-dat">Search HTTP 服务</text>
+    <text x="331" y="62" text-anchor="middle" font-size="10.5" class="svg-muted">单进程 · 三个端点</text>
+    <text x="252" y="84" font-size="10.5" class="svg-fg">/qa　单次问答（评测用）</text>
+    <text x="252" y="101" font-size="10.5" class="svg-fg">/search　一步检索（RL 用）</text>
+    <text x="252" y="118" font-size="10.5" class="svg-fg">/agent　多轮并暴露中间步（教师轨迹）</text>
+    <text x="331" y="142" text-anchor="middle" font-size="10.5" class="svg-muted">每视频缓存一个 VideoAgent 实例</text>
+    <text x="331" y="156" text-anchor="middle" font-size="10.5" class="svg-muted">(video_path, query) → 工作目录</text>
+    <path d="M198,245 H226 V120 H234" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv2)" fill="none"/>
+    <!-- 训练节点 -->
+    <rect x="448" y="18" width="358" height="150" rx="12" class="svg-panel st-sta" stroke-width="1.5"/>
+    <text x="627" y="42" text-anchor="middle" font-size="13" font-weight="700" class="svg-sta">一台 8×H100-80G · rollout 与训练同机</text>
+    <rect x="464" y="58" width="160" height="92" rx="8" class="svg-stas st-sta" stroke-width="1"/>
+    <text x="544" y="76" text-anchor="middle" font-size="12" font-weight="700" class="svg-fg">多轮 rollout 引擎</text>
+    <text x="544" y="93" text-anchor="middle" font-size="10.5" class="svg-muted">环境包装器：解析动作标签</text>
+    <text x="544" y="108" text-anchor="middle" font-size="10.5" class="svg-muted">dedup guard · blocked 记录</text>
+    <text x="544" y="123" text-anchor="middle" font-size="10.5" class="svg-muted">T_max=10 强制作答</text>
+    <text x="544" y="140" text-anchor="middle" font-size="10.5" class="svg-muted">G=8 · B=128 → 1,024 条 / batch</text>
+    <rect x="640" y="58" width="150" height="92" rx="8" class="svg-stas st-sta" stroke-width="1"/>
+    <text x="715" y="76" text-anchor="middle" font-size="12" font-weight="700" class="svg-fg">GRPO 训练</text>
+    <text x="715" y="93" text-anchor="middle" font-size="10.5" class="svg-muted">Qwen3-VL-8B</text>
+    <text x="715" y="108" text-anchor="middle" font-size="10.5" class="svg-muted">复合奖励 → advantage</text>
+    <text x="715" y="123" text-anchor="middle" font-size="10.5" class="svg-muted">RL 阶段 14–15 h</text>
+    <text x="715" y="140" text-anchor="middle" font-size="10.5" class="svg-muted">0.22–0.23B token · 112–120 GPU·h</text>
+    <path d="M464,100 H428" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv2)" fill="none"/>
+    <text x="446" y="94" text-anchor="middle" font-size="9.5" class="svg-muted">HTTP</text>
+    <path d="M624,104 H638" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv2)" fill="none"/>
+    <!-- 课程进程 -->
+    <rect x="236" y="190" width="380" height="134" rx="12" class="svg-panel st-ctl" stroke-width="1.5"/>
+    <text x="426" y="214" text-anchor="middle" font-size="13" font-weight="700" class="svg-ctl">课程控制器 · 一个独立进程</text>
+    <text x="252" y="238" font-size="10.5" class="svg-fg">· 持有全部老虎机状态（w、期内正确率、计数），不落盘</text>
+    <text x="252" y="256" font-size="10.5" class="svg-fg">· 每次 rollout 前被查询 (q, mode)；aug 时同步调 TaskGen → Verifier</text>
+    <text x="252" y="274" font-size="10.5" class="svg-fg">· 每条 rollout 写回二值 ρ；每 BG=1,024 条做一次 EXP3 更新并清零统计</text>
+    <text x="252" y="292" font-size="10.5" class="svg-fg">· 与 RL 算法的接口只是 “每条 rollout 一个标量”，两边可独立替换</text>
+    <text x="252" y="312" font-size="10.5" class="svg-muted">增广调用约多 1 小时墙钟（+8 GPU·h），占 RL 阶段约 7%</text>
+    <path d="M544,150 V188" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv2)" fill="none" marker-start="url(#nv2)"/>
+    <text x="586" y="176" font-size="9.5" class="svg-muted">arm 查询 / ρ 写回</text>
+    <!-- 辅助 LLM -->
+    <rect x="636" y="190" width="170" height="134" rx="12" class="svg-panel st-wgt" stroke-width="1.5"/>
+    <text x="721" y="214" text-anchor="middle" font-size="13" font-weight="700" class="svg-wgt">辅助模型与打分</text>
+    <text x="721" y="238" text-anchor="middle" font-size="10.5" class="svg-fg">TaskGenerator（GPT-4o 改写）</text>
+    <text x="721" y="256" text-anchor="middle" font-size="10.5" class="svg-fg">Verifier（GPT-4o，接受 / 拒绝）</text>
+    <text x="721" y="274" text-anchor="middle" font-size="10.5" class="svg-fg">打分：选项精确匹配，无 judge</text>
+    <text x="721" y="296" text-anchor="middle" font-size="10.5" class="svg-muted">外部 API，在课程进程内同步调用</text>
+    <text x="721" y="312" text-anchor="middle" font-size="10.5" class="svg-muted">证据匹配算 b_evid（本地）</text>
+    <path d="M616,250 H634" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv2)" fill="none"/>
+  </svg>
+  </div>
+  <figcaption><b>图 2</b>　VideoGym 论文中的实现（按附录 A.3、A.4、B.5、C、E.1 整理）。设计上有四个值得保留的好决定：检索服务与 RL 框架解耦且训练 / 评测走同一条路径；课程控制器与 RL 算法只通过 “每条 rollout 一个标量” 耦合；增广失败退回 raw、预算不变；多选题用精确匹配打分，训练环里没有 LLM judge。</figcaption>
+</figure>
+<div class="table-wrap"><table>
+<thead><tr><th>项目</th><th>论文配置</th><th>备注</th></tr></thead>
+<tbody>
+<tr><td>策略</td><td>Qwen3-VL-8B；两阶段 SFT（Planner 2 epoch、Answer 2 epoch）→ GRPO</td><td>教师轨迹 ~96K 条，GPT-4o 教师；TaskGenerator / Verifier 也是 GPT-4o</td></tr>
+<tr><td>RL 数据</td><td>~2K prompt，字段 {video_path, ground_truth, mode, question_type, difficulty}，Parquet</td><td>模态标签由规则分类器打，不确定的 &lt;3% 丢弃</td></tr>
+<tr><td>Rollout</td><td>G=8，T_max=10，每轮 4 张关键帧面板</td><td>B=128 prompt / batch → 1,024 条轨迹</td></tr>
+<tr><td>课程</td><td>K=8，γ=0.1，δ=0.8；每期 i.i.d. 抽 128 个 arm，BG=1,024 条轨迹更新一次</td><td>图 3(b) 约 100 期；没抽到的 arm 权重不变</td></tr>
+<tr><td>硬件</td><td>一台 8×H100-80G</td><td>RL 结果为三个种子均值，五基准平均的标准差 0.5–0.6</td></tr>
+<tr><td>算力</td><td>SFT 7 h / 56 GPU·h；RL w/o 14 h / 112 GPU·h / 0.22B token；RL w/ 15 h / 120 GPU·h</td><td>离线索引不计入</td></tr>
+<tr><td>评测</td><td>五个基准，选项精确匹配，同一检索服务</td><td>train / eval 同路径是其明确设计目标</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="chap" id="s6">
+<h3><span class="no">§6</span>它停在哪一层：逐维诊断</h3>
+<p>用前四篇的坐标系逐维看。先说清楚：这不是对论文的批评——算法验证本来就该用最小系统做；这张表是 nano-videogym 的需求来源。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>维度</th><th>VideoGym 现状</th><th>规模化时会怎么坏</th><th>nano 对应</th></tr></thead>
+<tbody>
+<tr><td>策略训推</td><td>同机 colocate，一台 8 卡；VLM 的训推不一致未提及</td><td>图像预处理与视觉塔精度在 SGLang / Megatron 两侧不一致，多轮累积后 ρ 偏移；同机布局下 rollout 占满墙钟，训练卡空等</td><td>§8</td></tr>
+<tr><td>环境服务</td><td>单进程 HTTP，每视频缓存一个 VideoAgent 实例，索引在本地盘</td><td>并发上千时单进程成为瓶颈；实例缓存无上限会吃光内存；索引不能跨节点共享；查询编码器与服务耦合</td><td>§9</td></tr>
+<tr><td>课程控制器</td><td>单进程；每次 rollout 前同步 RPC；batch 末同步更新；状态不落盘；每 arm 每 batch 仅约 16 个样本</td><td>异步 rollout 下 “抽样时的 p” 与 “回报时的 p” 不同；控制器崩溃即课程归零；ρ̂ 估计噪声大；与动态采样过滤冲突</td><td>§10</td></tr>
+<tr><td>辅助模型</td><td>TaskGenerator、Verifier 是对 GPT-4o 的在线调用，在抽样的关键路径上；打分是精确匹配，无 judge</td><td>外部 API 的限流与延迟直接阻塞抽样；GPT-4o 快照一换，aug 题的分布就变；成本随规模线性涨；没有独立容量规划</td><td>§11</td></tr>
+<tr><td>失败语义</td><td>未定义：检索服务超时 / 增广 API 失败算什么</td><td>前一篇 §10 的问题原样出现——基础设施故障被当成 R=0 会系统性惩罚做对的事，并污染 arm 统计</td><td>§12</td></tr>
+<tr><td>Hack 面</td><td>lazy 惩罚、dedup guard、Verifier 误接受 &lt;2%</td><td>一次假检索绕过 lazy 惩罚；time_range 大窗口全量扫描；选项解析的宽松度（两个字母、不给字母）；字幕里的近似答案泄漏</td><td>§13</td></tr>
+<tr><td>可观测性</td><td>有 per-arm 正确率与接受率曲线</td><td>缺 FAILED 分类、解析失败率、证据命中分布、控制器健康度；无法把 “课程没动” 和 “环境在抖” 区分开</td><td>§14</td></tr>
+<tr><td>评测</td><td>与训练同服务、同打分规则</td><td>这一点是对的，nano 保留；需要加的是索引版本与增广模型版本的钉死</td><td>§14、§20</td></tr>
+</tbody></table></div>
+<p>一句话概括：VideoGym 的实现是<strong>算法正确的最小系统</strong>——每个组件都在，但都是单实例、同步、无状态持久化、无失败语义。nano-videogym 不改组件清单，改的是每个组件的形态。</p>
+<div class="box recap">
+  <span class="box-label">第二部分 Recap</span>
+  <ol>
+    <li>论文系统 = 离线索引 + 单进程检索服务 + 同机 rollout/训练 + 单进程课程 + 在线 LLM 调用；一台 8 卡机，RL 约 15 小时。</li>
+    <li>三个好决定值得保留：检索服务解耦且训练评测同路径；课程与 RL 只靠一个标量耦合；增广失败退回 raw。</li>
+    <li>八个维度的差距都属于 “形态” 而非 “组件”：服务化、异步化、持久化、失败语义、容量规划、可观测性。</li>
+  </ol>
+</div>
+</section>
+
+<!-- ======================= 第三部分 ======================= -->
+<div class="part-head" id="part3">
+  <div class="part-no">第三部分</div>
+  <h2>从 VideoGym 到 nano-videogym：要解决的问题与通用解法</h2>
+  <p>沿用路线图的写法：每个问题先说为什么会发生，再给主流做法和 nano 的选择。</p>
+</div>
+
+<section class="chap" id="s7">
+<h3><span class="no">§7</span>先定义 nano：目标规格</h3>
+<p>规模阶梯上，nano 站在 toy 与生产之间：</p>
+<div class="ladder">
+  <div class="rung"><b>toy（论文）</b><p><strong>1 节点</strong>，同机布局，单进程服务，同步课程，~1K 并发轨迹，2K prompt。验证算法。</p></div>
+  <div class="rung"><b>nano（本文）</b><p><strong>2–4 节点</strong>，训推分离 + 辅助池 + 记忆服务集群，异步可恢复课程，2–4K 在途轨迹，5–20 万视频索引。每个生产组件都真实存在。</p></div>
+  <div class="rung"><b>生产</b><p><strong>数十节点以上</strong>，多任务多模型混训，万级并发，多租户记忆服务，索引版本化发布，完整的作弊审计流水线。</p></div>
+</div>
+<div class="table-wrap"><table>
+<thead><tr><th>维度</th><th>nano 目标</th><th>为什么是这个数</th></tr></thead>
+<tbody>
+<tr><td>策略与算法</td><td>Qwen3-VL-8B；GRPO + 复合奖励；TIS 开启；EXP3 课程可插拔信号</td><td>与论文一致便于对照；TIS 是分离布局下的必需品（第一篇）</td></tr>
+<tr><td>算力</td><td>16–32 GPU：训练 8、推理 6–20、辅助池 2</td><td>8B 模型训练 8 卡足够；rollout 占大头是 agentic RL 的常态（第三篇）</td></tr>
+<tr><td>并发</td><td>在途轨迹 2,048–4,096（B=256–512 × G=8）；单步 ≤10 分钟</td><td>比论文大 2–4 倍即可暴露所有异步问题，又不需要万级平台</td></tr>
+<tr><td>记忆服务</td><td>3–8 个副本，CPU 节点 + 小 GPU 做查询编码；索引在对象存储；LRU 热缓存；按视频亲和路由</td><td>§9 的账本会说明这个规模下存储不是问题、延迟与冷加载才是</td></tr>
+<tr><td>课程</td><td>Ray actor；回报异步；状态随 rollout_id 落盘；arm 空间可配置（模态 × 模式 × 可选难度）</td><td>§10</td></tr>
+<tr><td>辅助模型</td><td>TaskGenerator + Verifier（GPT-4o API 或自托管开源模型）+ 嵌入服务（b_evid、去重）；增广库离线预生成 ≥10 倍单步需求，在线补货；多选题打分为精确匹配，LLM judge 仅为开放式题可选</td><td>§11</td></tr>
+<tr><td>可靠性</td><td>FAILED 语义明确；检索重试 + 熔断；控制器与数据源可恢复；评测钉死索引版本与增广模型版本</td><td>§12、§14</td></tr>
+<tr><td>可观测</td><td>per-arm 正确率 / p / 接受率 / FAILED 原因 / 证据命中 / 轮数分布；课程健康度看板</td><td>§14</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="chap" id="s8">
+<h3><span class="no">§8</span>问题一：VLM 策略的训推</h3>
+<p><strong>为什么会发生。</strong>VideoAgent 的规划器是视觉语言模型：第一轮带 4 张关键帧面板，<code>search_visual</code> 的观测里也带帧。于是每一轮的输入既有 token 也有像素，第一篇讲的训推不一致在这里多了一个来源——<strong>图像预处理与视觉塔</strong>。SGLang 侧用自己的 processor 切 patch，Megatron 侧重算 log prob 时用训练侧的 processor；分辨率上下限（<code>min_pixels / max_pixels</code>）、resize 插值、归一化常数任何一处不同，视觉 token 序列就不同，$\log p_\theta$ 和 $\log q$ 的差异不再是数值误差而是输入差异。</p>
+<p><strong>主流做法。</strong>① 同一个 HF processor 配置在两侧共用，并在 Sample 里保留训练侧的 <code>multimodal_train_inputs</code>（pixel_values、grid）而不是重新从图片算——slime 的 <code>geo3k_vlm_multi_turn</code> 样例正是这样做的，每轮观测经 <code>_encode_observation_for_generation</code> 同时产出推理侧的 <code>image_data</code> 与训练侧的张量，最后 <code>_merge_multimodal_train_inputs</code> 拼接；② 视觉塔用 bf16 并在两侧同一精度，权重同步时视觉塔也在同步范围内（无论是否冻结）；③ 打开 TIS 并监控 mismatch 指标，视觉 token 多的样本是重点。</p>
+<p><strong>上下文预算。</strong>一张 448×448 的帧在 Qwen3-VL 里约 256 个视觉 token。第一轮 4 帧面板约 1K，每次 <code>search_visual</code> 返回 top-k 帧再加数百，10 轮上限下一条轨迹的上下文在 6–12K token。这决定 <code>--rollout-max-context-len</code> 取 16K 即可，也决定 radix / prefix cache 的价值：同一轨迹各轮共享前缀，同一 prompt 的 8 条轨迹共享系统提示与面板，缓存命中率很高。注意图像 token 的 loss mask 为 0——它们在观测里。</p>
+<p><strong>布局。</strong>每轮解码 150–300 个 token、检索 50–100 ms，episode 墙钟由解码主导；用第三篇的忙碌占比算，同机布局下训练卡会空等大半时间。nano 选分离布局：训练 8 卡、推理若干卡，同步训练 + over-sampling 即可（episode 短、长尾轻，不需要完全异步）。</p>
+</section>
+
+<section class="chap" id="s9">
+<h3><span class="no">§9</span>问题二：记忆即环境，环境即服务</h3>
+<p><strong>为什么会发生。</strong>上一篇讲的沙箱平台解决的是 “每个 episode 一个带状态的进程” 的问题。VideoGym 的环境完全不同：<strong>没有进程、没有隔离需求、没有可写状态</strong>，环境就是一组只读索引加一个查询函数。episode 级状态（证据缓冲区、去重集合、轮次）小到可以放在 rollout 协程里。所以规模化的难点不是沙箱创建速率，而是：索引怎么存、怎么被成千上万条并发轨迹低延迟地读、怎么在训练和评测之间保持一致。</p>
+<p><strong>先算账。</strong>一小时视频按 10 s 切片约 360 段：文本嵌入（1024 维 fp16）0.7 MB，视觉嵌入 0.7 MB，字幕 / ASR 文本 0.2 MB，实体图 0.1 MB，关键帧 JPEG 360 × 100 KB ≈ 36 MB——<strong>帧图占九成以上</strong>。LLaVA-Video-178K 的视频大多在几分钟内，单视频索引约 2–5 MB，17.8 万个约 0.5–1 TB；长视频基准（LVBench 到 4 小时）单个约 150 MB。和上一篇 SWE 镜像 7.5 TB 的量级相比，<strong>存储不是问题，热加载与延迟才是</strong>。</p>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 820 300" role="img" aria-label="nano-videogym 的记忆服务：对象存储中的索引仓库按视频与版本组织；多个无状态副本各自持有 LRU 热缓存与查询编码器；路由层按 video_id 做一致性哈希亲和；课程控制器在抽样后向服务发预热提示；rollout 协程通过 HTTP 调用 search、time_range、frames 三类端点">
+    <defs><marker id="nv4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <rect x="14" y="18" width="190" height="264" rx="12" class="svg-panel st-dat" stroke-width="1.5"/>
+    <text x="109" y="42" text-anchor="middle" font-size="13" font-weight="700" class="svg-dat">索引仓库（对象存储）</text>
+    <g font-size="10.5" class="svg-fg">
+      <text x="28" y="66">index/v3/&lt;video_id&gt;/</text>
+      <text x="40" y="84">manifest.json（版本、段数、hash）</text>
+      <text x="40" y="101">text.npy · text.jsonl</text>
+      <text x="40" y="118">graph.jsonl（三元组 + 段引用）</text>
+      <text x="40" y="135">visual.npy · segments.json</text>
+      <text x="40" y="152">frames/&lt;seg&gt;.jpg</text>
+    </g>
+    <text x="109" y="182" text-anchor="middle" font-size="10.5" class="svg-muted">版本号进 Sample.metadata</text>
+    <text x="109" y="198" text-anchor="middle" font-size="10.5" class="svg-muted">重建索引 = 新版本，不覆盖</text>
+    <text x="109" y="226" text-anchor="middle" font-size="10.5" class="svg-faint">17.8 万视频 ≈ 0.5–1 TB</text>
+    <text x="109" y="242" text-anchor="middle" font-size="10.5" class="svg-faint">帧图占 90% 以上</text>
+    <!-- 副本 -->
+    <g>
+      <rect x="250" y="60" width="196" height="190" rx="10" class="svg-panel st-dat" stroke-width="1.2"/>
+      <rect x="262" y="48" width="196" height="190" rx="10" class="svg-panel st-dat" stroke-width="1.2"/>
+      <rect x="274" y="36" width="196" height="190" rx="10" class="svg-dats st-dat" stroke-width="1.4"/>
+      <text x="372" y="58" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">记忆服务副本 × N</text>
+      <text x="372" y="78" text-anchor="middle" font-size="10.5" class="svg-muted">无状态 · 可水平扩展</text>
+      <text x="286" y="100" font-size="10.5" class="svg-fg">· LRU 热缓存：已加载的视频索引</text>
+      <text x="286" y="117" font-size="10.5" class="svg-fg">· 查询编码器（文本 / ImageBind 文本塔）</text>
+      <text x="286" y="134" font-size="10.5" class="svg-fg">· 向量检索：brute-force 点积即可</text>
+      <text x="286" y="151" font-size="10.5" class="svg-fg">· 图检索：实体匹配 + 一跳扩展</text>
+      <text x="286" y="168" font-size="10.5" class="svg-fg">· 时间窗口扫描：窗口上限 + 截断</text>
+      <text x="286" y="185" font-size="10.5" class="svg-fg">· 帧图：按需读取，返回 URL 或字节</text>
+      <text x="372" y="212" text-anchor="middle" font-size="10.5" class="svg-muted">单视频索引几百段，CPU 足够</text>
+    </g>
+    <path d="M204,150 H272" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv4)" fill="none"/>
+    <text x="238" y="143" text-anchor="middle" font-size="9.5" class="svg-muted">冷加载</text>
+    <!-- 路由 -->
+    <rect x="492" y="110" width="124" height="52" rx="9" class="svg-dats st-dat" stroke-width="1.2"/>
+    <text x="554" y="131" text-anchor="middle" font-size="12" font-weight="700" class="svg-fg">路由层</text>
+    <text x="554" y="148" text-anchor="middle" font-size="10.5" class="svg-muted">hash(video_id) → 副本</text>
+    <path d="M492,136 H472" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv4)" fill="none"/>
+    <!-- rollout -->
+    <rect x="630" y="36" width="176" height="86" rx="10" class="svg-stas st-sta" stroke-width="1.2"/>
+    <text x="718" y="56" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">rollout 协程 × 千级</text>
+    <text x="718" y="74" text-anchor="middle" font-size="10.5" class="svg-muted">episode 状态在这里：</text>
+    <text x="718" y="90" text-anchor="middle" font-size="10.5" class="svg-muted">证据缓冲区 · 去重集合 · 轮次</text>
+    <text x="718" y="108" text-anchor="middle" font-size="10.5" class="svg-muted">GET /search /time_range /frames</text>
+    <path d="M630,100 H624 V128 H618" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv4)" fill="none"/>
+    <!-- controller -->
+    <rect x="630" y="176" width="176" height="70" rx="10" class="svg-ctls st-ctl" stroke-width="1.2"/>
+    <text x="718" y="196" text-anchor="middle" font-size="12.5" font-weight="700" class="svg-fg">课程控制器</text>
+    <text x="718" y="214" text-anchor="middle" font-size="10.5" class="svg-muted">抽完下一批实例就知道视频列表</text>
+    <text x="718" y="230" text-anchor="middle" font-size="10.5" class="svg-muted">POST /warm [video_ids]</text>
+    <path d="M630,206 H624 V162 H618" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv4)" fill="none" stroke-dasharray="4 3" class="st-ctl"/>
+    <text x="520" y="292" text-anchor="middle" font-size="10.5" class="svg-faint">同一 prompt 的 8 条轨迹、同一视频的多个 prompt 命中同一副本 → 冷加载一次、缓存共享</text>
+  </svg>
+  </div>
+  <figcaption><b>图 3</b>　nano-videogym 的记忆服务。它继承了论文 “检索服务独立于 RL 框架” 的决定，改变的是形态：索引进对象存储并版本化，服务变成无状态副本，按 video_id 亲和路由，课程控制器利用 “先抽样后 rollout” 的时序做预热。</figcaption>
+</figure>
+<p><strong>主流做法与 nano 的选择。</strong></p>
+<ul>
+  <li><strong>控制流用 A（框架驱动）而不是 B（环境驱动）。</strong>上一篇说 SWE 场景倾向 “环境即服务、环境自己调推理 API”，因为 harness 复杂且有状态。这里相反：harness 是十来行的 think–act 循环，状态只有一个缓冲区，放在 slime 的 <code>generate</code> 协程里最便宜，也天然拿到 token 级 loss mask 和 log prob。记忆服务只提供查询，不知道训练的存在。</li>
+  <li><strong>查询编码器属于服务，不属于 rollout。</strong><code>search_text</code> 要把查询编成向量，<code>search_visual</code> 要用 ImageBind 的文本塔。这些小模型放在服务副本里（CPU 或一块小 GPU），rollout 侧只发字符串。否则每个 rollout 进程都要加载编码器，版本也难统一。</li>
+  <li><strong>亲和路由 + LRU，不做全量驻留。</strong>在途视频数 ≈ 在途 prompt 数（几百到一千），乘以单视频几 MB，热集只有几 GB；对象存储冷加载一次、副本内共享。Poolside 把同一仓库的任务调度到同一机器共享镜像层，是同一个思路。</li>
+  <li><strong>预热来自课程控制器。</strong>控制器在 rollout 开始前就确定了下一批的 (video, question)，顺手发 <code>/warm</code>，冷加载延迟从 episode 的关键路径上消失。这是 VideoGym 的 “先抽 arm 再 rollout” 时序带来的免费午餐。</li>
+  <li><strong>版本化。</strong>索引重建（换字幕模型、换切片粒度）产生新版本目录，<code>index_version</code> 写进每条 Sample 的 metadata；评测钉死版本；论文列为局限的 “在线重索引” 在这个结构下变成一次版本发布。</li>
+</ul>
+<div class="lab" id="lab-cap">
+  <div class="lab-head"><span class="lab-title">实验 C · nano 规模的三张账单：记忆服务 · 辅助模型 · 缓存</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="controls">
+      <div class="ctl"><label for="np-c">在途轨迹数 <output id="np-co"></output></label><input type="range" id="np-c" min="256" max="16384" step="256" value="4096"></div>
+      <div class="ctl"><label for="np-t">平均轮数（含 answer） <output id="np-to"></output></label><input type="range" id="np-t" min="2" max="10" step="0.5" value="4"></div>
+      <div class="ctl"><label for="np-l">每轮解码耗时（秒） <output id="np-lo"></output></label><input type="range" id="np-l" min="2" max="30" step="1" value="8"></div>
+      <div class="ctl"><label for="np-v">已索引视频数（千） <output id="np-vo"></output></label><input type="range" id="np-v" min="2" max="500" step="2" value="100"></div>
+      <div class="ctl"><label for="np-s">单视频索引（MB） <output id="np-so"></output></label><input type="range" id="np-s" min="1" max="200" step="1" value="5"></div>
+      <div class="ctl"><label for="np-a">aug arm 占比 <output id="np-ao"></output></label><input type="range" id="np-a" min="0" max="1" step="0.05" value="0.5"></div>
+      <div class="ctl"><label for="np-q">Verifier 接受率 <output id="np-qo"></output></label><input type="range" id="np-q" min="0.2" max="1" step="0.05" value="0.7"></div>
+    </div>
+    <div class="row" style="gap:8px 18px">
+      <label class="row" style="gap:6px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="np-j"> 开放式题：启用 LLM judge（多选题为精确匹配，不需要）</label>
+    </div>
+    <div class="plot-scroll"><svg id="np-svg" viewBox="0 0 620 120" role="img" aria-label="各服务每秒请求数"></svg></div>
+    <div class="readout" id="np-out"></div>
+    <p class="lab-note">假设：G=8；检索 + 编码 100 ms / 次；多选题打分为精确匹配、零成本，LLM judge 只在勾选 “开放式题” 时计入（每条轨迹约 350 token 输入）；TaskGenerator 约 1,500 token 输入、Verifier 约 1,200 token 输入，期望调用次数 = 1 / 接受率；辅助池按 8B 级模型每卡 40K prefill token/s 粗算；帧图每次 search_visual 返回 4 张 × 120 KB。把在途轨迹拉到 16K、单视频索引拉到 150 MB（长视频基准）看看哪张账单先变色。</p>
+  </div>
+</div>
+</section>
+
+<section class="chap" id="s10">
+<h3><span class="no">§10</span>问题三：异步世界里的课程控制器</h3>
+<p><strong>为什么会发生。</strong>论文的控制器假设 rollout 是同步的：一个 batch 的 1,024 条轨迹全部结束，统一算 $\hat\rho_z$，更新一次。一旦 rollout 异步（over-sampling、动态采样、部分 rollout、甚至只是不同 prompt 完成时间差很大），有四件事会错位：</p>
+<ol>
+  <li><strong>抽样时的 $p$ 与回报时的 $p$ 不同。</strong>EXP3 的重要性权重 $\ell/p$ 必须用<em>抽样时</em>的 $p_z$，否则估计有偏。解决：抽样时把 $p_z^{\rm draw}$ 写进 Sample.metadata，回报时带回来。</li>
+  <li><strong>batch 边界消失。</strong>完全异步模式下没有 “batch 末” 这个时刻。解决：控制器按<em>回报计数</em>触发更新（每收到 $B$ 个 prompt 的回报更新一次），或按墙钟；不依赖框架的 batch 事件。</li>
+  <li><strong>统计口径被过滤污染。</strong>DAPO 式动态采样会丢掉全对 / 全错的组——而 “全对” 恰恰是 arm 正确率最高的信息。控制器必须从<strong>全部</strong>完成的组（含被过滤的）记账。slime 的 <code>--rollout-all-samples-process-path</code> 钩子收到的 <code>all_data</code> 正是包含被过滤组的全集，并且把 <code>data_source</code> 一并传入，是现成的挂点；完全异步模式不支持这个钩子，那就改由奖励函数直接向控制器 actor 回报——两种模式共用一个 <code>report()</code> 接口。</li>
+  <li><strong>状态与恢复。</strong>控制器崩了，课程归零；训练从 checkpoint 恢复而控制器没有，两者就对不上。解决：控制器状态（$w$、EMA、计数、aug 库游标）随 <code>rollout_id</code> 一起落盘。slime 的 <code>DataSource</code> 本来就有 <code>save/load(rollout_id)</code> 与 <code>state_dict</code>，把控制器做成数据源的一部分，恢复逻辑就是现成的。</li>
+</ol>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 820 250" role="img" aria-label="异步课程控制器的时序：三组轨迹在不同时刻按当时的分布抽样，完成时刻不同，回报带着抽样时的概率；控制器按回报计数触发 EXP3 更新；被动态采样过滤的组也要回报">
+    <defs><marker id="nv5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <line x1="60" y1="36" x2="790" y2="36" class="st-rule" stroke-width="1"/>
+    <text x="20" y="40" font-size="11" class="svg-muted">时间</text>
+    <rect x="60" y="50" width="730" height="44" rx="8" class="svg-ctls st-ctl" stroke-width="1"/>
+    <text x="72" y="68" font-size="11.5" font-weight="700" class="svg-ctl">课程控制器</text>
+    <g font-size="10.5" class="svg-fg">
+      <text x="150" y="68">p⁽¹⁾</text><text x="150" y="84" class="svg-muted">抽样 A、B</text>
+      <text x="350" y="68">p⁽¹⁾（未变）</text><text x="350" y="84" class="svg-muted">抽样 C</text>
+      <text x="560" y="68">收满 B 个回报 → EXP3 更新 → p⁽²⁾</text>
+      <text x="560" y="84" class="svg-muted">用的是各回报自带的 p_draw</text>
+    </g>
+    <line x1="548" y1="50" x2="548" y2="94" class="st-ctl" stroke-width="2"/>
+    <g font-size="10.5">
+      <rect x="150" y="118" width="180" height="22" rx="6" class="svg-stas st-sta" stroke-width="1"/><text x="240" y="133" text-anchor="middle" class="svg-fg">组 A：graph-aug，p_draw=0.13</text>
+      <rect x="150" y="150" width="320" height="22" rx="6" class="svg-stas st-sta" stroke-width="1"/><text x="310" y="165" text-anchor="middle" class="svg-fg">组 B：text-raw，p_draw=0.12（长：8 条里有 2 条跑满 10 轮）</text>
+      <rect x="350" y="182" width="250" height="22" rx="6" class="svg-stas st-sta" stroke-width="1"/><text x="475" y="197" text-anchor="middle" class="svg-fg">组 C：visual-raw，p_draw=0.12</text>
+    </g>
+    <path d="M330,129 V98" stroke="currentColor" stroke-width="1.2" marker-end="url(#nv5)" fill="none" class="st-wgt"/>
+    <text x="336" y="112" font-size="9.5" class="svg-wgt">A：report(arm, ρ̂=5/8, p_draw=0.13)</text>
+    <path d="M470,161 V98" stroke="currentColor" stroke-width="1.2" marker-end="url(#nv5)" fill="none" class="st-wgt"/>
+    <text x="476" y="134" font-size="9.5" class="svg-wgt">B：report(ρ̂=8/8)</text>
+    <text x="476" y="147" font-size="9.5" class="svg-bad">全对 → 动态采样会丢这组，但必须回报</text>
+    <path d="M600,193 V98" stroke="currentColor" stroke-width="1.2" marker-end="url(#nv5)" fill="none" class="st-wgt" stroke-dasharray="3 3"/>
+    <text x="606" y="176" font-size="9.5" class="svg-muted">C：用 p⁽¹⁾ 抽、在 p⁽²⁾ 之后才回报</text>
+    <text x="606" y="189" font-size="9.5" class="svg-muted">重要性权重仍用 p_draw=0.12</text>
+    <text x="60" y="236" font-size="10.5" class="svg-faint">更新由回报计数触发，不依赖框架的 batch 边界；状态随 rollout_id 落盘，和训练 checkpoint 一起恢复。</text>
+  </svg>
+  </div>
+  <figcaption><b>图 4</b>　异步化之后课程控制器需要的三条纪律：回报带抽样时概率、按计数触发更新、被过滤的组也记账。</figcaption>
+</figure>
+<p><strong>两个顺手的升级。</strong>其一，$\hat\rho_z$ 用 EMA 而不是论文的单期均值（论文每期清零统计，一个 arm 一期只有十几条 prompt 的样本，估计噪声大），nano 里 EMA 的时间常数按 “每 arm 累计回报数” 而非期数计；其二，arm 空间做成配置：默认 $\mathcal C\times\{raw,aug\}$，可选再乘难度桶（论文记录了 easy / medium / hard 但没用作 arm），层次化 arm 用 “先按模态抽、再在模态内按难度抽” 的两级 EXP3，避免 K 变大后每个 arm 的样本过少。</p>
+</section>
+
+<section class="chap" id="s11">
+<h3><span class="no">§11</span>问题四：辅助模型池与增广供应链</h3>
+<p><strong>为什么会发生。</strong>除策略以外还有三类模型在环里：TaskGenerator 和 Verifier（论文用 GPT-4o，每个 aug 抽样各一次，拒绝要重来）、查询编码器（每次检索一次）、算 $b_{\rm evid}$ 用的证据匹配（每条正确轨迹一次）。打分本身是选项精确匹配，训练环里没有 LLM judge。论文把 GPT-4o 调用放在课程进程里同步执行；在一台机器、2K 条 prompt 上这不要紧，在 nano 规模下外部 API 有限流、有成本、有快照漂移，而且 TaskGenerator 在抽样的关键路径上——抽样慢，rollout 就在等。</p>
+<p><strong>主流做法。</strong>上一篇 §11 讲的 “grader 作为服务” 在这里全部适用：独立池、独立扩缩、版本钉死。MiMo 把 12.7% 的算力给 grader 是因为它们的 grader 要跑代码；这里要跑的只有增广和嵌入，用 GPT-4o API 就没有 GPU 成本，自托管一个 8B–32B 开源模型也只要一两块卡——但接受率要重新标定，因为 Verifier 的严格程度就是 aug arm 的数据质量。</p>
+<p><strong>nano 的选择：把增广从在线调用变成供应链。</strong></p>
+<ul>
+  <li><strong>离线预生成 aug 库。</strong>TaskGenerator 只依赖字幕、实体图和种子题，不依赖当前策略，没有理由在线生成。启动前为每个模态生成 ≥10 倍单步需求的候选并过 Verifier，带 <code>(arm, seed_id, aug_id, verifier_version)</code> 入库；控制器抽 aug arm 时直接取库。库存低于水位线时后台补货。</li>
+  <li><strong>去重需要向量索引。</strong>Verifier 的 “非平凡” 检查要和整个训练库做字符串 + 嵌入相似度比对，这是一个会随库增长的索引，放在辅助池旁边而不是控制器里。</li>
+  <li><strong>接受率是一等指标。</strong>每个 arm 的 Verifier 接受率（论文：text 最高、time-range 最低）既是数据质量监控，也是 §3 那个 “学不会的 arm” 的早期信号。接受率骤降要报警。</li>
+  <li><strong>增广模型版本钉死并抽检。</strong>GPT-4o 的快照或两个 prompt 一换，aug arm 的题目分布就变了，而 arm 的正确率统计是跨期累积的。nano 的 aug 库记录 <code>aug_version</code>（模型快照 + 两个 prompt 的哈希）；每步抽 1–2% 的 aug 题用第二个模型复核 Verifier 的判断，误接受率进看板。</li>
+  <li><strong>LLM judge 只在开放式题时启用。</strong>多选题精确匹配是零成本、确定性的，这也是论文能把 judge 从环里拿掉的原因；若将来扩展到开放式问答，judge 池按上一篇 “grader 作为服务” 的方式单独起，<code>grader_version</code> 随之记录。</li>
+</ul>
+<p>实验 C 里的账单给出量级：几千在途轨迹对应每秒个位数次 TaskGenerator / Verifier 调用（启用 LLM judge 才会多出每秒几十次）——辅助池的问题从来不是吞吐，而是<strong>延迟进了谁的关键路径</strong>。预生成把 TaskGenerator 从关键路径上拿掉；打分留在轨迹结束后的异步路径上，rollout 不等它。</p>
+</section>
+
+<section class="chap" id="s12">
+<h3><span class="no">§12</span>问题五：失败语义与噪声</h3>
+<p><strong>为什么会发生。</strong>上一篇 §10 的结论在这里一字不改：与模型无关的基础设施故障应当 mask（样本不参与训练、不参与 arm 统计），模型自己造成的失败才是 $R=0$。VideoGym 没有定义这条线，因为单机上几乎没有故障。nano 里故障是日常：检索副本重启、judge 超时、aug 库取空、对象存储抖动。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>事件</th><th>性质</th><th>处理</th><th>进 arm 统计？</th></tr></thead>
+<tbody>
+<tr><td>检索请求超时 / 5xx</td><td>基础设施</td><td>指数退避重试 3 次；仍失败 → <code>Sample.status = FAILED</code>，<code>metadata.fail_reason = "memory_timeout"</code></td><td>否</td></tr>
+<tr><td>视频索引缺失 / 版本不符</td><td>数据</td><td>FAILED，<code>fail_reason = "index_missing"</code>；该 prompt 加入隔离名单并报警</td><td>否</td></tr>
+<tr><td>答案解析失败（没有选项字母 / 多个字母）</td><td>模型行为</td><td>ρ=0；计一次 <code>parse_fail</code>，进 $c_{\rm eff}$ 的 retry 项</td><td>是</td></tr>
+<tr><td>TaskGenerator / Verifier（外部 API）限流、超时或库空</td><td>基础设施</td><td>退避重试；仍失败 → 退回 (c, raw)（论文做法），记一次 <code>aug_fallback</code></td><td>按 raw 记</td></tr>
+<tr><td>畸形动作标签、重复查询</td><td>模型行为</td><td>blocked / retry 计数进 $c_{\rm eff}$；继续</td><td>是</td></tr>
+<tr><td>到 $T_{\max}$ 未作答</td><td>模型行为</td><td>强制作答，forced 标记进 $c_{\rm eff}$</td><td>是</td></tr>
+<tr><td>上下文超长</td><td>模型行为（预算）</td><td>TRUNCATED，$R$ 按错误处理</td><td>是</td></tr>
+</tbody></table></div>
+<p><strong>FAILED 之后怎么办</strong>，有两条路。<em>干净但浪费</em>：动态采样过滤器把含 FAILED 样本的组整组丢掉，由 over-sampling 补齐——slime 的 <code>remove_sample</code> 只屏蔽 loss，不改变该样本参与组内 advantage 归一化这一事实（帮助文本写得很明白），所以若只 mask 单条，组内其余 7 条的 advantage 仍被一条假 $R$ 拉偏。<em>省但要写代码</em>：自定义 advantage 函数，归一化时跳过 FAILED。nano 的 M0–M2 用前者，故障率压到 1% 以下之后再决定是否换后者。</p>
+</section>
+
+<section class="chap" id="s13">
+<h3><span class="no">§13</span>问题六：reward hacking 面与防线</h3>
+<p><strong>为什么会发生。</strong>只读环境没有 “改测试、删文件” 这类硬攻击，但奖励里每一个过程项、打分解析里每一条宽松规则、数据里每一处泄漏，都是策略会摸到的表面。论文的失败模式一节（幻觉检索、过早停止、重复检索、Verifier 误接受）已经是四个入口。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>表面</th><th>绕法</th><th>防线（结构 → 系统 → 信号）</th></tr></thead>
+<tbody>
+<tr><td>lazy 惩罚 $\mathbf 1[T_{\rm search}=0]$</td><td>先发一次无关检索再直接答（实验 B）</td><td>把 “有没有检索” 换成 “检索是否被引用”：$b_{\rm evid}$ 已经在测证据支持度，lazy 项改为 $\mathbf 1[b_{\rm evid}=0]$，并对 $b_{\rm evid}$ 的计算做抽检</td></tr>
+<tr><td><code>search_time_range</code> 窗口</td><td>一次请求整段视频，等于绕过检索直接 “看全片”</td><td>服务端窗口上限（如 ≤ 视频时长的 10%）与返回截断；超限计 blocked 进 $c_{\rm eff}$</td></tr>
+<tr><td>选项解析规则</td><td>对冲式作答：同时给出两个字母，或复述选项内容而不给字母，赌解析器宽松</td><td>解析只接受单个字母，其余一律判错并计 parse_fail；解析失败率进看板，异常上升即报警</td></tr>
+<tr><td>Verifier 误接受（&lt;2%）</td><td>不是策略的 hack，但会让 aug arm 的 $\hat\rho$ 含噪，弱点信号持续加码</td><td>cap δ；接受率与 arm 正确率联动报警；误接受样本回灌 Verifier 的 few-shot</td></tr>
+<tr><td>字幕里的近似答案</td><td>LLaVA-Video-178K 的问答本来就是由字幕生成的，$\mathcal M_{\rm text}$ 里常有近乎原文的答案，text arm 虚高</td><td>这是数据来源的泄漏，不是 bug；评测用独立基准（论文已如此）；训练时可对 text-raw 的 $b_{\rm evid}$ 做 “原文重合度” 折扣</td></tr>
+<tr><td>dedup guard</td><td>改写同义查询绕过去重</td><td>以嵌入相似度去重而非字符串；重复仍计入 $c_{\rm eff}$</td></tr>
+<tr><td>证据效用 $b_{\rm evid}$</td><td>把选项文本当查询直接搜，命中即得分</td><td>多选题场景里这本来就是合理策略；真正要防的是 $b_{\rm evid}$ 被检索片段里的选项原文刷高：匹配对象用标准答案的语义而非选项字符串，对与题干 / 选项高度重合的片段打折</td></tr>
+</tbody></table></div>
+<p>原则沿用上一篇：<strong>能用结构解决的不用检测解决</strong>。窗口上限、单字母解析、匹配对象限定是结构；抽检与联动报警是信号。</p>
+</section>
+
+<section class="chap" id="s14">
+<h3><span class="no">§14</span>问题七：可观测性与评测</h3>
+<p><strong>为什么会发生。</strong>两层循环意味着两类故障会互相伪装：课程没动可能是因为 $\gamma$ 太小，也可能是因为 arm 统计被 FAILED 污染；某个模态掉点可能是策略退化，也可能是增广模型换了快照。没有分层的指标，调试就是猜。</p>
+<div class="table-wrap"><table>
+<thead><tr><th>层</th><th>必备指标</th><th>用来回答什么</th></tr></thead>
+<tbody>
+<tr><td>课程</td><td>每 arm 的 $p_z$、$\hat\rho_z$（EMA 与原始）、回报计数、aug 库存与接受率、更新触发间隔</td><td>课程在动吗？动的方向对吗？是数据还是策略在变</td></tr>
+<tr><td>轨迹</td><td>轮数分布、$T_{\rm search}$ 分布、每种动作占比、blocked / retry / forced 比例、$b_{\rm evid}$ 分布、上下文长度</td><td>策略在学什么过程偏好；有没有出现 §13 的绕法</td></tr>
+<tr><td>环境</td><td>检索 p50 / p99、缓存命中率、冷加载次数与耗时、副本负载、窗口超限次数</td><td>环境在抖吗；亲和路由有效吗</td></tr>
+<tr><td>失败</td><td>FAILED 按原因分类计数、重试次数、aug_fallback 次数</td><td>mask 掉了多少、为什么</td></tr>
+<tr><td>一致性</td><td>mismatch 指标（含视觉 token 多的样本分桶）、Verifier 抽检一致率、解析失败率、索引 / 增广模型版本分布</td><td>训推一致吗；奖励定义漂移了吗</td></tr>
+<tr><td>评测</td><td>五个基准 + 按模态拆分；固定索引版本与打分规则；与训练同一记忆服务</td><td>涨的是不是论文说的那几个 arm</td></tr>
+</tbody></table></div>
+<p>评测协议沿用论文的 “同路径” 原则并加两个钉子：索引版本和打分规则在评测配置里写死，评测时的 FAILED 单独上报而不是算错。</p>
+<div class="box recap">
+  <span class="box-label">第三部分 Recap</span>
+  <ol>
+    <li>nano = 2–4 节点、2–4K 在途轨迹、5–20 万视频、每个生产组件真实存在。</li>
+    <li>七个问题：VLM 训推（图像预处理一致性、TIS、分离布局）；记忆即服务（存储不是问题、热加载与亲和是；控制流选框架驱动；编码器属于服务；预热来自课程）；异步课程（p_draw、按计数更新、全量记账、随 rollout_id 落盘）；辅助池（增广离线供应链、judge 版本钉死）；失败语义（基础设施 → FAILED/mask，行为 → R）；hack 面（结构优先）；可观测（课程 / 轨迹 / 环境 / 失败 / 一致性 / 评测六层）。</li>
+  </ol>
+</div>
+</section>
+
+<!-- ======================= 第四部分 ======================= -->
+<div class="part-head" id="part4">
+  <div class="part-no">第四部分</div>
+  <h2>nano-videogym 全景与核心设计</h2>
+  <p>先给全景，再逐个模块给接口与代码骨架，最后是部署和路线。</p>
+</div>
+
+<section class="chap" id="s15">
+<h3><span class="no">§15</span>全景图：五个平面</h3>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 820 452" role="img" aria-label="nano-videogym 全景：五个平面自上而下为控制面（课程控制器、配置与版本、恢复）、数据面（索引仓库、题库、增广库、记忆服务副本）、rollout 面（slime rollout 管理、generate 中的 VideoEnv harness、SGLang 推理引擎、Sample）、评测与辅助面（打分与嵌入、TaskGenerator 与 Verifier 供应链、去重索引、复合奖励函数）、训练面（Megatron actor、权重同步、checkpoint）；箭头表示实例下发、预热、检索、回报、样本与权重的流向">
+    <defs><marker id="nv6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <!-- lanes -->
+    <g font-size="11.5" font-weight="700">
+      <rect x="40" y="16" width="766" height="78" rx="10" class="svg-panel st-ctl" stroke-width="1.3"/><text x="52" y="34" class="svg-ctl">① 控制面</text>
+      <rect x="40" y="104" width="766" height="78" rx="10" class="svg-panel st-dat" stroke-width="1.3"/><text x="52" y="122" class="svg-dat">② 数据面 · 记忆即环境</text>
+      <rect x="40" y="192" width="766" height="86" rx="10" class="svg-panel st-sta" stroke-width="1.3"/><text x="52" y="210" class="svg-sta">③ rollout 面</text>
+      <rect x="40" y="288" width="766" height="78" rx="10" class="svg-panel st-wgt" stroke-width="1.3"/><text x="52" y="306" class="svg-wgt">④ 评测与辅助面</text>
+      <rect x="40" y="376" width="766" height="66" rx="10" class="svg-panel st-sta" stroke-width="1.3"/><text x="52" y="394" class="svg-sta">⑤ 训练面</text>
+    </g>
+    <!-- ① -->
+    <g font-size="10.5">
+      <rect x="120" y="40" width="220" height="46" rx="7" class="svg-ctls st-ctl" stroke-width="1"/>
+      <text x="230" y="57" text-anchor="middle" font-weight="700" class="svg-fg">课程控制器（Ray actor / DataSource）</text>
+      <text x="230" y="73" text-anchor="middle" class="svg-muted">EXP3 状态 · draw() · report() · 随 rollout_id 落盘</text>
+      <rect x="360" y="40" width="200" height="46" rx="7" class="svg-ctls st-ctl" stroke-width="1"/>
+      <text x="460" y="57" text-anchor="middle" font-weight="700" class="svg-fg">配置与版本</text>
+      <text x="460" y="73" text-anchor="middle" class="svg-muted">arm 空间 · 信号函数 · index / aug 版本</text>
+      <rect x="580" y="40" width="210" height="46" rx="7" class="svg-ctls st-ctl" stroke-width="1"/>
+      <text x="685" y="57" text-anchor="middle" font-weight="700" class="svg-fg">恢复与看板</text>
+      <text x="685" y="73" text-anchor="middle" class="svg-muted">TrainingRecovery · 课程健康度指标</text>
+    </g>
+    <!-- ② -->
+    <g font-size="10.5">
+      <rect x="120" y="128" width="150" height="46" rx="7" class="svg-dats st-dat" stroke-width="1"/>
+      <text x="195" y="145" text-anchor="middle" font-weight="700" class="svg-fg">索引仓库</text>
+      <text x="195" y="161" text-anchor="middle" class="svg-muted">对象存储 · 版本目录</text>
+      <rect x="284" y="128" width="130" height="46" rx="7" class="svg-dats st-dat" stroke-width="1"/>
+      <text x="349" y="145" text-anchor="middle" font-weight="700" class="svg-fg">题库 B_c</text>
+      <text x="349" y="161" text-anchor="middle" class="svg-muted">Parquet · 按模态分片</text>
+      <rect x="428" y="128" width="130" height="46" rx="7" class="svg-dats st-dat" stroke-width="1"/>
+      <text x="493" y="145" text-anchor="middle" font-weight="700" class="svg-fg">aug 库</text>
+      <text x="493" y="161" text-anchor="middle" class="svg-muted">预生成 · 水位补货</text>
+      <rect x="572" y="128" width="218" height="46" rx="7" class="svg-dats st-dat" stroke-width="1"/>
+      <text x="681" y="145" text-anchor="middle" font-weight="700" class="svg-fg">记忆服务副本 × N</text>
+      <text x="681" y="161" text-anchor="middle" class="svg-muted">路由亲和 · LRU · 查询编码器 · /warm</text>
+    </g>
+    <!-- ③ -->
+    <g font-size="10.5">
+      <rect x="120" y="218" width="170" height="52" rx="7" class="svg-stas st-sta" stroke-width="1"/>
+      <text x="205" y="236" text-anchor="middle" font-weight="700" class="svg-fg">slime rollout 管理</text>
+      <text x="205" y="252" text-anchor="middle" class="svg-muted">over-sampling · 动态采样过滤</text>
+      <rect x="306" y="218" width="220" height="52" rx="7" class="svg-stas st-sta" stroke-width="1"/>
+      <text x="416" y="236" text-anchor="middle" font-weight="700" class="svg-fg">generate()：VideoEnv harness</text>
+      <text x="416" y="252" text-anchor="middle" class="svg-muted">think–act 循环 · 去重 · 强制作答 · loss mask</text>
+      <rect x="542" y="218" width="130" height="52" rx="7" class="svg-stas st-sta" stroke-width="1"/>
+      <text x="607" y="236" text-anchor="middle" font-weight="700" class="svg-fg">SGLang 引擎</text>
+      <text x="607" y="252" text-anchor="middle" class="svg-muted">Qwen3-VL · 前缀缓存</text>
+      <rect x="688" y="218" width="102" height="52" rx="7" class="svg-stas st-sta" stroke-width="1"/>
+      <text x="739" y="236" text-anchor="middle" font-weight="700" class="svg-fg">Sample</text>
+      <text x="739" y="252" text-anchor="middle" class="svg-muted">tokens · mask · log q · metadata</text>
+    </g>
+    <!-- ④ -->
+    <g font-size="10.5">
+      <rect x="120" y="312" width="150" height="46" rx="7" class="svg-wgts st-wgt" stroke-width="1"/>
+      <text x="195" y="329" text-anchor="middle" font-weight="700" class="svg-fg">打分（精确匹配）</text>
+      <text x="195" y="345" text-anchor="middle" class="svg-muted">ρ ∈ {0,1} · 开放式题才用 judge</text>
+      <rect x="284" y="312" width="200" height="46" rx="7" class="svg-wgts st-wgt" stroke-width="1"/>
+      <text x="384" y="329" text-anchor="middle" font-weight="700" class="svg-fg">TaskGenerator + Verifier</text>
+      <text x="384" y="345" text-anchor="middle" class="svg-muted">离线供应链 · 接受率监控</text>
+      <rect x="498" y="312" width="130" height="46" rx="7" class="svg-wgts st-wgt" stroke-width="1"/>
+      <text x="563" y="329" text-anchor="middle" font-weight="700" class="svg-fg">去重 / 嵌入索引</text>
+      <text x="563" y="345" text-anchor="middle" class="svg-muted">b_evid 计算 · 非平凡检查</text>
+      <rect x="642" y="312" width="148" height="46" rx="7" class="svg-wgts st-wgt" stroke-width="1"/>
+      <text x="716" y="329" text-anchor="middle" font-weight="700" class="svg-fg">复合奖励函数</text>
+      <text x="716" y="345" text-anchor="middle" class="svg-muted">custom_rm · FAILED 语义</text>
+    </g>
+    <!-- ⑤ -->
+    <g font-size="10.5">
+      <rect x="120" y="400" width="240" height="34" rx="7" class="svg-stas st-sta" stroke-width="1"/>
+      <text x="240" y="421" text-anchor="middle" font-weight="700" class="svg-fg">Megatron actor：GRPO + TIS + 复合奖励归一化</text>
+      <rect x="376" y="400" width="190" height="34" rx="7" class="svg-stas st-sta" stroke-width="1"/>
+      <text x="471" y="421" text-anchor="middle" font-weight="700" class="svg-fg">权重同步（含视觉塔）</text>
+      <rect x="582" y="400" width="208" height="34" rx="7" class="svg-stas st-sta" stroke-width="1"/>
+      <text x="686" y="421" text-anchor="middle" font-weight="700" class="svg-fg">checkpoint（与控制器状态同 rollout_id）</text>
+    </g>
+    <!-- arrows -->
+    <path d="M230,86 V216" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv6)" fill="none" class="st-ctl"/>
+    <text x="236" y="110" font-size="9.5" class="svg-ctl">实例 (video, q, arm, p_draw)</text>
+    <path d="M300,86 L300,100 L681,100 L681,126" stroke="currentColor" stroke-width="1.2" marker-end="url(#nv6)" fill="none" class="st-ctl" stroke-dasharray="4 3"/>
+    <text x="492" y="98" font-size="9.5" class="svg-ctl">/warm 预热</text>
+    <path d="M620,174 L620,190 L500,190 L500,216" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv6)" fill="none" class="st-dat"/>
+    <text x="548" y="188" font-size="9.5" class="svg-dat">/search 证据</text>
+    <path d="M416,270 V310" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv6)" fill="none" class="st-wgt"/>
+    <text x="424" y="292" font-size="9.5" class="svg-wgt">ŷ、证据 → ρ、R</text>
+    <path d="M120,335 L24,335 L24,66 L118,66" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv6)" fill="none" class="st-wgt"/>
+    <text x="18" y="200" font-size="9.5" class="svg-wgt" transform="rotate(-90 18 200)">report(arm, ρ, p_draw)</text>
+    <path d="M739,270 L739,282 L800,282 L800,417 L792,417" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv6)" fill="none" class="st-sta"/>
+    <path d="M471,400 L471,386 L607,386 L607,272" stroke="currentColor" stroke-width="1.3" marker-end="url(#nv6)" fill="none" class="st-sta" stroke-dasharray="4 3"/>
+    <text x="520" y="382" font-size="9.5" class="svg-sta">新权重 → 引擎</text>
+    <path d="M384,358 L384,370 L349,370 L349,176" stroke="currentColor" stroke-width="1.2" marker-end="url(#nv6)" fill="none" class="st-wgt" stroke-dasharray="4 3"/>
+    <text x="356" y="372" font-size="9.5" class="svg-wgt">补货进 aug 库</text>
+  </svg>
+  </div>
+  <figcaption><b>图 5</b>　nano-videogym 全景。和论文的实现（图 2）相比，组件清单没有变化，变化在于：控制器有状态可恢复、记忆服务多副本可预热、辅助模型独立成池并把增广从在线调用变成离线供应链、样本上带齐了审计所需的元数据。</figcaption>
+</figure>
+<p>五个平面之间的接口只有五条：控制器 → rollout 的实例；rollout → 记忆服务的查询；rollout → 评测面的轨迹；评测面 → 控制器的回报；rollout ⇄ 训练面的样本与权重。前四条是 nano 新增或重做的，最后一条完全是 slime 既有的。</p>
+</section>
+
+<section class="chap" id="s16">
+<h3><span class="no">§16</span>设计 1：数据契约与 Sample</h3>
+<p>一切异步与审计都建立在 “每条样本带齐上下文” 之上。prompt 数据沿用论文的字段并加上索引版本；运行期的 <code>Sample.metadata</code> 记录抽样、过程与失败信息。</p>
+<div class="src">
+  <div class="src-head"><span>prompt 数据（JSONL 一行）与运行期 Sample.metadata（示意）</span><span>nano-videogym</span></div>
+<pre><code class="language-json">{"video_id": "lvb_01932", "index_version": "v3",
+ "question": "What did the chef do with the blue bowl just before serving?",
+ "options": {"A": "...", "B": "...", "C": "...", "D": "..."}, "ground_truth": "C",
+ "question_type": "graph", "difficulty": "hard", "source": "llava-video-178k"}
+
+// rollout 结束后 sample.metadata（由 generate / rm 逐步填入）
+{"arm": "graph/aug", "p_draw": 0.131, "aug_id": "g-aug-77812", "seed_id": "lvb_01932#q4",
+ "index_version": "v3", "grader_version": "exact-match@v1", "aug_version": "gpt-4o-2026-08#tg3/vf2",
+ "turns": 4, "t_search": 3, "actions": ["search_graph", "search_visual", "search_text", "answer"],
+ "blocked": 0, "retries": 1, "forced": false, "window_overlimit": 0,
+ "evidence": [{"turn": 1, "store": "graph", "seg": [12, 13], "score": 0.72}, "..."],
+ "rho": 1, "parse_fail": false, "b_evid": 0.67, "c_eff": 0.14, "raw_reward": 1.16,
+ "fail_reason": null, "memory_replica": "mem-3", "latency_ms": {"search": [48, 61, 55]}}</code></pre>
+</div>
+<p>三条约定：<strong>① 控制器只读 <code>arm / p_draw / rho / fail_reason</code></strong>，过程项不进控制器（§4 的原则）；<strong>② 评测面只读 <code>evidence / actions</code> 等过程字段</strong>，不读 arm；<strong>③ <code>index_version</code>、<code>grader_version</code>、aug 题的 <code>aug_version</code> 每条必填</strong>，任何汇总指标都按版本分桶。slime 的 <code>batch_builder</code> 已经会在 <code>metadata</code> 里有 <code>raw_reward</code> 时用它覆盖日志中的原始奖励，所以把精确匹配的 $\rho$ 放在 <code>rho</code>、复合奖励放在 <code>raw_reward</code>，日志就自然分开。</p>
+</section>
+
+<section class="chap" id="s17">
+<h3><span class="no">§17</span>设计 2：rollout 侧 harness</h3>
+<p>直接以 slime 的 <code>examples/geo3k_vlm_multi_turn</code> 为底：它已经实现了 VLM 多轮的全部样板——每轮调 SGLang 拿 token 与 log prob、把观测（含图像）编码并以 loss mask 0 追加、合并训练侧多模态张量、按 <code>max_turns</code> 与上下文预算终止。要换掉的只有环境类。</p>
+<div class="src">
+  <div class="src-head"><span>nano_videogym/env.py · VideoEnv（骨架）</span><span>基于 examples/geo3k_vlm_multi_turn/base_env.py 的契约</span></div>
+<pre><code class="language-python">ACTION_RE = re.compile(r"&lt;(search_text|search_graph|search_visual|search_time_range|answer)&gt;(.*?)&lt;/\1&gt;", re.S)
+
+class VideoEnv(BaseInteractionEnv):
+    def __init__(self, sample, args, mem: MemoryClient):
+        self.vid, self.ver = sample.metadata["video_id"], sample.metadata["index_version"]
+        self.mem, self.max_turns = mem, args.max_turns
+        self.evidence, self.seen, self.turn = [], set(), 0          # episode 的全部状态
+        self.blocked = self.retries = self.overlimit = 0
+        self.answer = None; self.forced = False; self.fail_reason = None
+
+    def reset(self):
+        panel = self.mem.keyframe_panel(self.vid, self.ver, n=4)     # 第一轮的 4 帧面板
+        return {"obs_str": "", "multi_modal_data": {"image": panel}}, {}
+
+    async def step(self, response_text: str):
+        self.turn += 1
+        m = ACTION_RE.findall(response_text)
+        if len(m) != 1:                                              # 畸形 / 多个标签
+            self.retries += 1
+            return self._obs("Emit exactly one action tag."), False, {}
+        act, arg = m[0][0], m[0][1].strip()
+        if act == "answer":
+            self.answer = arg; return None, True, {}
+        key = (act, normalize(arg))
+        if key in self.seen:                                         # dedup guard
+            self.blocked += 1
+            return self._obs("Duplicate query blocked."), False, {}
+        self.seen.add(key)
+        try:
+            hits = await self.mem.search(self.vid, self.ver, act, arg, k=4)   # 重试 / 熔断在 client 里
+        except MemoryUnavailable as e:
+            self.fail_reason = f"memory_{e.kind}"; return None, True, {}     # → FAILED，不是 R=0
+        if hits.overlimit: self.overlimit += 1                               # time_range 超窗
+        self.evidence.append({"turn": self.turn, "store": act, "seg": hits.segs, "score": hits.top})
+        if self.turn &gt;= self.max_turns - 1:                            # 下一轮必须作答
+            return self._obs(hits.render(), suffix="Budget exhausted: answer now."), False, {}
+        return self._obs(hits.render(), images=hits.frames), False, {}
+
+    def finalize(self, sample):                                        # 写回 metadata，供 rm / 控制器使用
+        if self.answer is None and self.fail_reason is None:
+            self.forced, self.answer = True, forced_answer(self.evidence)
+        sample.metadata.update(turns=self.turn, t_search=len(self.evidence), blocked=self.blocked,
+                               retries=self.retries, forced=self.forced, window_overlimit=self.overlimit,
+                               evidence=self.evidence, answer=self.answer, fail_reason=self.fail_reason)
+        if self.fail_reason: sample.status = Sample.Status.FAILED</code></pre>
+</div>
+<p>对样例 <code>rollout.py</code> 只需三处小改：<code>_process_env_step</code> 里 <code>await env.step(...)</code>（样例的 step 是同步的，网络环境必须异步，否则一个协程阻塞整个事件循环）；循环结束后调用 <code>env.finalize(sample)</code>；<code>_initialize_resources</code> 里把 <code>MemoryClient</code> 作为进程级单例注入（连接池、重试、按 video_id 的路由都在 client）。强制作答在 harness 侧实现为 “最后一轮注入 answer-now 提示”，和论文 “从当前证据强制作答” 等价但保留了模型的输出以便训练。</p>
+</section>
+
+<section class="chap" id="s18">
+<h3><span class="no">§18</span>设计 3：课程控制器</h3>
+<p>控制器实现为 slime 的 <code>DataSource</code> 子类：<code>get_samples</code> 就是 “抽 arm → 取题 → 展开 G 条”，回报走 <code>report()</code>，EXP3 更新按计数触发，<code>state_dict</code> 随 rollout_id 落盘。这样既复用了 slime 的恢复机制，也不需要再加一个独立服务。</p>
+<div class="src">
+  <div class="src-head"><span>nano_videogym/curriculum.py · CurriculumDataSource（骨架）</span><span>实现 slime.data.data_source.DataSource</span></div>
+<pre><code class="language-python">SIGNALS = {
+    "weak":  lambda rho, d: min(1.0 - rho, d),          # 论文 Eq.(1)（nano 默认）
+    "floor": lambda rho, d: 1.0 - min(rho, d),          # 上限封顶变体
+    "learn": lambda rho, d: 4.0 * rho * (1.0 - rho),    # learnability
+}
+
+class CurriculumDataSource(DataSource):
+    def __init__(self, args):
+        cfg = args.curriculum                                   # 来自 --custom-config-path
+        self.arms = [(c, m) for c in cfg.modalities for m in cfg.modes]      # 默认 4 × {raw, aug}
+        self.K, self.gamma, self.eta, self.delta = len(self.arms), cfg.gamma, cfg.eta, cfg.delta
+        self.min_per_arm, self.update_every = cfg.min_per_arm, cfg.update_every   # m=0（论文 i.i.d.），B=256
+        self.signal = SIGNALS[cfg.signal]
+        self.w = [1.0] * self.K; self.ema = [None] * self.K; self.n = [0] * self.K
+        self.pending = []                                        # 尚未进入更新的回报 (arm_idx, rho, p_draw)
+        self.banks = QuestionBanks(cfg.prompt_data)              # 按模态分片的 raw 题库
+        self.aug = AugBank(cfg.aug_dir, low_watermark=cfg.aug_low)   # 预生成库，后台补货
+        self.mem = MemoryClient.shared()
+        self.consumers = {}; self._restored_consumers = {}
+
+    def p(self):
+        s = sum(self.w); return [(1 - self.gamma) * wi / s + self.gamma / self.K for wi in self.w]
+
+    def get_samples(self, num_prompts):
+        p = self.p()
+        counts = [self.min_per_arm] * self.K
+        for z in random.choices(range(self.K), weights=p, k=num_prompts - self.min_per_arm * self.K):
+            counts[z] += 1
+        groups, warm = [], set()
+        for z, cnt in enumerate(counts):
+            c, mode = self.arms[z]
+            for _ in range(cnt):
+                inst = self.aug.pop(c) if mode == "aug" else None
+                arm_used = z
+                if inst is None:                                  # 库空 / raw → 退回 raw（论文做法）
+                    inst, arm_used = self.banks.draw(c), self.arms.index((c, "raw"))
+                    if mode == "aug": self.metrics.inc("aug_fallback", c)
+                group = [inst.to_sample(arm=self.arms[arm_used], p_draw=p[arm_used]) for _ in range(self.G)]
+                groups.append(group); warm.add(inst.video_id)
+        self.mem.warm(list(warm))                                 # §9：抽完就预热
+        return groups
+
+    def report(self, arm, rho, p_draw):                           # 来自 rm 或 all-samples 钩子；FAILED 不调用
+        z = self.arms.index(tuple(arm.split("/")))
+        self.pending.append((z, rho, p_draw)); self.n[z] += 1
+        if len(self.pending) &gt;= self.update_every * self.G: self._update()
+
+    def _update(self):
+        by_arm = defaultdict(list)
+        for z, rho, pd in self.pending: by_arm[z].append((rho, pd))
+        for z, obs in by_arm.items():
+            rho_hat = sum(r for r, _ in obs) / len(obs)
+            self.ema[z] = rho_hat if self.ema[z] is None else 0.8 * self.ema[z] + 0.2 * rho_hat
+            p_draw = sum(pd for _, pd in obs) / len(obs)          # 抽样时的概率，不是现在的
+            self.w[z] *= math.exp(self.eta * self.signal(self.ema[z], self.delta) / (p_draw * self.K))
+        m = max(self.w); self.w = [wi / m for wi in self.w]     # 防溢出
+        self.pending.clear(); self.metrics.log_arms(self.p(), self.ema, self.n)
+
+    def state_dict(self):  return {"w": self.w, "ema": self.ema, "n": self.n, "pending": self.pending,
+                                   "banks": self.banks.state(), "aug": self.aug.state()}
+    def load_state_dict(self, s): ...
+    def save(self, rollout_id): torch.save(self.state_dict(), f"{self.ckpt}/curriculum_{rollout_id}.pt")
+    def load(self, rollout_id=None): ...
+    def add_samples(self, groups):  self.recycled.extend(groups)   # 部分 rollout / 中止样本回流
+    def __len__(self): return len(self.banks)
+
+# 同步模式：从包含被过滤组的全集记账（--rollout-all-samples-process-path）
+def on_all_samples(args, all_groups, data_source):
+    for group in all_groups:
+        ok = [s for s in group if s.status != Sample.Status.FAILED]
+        if not ok: continue
+        md = ok[0].metadata
+        data_source.report(md["arm"], sum(s.metadata["rho"] for s in ok) / len(ok), md["p_draw"])</code></pre>
+</div>
+<p>几点说明。<strong>回报粒度是 prompt 而不是轨迹</strong>：一个 prompt 的 8 条轨迹给出一个 $\hat\rho$，和论文的按 arm 汇总等价，但让 “全对组被动态采样丢掉” 这件事不影响记账。<strong>完全异步模式</strong>下没有 all-samples 钩子，就由 §20 的奖励函数在算完 $\rho$ 后直接调用 <code>report</code>（通过 Ray actor handle），逻辑相同。<strong>$\eta$ 与 $\gamma$ 分开</strong>（§3），默认都为 0.1。<strong>更新由计数触发</strong>，<code>update_every</code> 对应论文的 $B$。</p>
+</section>
+
+<section class="chap" id="s19">
+<h3><span class="no">§19</span>设计 4：记忆服务</h3>
+<p>服务刻意做得很薄：无状态、只读、三类查询加一个预热端点。复杂度在索引格式与缓存，不在 API。</p>
+<div class="src">
+  <div class="src-head"><span>nano_videogym/memory/service.py · 端点与响应（骨架）</span><span>FastAPI · 每副本一进程 · N 副本 + 路由</span></div>
+<pre><code class="language-python">app = FastAPI()
+cache = LRUIndexCache(capacity_bytes=int(os.environ["MEM_CACHE_BYTES"]), store=ObjectStore("s3://nano/index"))
+enc = QueryEncoders(text="bge-m3", visual="imagebind-text")     # 查询编码器属于服务（§9）
+
+@app.get("/v1/search")
+async def search(video_id: str, ver: str, store: Literal["text", "graph", "visual"], q: str, k: int = 4):
+    idx = await cache.get(video_id, ver)                            # 冷加载一次；缺失 → 404 index_missing
+    if store == "graph":
+        segs, scores = idx.graph.match(q, hops=1)                   # 实体匹配 + 一跳扩展
+    else:
+        vec = enc.text(q) if store == "text" else enc.visual_text(q)
+        segs, scores = idx.topk(store, vec, k)                      # 几百个向量，brute-force 点积
+    return {"index_version": ver, "hits": [idx.render(s, sc, frames=(store == "visual")) for s, sc in zip(segs, scores)]}
+
+@app.get("/v1/time_range")
+async def time_range(video_id: str, ver: str, t0: float, t1: float):
+    idx = await cache.get(video_id, ver)
+    cap = idx.duration * MAX_WINDOW_FRAC                            # §13：窗口上限，超限截断并打标
+    overlimit = (t1 - t0) &gt; cap
+    segs = idx.segments_between(t0, min(t1, t0 + cap))[:MAX_SEGS]
+    return {"index_version": ver, "overlimit": overlimit, "hits": [idx.render(s, None, frames=True) for s in segs]}
+
+@app.post("/v1/warm")
+async def warm(video_ids: list[str], ver: str):                     # 课程控制器抽完样本就调用
+    asyncio.create_task(cache.prefetch(video_ids, ver)); return {"queued": len(video_ids)}
+
+@app.get("/v1/frames/{video_id}/{seg}")
+async def frame(video_id: str, ver: str, seg: int):                 # rollout 侧按需取帧字节
+    return Response((await cache.get(video_id, ver)).frame_bytes(seg), media_type="image/jpeg")</code></pre>
+</div>
+<div class="table-wrap"><table>
+<thead><tr><th>决策点</th><th>nano 的选择</th><th>理由</th></tr></thead>
+<tbody>
+<tr><td>路由</td><td>客户端一致性哈希 <code>hash(video_id) → replica</code>，副本故障时顺延</td><td>同一视频的 8 条轨迹与多个 prompt 共享一次冷加载</td></tr>
+<tr><td>缓存</td><td>副本内 LRU，按字节计；帧图单独 LRU，不随索引整体加载</td><td>帧图占 90%，而大多数查询不需要帧</td></tr>
+<tr><td>向量检索</td><td>numpy 点积，不引入向量数据库</td><td>单视频几百到几千向量，索引结构反而是负担</td></tr>
+<tr><td>编码器</td><td>服务内常驻；CPU 够用，高并发时给副本配一块小 GPU</td><td>版本统一、rollout 侧零依赖</td></tr>
+<tr><td>版本</td><td>目录级版本，manifest 带 hash；请求必带 <code>ver</code></td><td>评测可钉死；重建不覆盖</td></tr>
+<tr><td>限制</td><td>time_range 窗口 ≤ 10% 时长、单次 ≤ 16 段、文本截断 2 KB / 段</td><td>§13 的结构性防线</td></tr>
+<tr><td>熔断</td><td>client 侧 3 次退避重试 + 副本级熔断；超时 2 s</td><td>失败在 harness 侧翻译成 FAILED</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="chap" id="s20">
+<h3><span class="no">§20</span>设计 5：奖励、打分与失败</h3>
+<p>奖励函数挂在 slime 的 <code>--custom-rm-path</code>。它做四件事：跳过 FAILED、解析选项并精确匹配得 $\rho$（开放式题才调 judge）、算过程项得复合 $R$、向控制器回报。</p>
+<div class="src">
+  <div class="src-head"><span>nano_videogym/reward.py · videogym_rm（骨架）</span><span>async def rm(args, sample) → float</span></div>
+<pre><code class="language-python">LAM_E, LAM_EFF, LAM_LAZY = 0.3, 0.3, 0.2
+ALPHA = dict(turn=0.2, forced=0.4, blocked=0.2, retry=0.2)
+
+async def videogym_rm(args, sample):
+    md = sample.metadata
+    if sample.status == Sample.Status.FAILED:          # 基础设施故障：不打分、不回报；组由动态采样过滤器处理
+        return 0.0
+    letter = parse_single_option(md["answer"])          # 只接受恰好一个选项字母；两个字母 / 没有字母 → None
+    if md.get("options"):                                # 多选题：精确匹配（论文 C.4），确定性、零成本
+        rho = int(letter is not None and letter == md["ground_truth"])
+        md["parse_fail"] = letter is None
+    else:                                                # 开放式题（扩展用）：才走 judge 池
+        try:
+            rho = int(await judge_pool.correct(md["question"], md["ground_truth"], md["answer"], version=args.grader_version))
+        except JudgeUnavailable:
+            sample.status = Sample.Status.FAILED; md["fail_reason"] = "judge_unavailable"; return 0.0
+    md["rho"] = rho
+
+    t_search = md["t_search"]; T = md["turns"]
+    b_evid = await evidence_utility(md["evidence"], md["ground_truth"], md.get("options")) if rho else 0.0
+    c_eff = (ALPHA["turn"] * T / args.max_turns + ALPHA["forced"] * md["forced"]
+             + ALPHA["blocked"] * md["blocked"] / T + ALPHA["retry"] * (md["retries"] + md.get("parse_fail", 0)) / T)
+    lazy = (b_evid == 0.0)                              # §13：不是 “没检索”，而是 “证据没用上”
+    reward = rho * (1 + LAM_E * b_evid - LAM_LAZY * lazy) - LAM_EFF * c_eff
+    md.update(b_evid=b_evid, c_eff=c_eff, raw_reward=reward)
+
+    if args.rollout_mode == "fully_async":              # 异步模式：这里直接回报；同步模式走 all-samples 钩子
+        curriculum.report.remote(md["arm"], md["rho"], md["p_draw"])
+    return reward
+
+def drop_groups_with_failed(args, group):              # --dynamic-sampling-filter-path
+    if any(s.status == Sample.Status.FAILED for s in group): return DynamicFilterOutput(False, "failed")
+    return check_reward_nonzero_std(args, group)       # 再叠加 DAPO 式过滤</code></pre>
+</div>
+<p>两处与论文不同的地方都来自 §13：lazy 判据从 “没有检索” 改成 “证据效用为零”，让一次假检索不再有收益；解析只接受单个选项字母，解析失败计入 $c_{\rm eff}$。$b_{\rm evid}$ 的计算（与参考答案做证据匹配）放在评测面的嵌入服务里，和 Verifier 的去重共用一个编码器，并对与题干 / 选项原文高度重合的片段打折。多选题不需要 LLM judge，这是论文的做法，也是 nano 的默认；<code>grader_version</code> 记录的是匹配规则的版本。</p>
+</section>
+
+<section class="chap" id="s21">
+<h3><span class="no">§21</span>部署形态与启动</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>节点</th><th>承载</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td>GPU 节点 A（8×H100）</td><td>Megatron actor（Qwen3-VL-8B，TP 2 × DP 4）；Ray head</td><td>训练面；checkpoint 与控制器状态同目录</td></tr>
+<tr><td>GPU 节点 B（8×H100）</td><td>SGLang rollout 引擎 × 6（TP 1）；辅助池 × 1–2（嵌入服务；若自托管增广模型再加 1 卡，用 GPT-4o API 则只需嵌入）</td><td>rollout 面与评测面；分离布局，权重同步走 NCCL 组</td></tr>
+<tr><td>CPU 节点 ×2（各 64 核 / 512 GB）</td><td>记忆服务副本 × 3–4 / 节点；路由；对象存储网关</td><td>数据面；热缓存几十 GB 足够</td></tr>
+<tr><td>对象存储</td><td>索引仓库（版本目录）、aug 库、评测基准索引</td><td>不要求高 IOPS</td></tr>
+</tbody></table></div>
+<div class="src">
+  <div class="src-head"><span>启动参数（节选，slime 既有开关 + nano 的自定义配置）</span><span>nano_videogym/run_nano.py</span></div>
+<pre><code class="nohighlight"># 布局：训练 8 卡 / 推理 6 卡分离；8B 模型 TP 2
+--actor-num-nodes 1 --actor-num-gpus-per-node 8 --rollout-num-gpus 6 --rollout-num-gpus-per-engine 1
+# 多轮 VLM rollout：复用 geo3k_vlm_multi_turn 的 generate，环境换成 VideoEnv
+--custom-generate-function-path examples.geo3k_vlm_multi_turn.rollout.generate
+--custom-config-path nano_videogym/config.yaml        # max_turns: 10, rollout_interaction_env_path, curriculum: {...}
+--multimodal-keys '{"image": "images"}' --rollout-max-context-len 16384 --apply-chat-template
+# 课程即数据源；同步模式用 all-samples 钩子记账；含 FAILED 的组整组丢弃
+--data-source-path nano_videogym.curriculum.CurriculumDataSource
+--rollout-all-samples-process-path nano_videogym.curriculum.on_all_samples
+--dynamic-sampling-filter-path nano_videogym.reward.drop_groups_with_failed
+--rollout-batch-size 256 --n-samples-per-prompt 8 --over-sampling-batch-size 320
+# 奖励与一致性
+--custom-rm-path nano_videogym.reward.videogym_rm --use-tis --tis-clip 2.0 --get-mismatch-metrics
+# 评测：同记忆服务、钉死版本
+--eval-function-path nano_videogym.eval.run_benchmarks --eval-interval 20</code></pre>
+</div>
+<p><strong>启动顺序</strong>：① 校验索引仓库版本与题库引用一致（缺失即失败，不要带病启动）；② 起记忆服务副本并自检 p99；③ 起嵌入服务，校验 aug 库的 <code>aug_version</code> 与水位；④ 起 slime（Ray），控制器 <code>load(rollout_id)</code>；⑤ 控制器抽第一批并预热；⑥ 训练。恢复时 ④ 从同一个 rollout_id 读控制器状态，②③ 无状态可随意重启。</p>
+</section>
+
+<section class="chap" id="s22">
+<h3><span class="no">§22</span>实施路线：M0–M4</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>里程碑</th><th>做什么</th><th>验收</th></tr></thead>
+<tbody>
+<tr><td><b>M0 复现</b></td><td>单节点；<code>geo3k_vlm_multi_turn</code> + VideoEnv + 本地索引目录；固定分布、二值奖励</td><td>奖励曲线上升；FAILED &lt; 1%；mismatch 指标在第一篇给出的健康区间</td></tr>
+<tr><td><b>M1 服务化</b></td><td>记忆服务多副本 + 对象存储 + 亲和路由 + /warm；训练与评测同路径；复合奖励</td><td>检索 p99 &lt; 100 ms；缓存命中 &gt; 95%；评测与 M0 一致</td></tr>
+<tr><td><b>M2 课程</b></td><td>CurriculumDataSource + 回报接口 + 落盘恢复；离线 aug 库；Verifier 接受率看板</td><td>复现图 3(b) 的 arm 动态（弱 arm 先升后回落）；kill 控制器后恢复无断点；aug_fallback &lt; 2%</td></tr>
+<tr><td><b>M3 分离与异步</b></td><td>两 GPU 节点分离布局；over-sampling；TIS；增广供应链上线（离线预生成 + 补货）；按计数更新</td><td>训练卡忙碌占比 &gt; 70%；staleness ≤ 1；p_draw 记账与同步模式一致</td></tr>
+<tr><td><b>M4 硬化</b></td><td>§13 全部结构性防线；FAILED 分类；Verifier 抽检；长视频基准索引；4K 在途轨迹</td><td>绕法在轨迹统计里不出现；解析失败率 &lt; 1%；Verifier 抽检一致率 &gt; 97%；单步 ≤ 10 分钟</td></tr>
+</tbody></table></div>
+<p>每一级都保留上一级的对照实验：M1 对 M0、M3 对 M2 的评测差异应在噪声内，否则说明系统改动改变了奖励定义——这是检验 “系统层改动没有污染算法层” 的唯一办法。</p>
+</section>
+
+<!-- ======================= 收尾 ======================= -->
+<div class="part-head" id="part5">
+  <div class="part-no">收尾</div>
+  <h2>Recap 与思考</h2>
+</div>
+
+<section class="chap" id="s23">
+<h3><span class="no">§23</span>全篇 Recap 与思考</h3>
+<div class="box recap">
+  <span class="box-label">全篇 Recap</span>
+  <ol>
+    <li><strong>VideoGym 的算法</strong>：多轮记忆检索 agent 的 GRPO（复合奖励）+ 8 臂 EXP3 课程（模态 × raw/aug）+ TaskGenerator/Verifier 增广；本质是把训练分布当成在线优化的对象，增广解决绝对稀缺，老虎机解决相对错配。</li>
+    <li><strong>论文定了的与留下的</strong>：信号 $\min(1-\hat\rho,\delta)$、每期 i.i.d. 抽 128 个 arm、$BG=1{,}024$ 条更新一次、GPT-4o 做教师与增广、选项精确匹配打分都已写定；留给实现者的是 i.i.d. 的零样本期、信号形式的选择、异步下 “期” 的定义、$\eta$ 与 $\gamma$ 解耦、lazy 判据可绕。</li>
+    <li><strong>论文的实现</strong>是算法正确的最小系统：组件齐全但单实例、同步、无持久化、无失败语义；三个好决定（服务解耦同路径、标量耦合、增广退回 raw）保留。</li>
+    <li><strong>nano 的七个问题</strong>：VLM 训推一致、记忆即服务、异步课程、辅助池与增广供应链、失败语义、hack 面、可观测与评测。</li>
+    <li><strong>nano 的五个设计</strong>：带齐元数据的 Sample；基于 slime VLM 多轮样例的 VideoEnv；作为 DataSource 的课程控制器（p_draw、按计数更新、全量记账、落盘）；薄的记忆服务（亲和、LRU、预热、版本、窗口上限）；把 FAILED 与 $R$ 分开的奖励函数。</li>
+    <li><strong>路线</strong>：M0 复现 → M1 服务化 → M2 课程 → M3 分离异步 → M4 硬化，每级保留对照。</li>
+  </ol>
+</div>
+<div class="box think">
+  <span class="box-label">启发思考</span>
+  <p>把四篇连起来看，VideoGym 是一个有趣的反例：它的环境几乎没有上一篇讲的沙箱问题（无进程、无隔离、无可写状态），于是 “环境即基建” 的重心整个挪到了<strong>课程控制器</strong>上——哪个 arm、什么时候、带着什么概率被抽到，决定了梯度花在哪里。这暗示一个更一般的分层：<em>环境层</em>回答 “一条轨迹在哪跑”，<em>课程层</em>回答 “哪些轨迹值得跑”。前者在 SWE 场景里最重，后者在数据长尾严重的场景里最重。一个值得追问的问题是：当两者都重（比如多语言、多仓库、多难度的 SWE 训练）时，课程控制器是否应该直接调度沙箱平台的资源——也就是说，EXP3 抽到的不只是题，还有为这道题预留的沙箱与 GPU 时间片。MiMo 的 GRS / GAR 和 GLM-5 的任务配比已经隐约在往这个方向走。</p>
+</div>
+<p class="small" style="color:var(--muted);font-size:13.5px">来源说明：VideoGym 的全部内容取自你提供的 ICLR 2027 审稿版 PDF（20 页），包括主文与附录 A–G；这一版在弱点信号、抽样方式、教师 / 增广模型与打分方式上表述一致，本文据此修订了早先基于另一版草稿写下的说法。slime 的接口与行为（<code>DataSource</code>、<code>geo3k_vlm_multi_turn</code>、各钩子的签名、<code>remove_sample</code> 的语义、FAILED 状态）取自 main @ 05e3b01 的源码。nano-videogym 的所有设计是本文的提案，没有实验结果支撑；实验 A 的学习曲线模型与实验 C 的单位成本均为示意参数。</p>
+</section>
+
+<section class="chap" id="refs">
+<h3><span class="no">#</span>参考资料</h3>
+<ol class="refs">
+  <li>VideoGym: Training Memory-Augmented Video Agents with Modality-Aware Curricula. 匿名投稿，ICLR 2027 审稿中（你提供的 PDF）。</li>
+  <li>Auer, Cesa-Bianchi, Freund, Schapire. The Nonstochastic Multiarmed Bandit Problem. SIAM J. Comput. 2002（EXP3）。</li>
+  <li>THUDM/slime：<a href="https://github.com/THUDM/slime/tree/main/examples/geo3k_vlm_multi_turn" target="_blank" rel="noopener">examples/geo3k_vlm_multi_turn</a>（VLM 多轮 rollout 样例）、<a href="https://github.com/THUDM/slime/blob/main/slime/data/data_source.py" target="_blank" rel="noopener">slime/data/data_source.py</a>（DataSource 抽象）、<a href="https://github.com/THUDM/slime/blob/main/slime/utils/arguments.py" target="_blank" rel="noopener">slime/utils/arguments.py</a>（各钩子说明）。</li>
+  <li>Yu et al. DAPO: An Open-Source LLM Reinforcement Learning System at Scale. 2025（动态采样）。</li>
+  <li>Guo et al. GenEnv: Difficulty-Aligned Co-Evolution Between LLM Agents and Environment Simulators. 2025。</li>
+  <li>Jiang et al. Prioritized Level Replay. ICML 2021。</li>
+  <li>本系列前四篇：<a href="https://claude.ai/artifact/8ZCArhWB3FHYs2KrD8tFBi" target="_blank" rel="noopener">RL 算法与 slime 实现</a>、<a href="https://claude.ai/artifact/G6VjvmvrXzTh31ByJ3ftkv" target="_blank" rel="noopener">RL Infra</a>、<a href="https://claude.ai/artifact/9zcgFoSjzqTEqmGBAPwQQu" target="_blank" rel="noopener">Agentic RL 算法与 Infra 基础</a>、<a href="https://claude.ai/artifact/2MXUot4USZDn3ntS8Fdmns" target="_blank" rel="noopener">环境即基建：Agentic RL 的环境与沙箱</a>。</li>
+</ol>
+</section>
+
+<footer>
+  依据 VideoGym 论文 PDF 与 slime 源码整理；nano-videogym 为设计提案，代码为骨架示意，未经运行验证。
+</footer>
+</main>
+</div>
+<script>
+window.MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$']],
+    packages: {'[+]': ['html']},
+    macros: { E: '\\mathbb{E}', sg: '\\operatorname{sg}', clip: '\\operatorname{clip}' }
+  },
+  svg: { fontCache: 'global', mtextInheritFont: true },
+  options: { enableMenu: false }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg-full.js" async></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  try { if (window.hljs) window.hljs.highlightAll(); } catch (e) {}
+
+  var NS = 'http://www.w3.org/2000/svg';
+  function $(id) { return document.getElementById(id); }
+  function el(tag, attrs, text) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function seg(id, cb) {
+    var box = $(id); if (!box) return;
+    var btns = box.querySelectorAll('button');
+    btns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        btns.forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+        cb(b.getAttribute('data-v'));
+      });
+    });
+  }
+  function span(cls, text) { return '<span class="' + cls + '">' + text + '</span>'; }
+  function num(x, d) { return Number(x).toLocaleString('en-US', { maximumFractionDigits: d == null ? 0 : d, minimumFractionDigits: d == null ? 0 : d }); }
+  function setOut(id, text) { var o = $(id); if (o) o.textContent = text; }
+  function bind(ids, fn) { ids.forEach(function (id) { var n = $(id); if (n) n.addEventListener('input', fn); }); }
+  function rng(seed) { // mulberry32
+    var a = seed >>> 0;
+    return function () {
+      a = (a + 0x6D2B79F5) >>> 0; var t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function advantages(rs) {
+    var n = rs.length; if (n < 2) return rs.map(function () { return 0; });
+    var m = 0; rs.forEach(function (r) { m += r; }); m /= n;
+    var v = 0; rs.forEach(function (r) { v += (r - m) * (r - m); }); v /= (n - 1);
+    var s = Math.sqrt(v);
+    return { adv: rs.map(function (r) { return (r - m) / (s + 1e-6); }), std: s, mean: m };
+  }
+
+  /* ---------------- 实验 A：EXP3 课程玩具模型 ---------------- */
+  (function () {
+    var svg = $('ex-svg'); if (!svg) return;
+    var MODS = ['text', 'graph', 'visual', 'time'];
+    var COL = ['var(--sta)', 'var(--ctl)', 'var(--dat)', 'var(--wgt)'];
+    var A0 = [0.70, 0.44, 0.47, 0.56], AMAX = [0.82, 0.72, 0.70, 0.74], TAU = 1500;
+    var SHARE = [0.58, 0.15, 0.17, 0.10], NBANK = SHARE.map(function (s) { return 2000 * s; });
+    var B = 128, ETA_AUG = 0.8, D_AUG = 0.10;
+    var sig = 'weak';
+    function skill(nraw, naug) {
+      return MODS.map(function (_, c) {
+        var eff = NBANK[c] * (1 - Math.exp(-nraw[c] / NBANK[c])) + ETA_AUG * naug[c];
+        return A0[c] + (AMAX[c] - A0[c]) * (1 - Math.exp(-eff / TAU));
+      });
+    }
+    function binom(rand, n, p) { var k = 0; for (var i = 0; i < n; i++) if (rand() < p) k++; return k; }
+    function simulate(mode, opts, rand) {
+      var aug = opts.aug, K = aug ? 8 : 4, T = opts.T, gamma = opts.gamma, delta = opts.delta, floor = opts.floor, bad = opts.bad;
+      var w = [], i; for (i = 0; i < K; i++) w.push(1);
+      var nraw = [0, 0, 0, 0], naug = [0, 0, 0, 0], P = [], degenerate = false;
+      for (var t = 0; t < T; t++) {
+        var p = [], sw = 0;
+        if (mode === 'natural') { p = aug ? SHARE.concat([0, 0, 0, 0]) : SHARE.slice(); }
+        else if (mode === 'uniform') { for (i = 0; i < K; i++) p.push(1 / K); }
+        else { for (i = 0; i < K; i++) sw += w[i]; for (i = 0; i < K; i++) p.push((1 - gamma) * w[i] / sw + gamma / K); }
+        var base = mode === 'natural' ? 0 : floor;
+        var free = B - base * K;
+        if (free < 0) { free = 0; degenerate = true; }
+        if (free === 0 && mode !== 'natural') degenerate = true;
+        var cnt = []; for (i = 0; i < K; i++) cnt.push(base);
+        var cum = [], acc = 0; for (i = 0; i < K; i++) { acc += p[i]; cum.push(acc); }
+        for (var d = 0; d < free; d++) { var u = rand() * acc; var z = 0; while (z < K - 1 && u > cum[z]) z++; cnt[z]++; }
+        var s = skill(nraw, naug);
+        var accs = []; for (i = 0; i < K; i++) accs.push(i < 4 ? s[i] : Math.max(0, s[i - 4] - D_AUG));
+        if (bad && aug) accs[5] = 0.15;
+        var obs = []; for (i = 0; i < K; i++) obs.push(cnt[i] > 0 ? binom(rand, cnt[i], accs[i]) / cnt[i] : accs[i]);
+        for (i = 0; i < 4; i++) nraw[i] += cnt[i];
+        if (aug) for (i = 0; i < 4; i++) naug[i] += cnt[4 + i] * ((bad && i === 1) ? 0.15 : 1);
+        if (mode === 'exp3') {
+          var mx = 0;
+          for (i = 0; i < K; i++) {
+            var l = sig === 'weak' ? Math.min(1 - obs[i], delta) : sig === 'floor' ? 1 - Math.min(obs[i], delta) : 4 * obs[i] * (1 - obs[i]);
+            w[i] *= Math.exp(gamma * (l / p[i]) / K); if (w[i] > mx) mx = w[i];
+          }
+          for (i = 0; i < K; i++) w[i] /= mx;
+        }
+        P.push(p);
+      }
+      return { P: P, skill: skill(nraw, naug), degenerate: degenerate, K: K };
+    }
+    function evalNat(s) { var v = 0; for (var i = 0; i < 4; i++) v += SHARE[i] * s[i]; return v; }
+    function draw() {
+      var opts = { gamma: +$('ex-g').value, floor: +$('ex-m').value, T: +$('ex-t').value, delta: +$('ex-d').value, aug: $('ex-aug').checked, bad: $('ex-bad').checked };
+      setOut('ex-go', opts.gamma.toFixed(2)); setOut('ex-mo', String(opts.floor)); setOut('ex-to', String(opts.T)); setOut('ex-do', opts.delta.toFixed(2));
+      var seed = 7 + Math.round(opts.gamma * 100) * 13 + opts.floor * 101 + opts.T * 7 + Math.round(opts.delta * 100) * 3 + (opts.aug ? 1000 : 0) + (opts.bad ? 5000 : 0) + (sig.length * 17);
+      var mode = sig === 'uniform' ? 'uniform' : 'exp3';
+      var cur = simulate(mode, opts, rng(seed));
+      var uni = simulate('uniform', opts, rng(seed));
+      var nat = simulate('natural', opts, rng(seed));
+      var K = cur.K;
+
+      clear(svg);
+      // 左：p 轨迹
+      var x0 = 42, x1 = 332, y0 = 20, y1 = 196;
+      var pmax = 0.05; cur.P.forEach(function (p) { p.forEach(function (v) { if (v > pmax) pmax = v; }); });
+      pmax = Math.min(1, Math.ceil(pmax * 20) / 20 + 0.02);
+      svg.appendChild(el('text', { x: (x0 + x1) / 2, y: 12, 'text-anchor': 'middle', 'font-size': 12, 'class': 'svg-muted' }, '各 arm 的抽样概率 p_z 随课程期'));
+      svg.appendChild(el('line', { x1: x0, x2: x1, y1: y1, y2: y1, 'class': 'st-rule' }));
+      svg.appendChild(el('line', { x1: x0, x2: x0, y1: y0, y2: y1, 'class': 'st-rule' }));
+      [0, 0.1, 0.2, 0.3].forEach(function (g) {
+        if (g > pmax) return;
+        var y = y1 - (g / pmax) * (y1 - y0);
+        svg.appendChild(el('line', { x1: x0, x2: x1, y1: y, y2: y, 'class': 'st-rule', 'stroke-dasharray': '2 4' }));
+        svg.appendChild(el('text', { x: x0 - 4, y: y + 4, 'text-anchor': 'end', 'font-size': 10, 'class': 'svg-faint' }, g.toFixed(1)));
+      });
+      var yu = y1 - ((1 / K) / pmax) * (y1 - y0);
+      svg.appendChild(el('line', { x1: x0, x2: x1, y1: yu, y2: yu, 'class': 'st-muted', 'stroke-dasharray': '4 3', 'stroke-width': 1 }));
+      svg.appendChild(el('text', { x: x1, y: yu - 3, 'text-anchor': 'end', 'font-size': 9.5, 'class': 'svg-muted' }, '均匀 1/K'));
+      for (var z = 0; z < K; z++) {
+        var pts = cur.P.map(function (p, t) { return (x0 + (t / Math.max(1, opts.T - 1)) * (x1 - x0)).toFixed(1) + ',' + (y1 - (p[z] / pmax) * (y1 - y0)).toFixed(1); }).join(' ');
+        var attrs = { points: pts, fill: 'none', stroke: COL[z % 4], 'stroke-width': z < 4 ? 2 : 1.6, opacity: 0.95 };
+        if (z >= 4) attrs['stroke-dasharray'] = '5 3';
+        svg.appendChild(el('polyline', attrs));
+      }
+      svg.appendChild(el('text', { x: (x0 + x1) / 2, y: y1 + 14, 'text-anchor': 'middle', 'font-size': 10.5, 'class': 'svg-muted' }, '课程期（每期 ' + B + ' 个 prompt）'));
+      // 图例
+      var lx = x0, ly = y1 + 30;
+      MODS.forEach(function (m, i) {
+        svg.appendChild(el('line', { x1: lx, x2: lx + 16, y1: ly, y2: ly, stroke: COL[i], 'stroke-width': 2 }));
+        svg.appendChild(el('text', { x: lx + 20, y: ly + 4, 'font-size': 10.5, 'class': 'svg-fg' }, m)); lx += 62;
+      });
+      svg.appendChild(el('line', { x1: lx, x2: lx + 16, y1: ly, y2: ly, stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-dasharray': '5 3' }));
+      svg.appendChild(el('text', { x: lx + 20, y: ly + 4, 'font-size': 10.5, 'class': 'svg-muted' }, 'aug'));
+      // 右：技能条
+      var bx0 = 390, bw = 22, gap = 56, by1 = 196, bh = 150;
+      svg.appendChild(el('text', { x: bx0 + 2 * gap, y: 12, 'text-anchor': 'middle', 'font-size': 12, 'class': 'svg-muted' }, '每种模态的正确率：SFT 起点 → 训练后'));
+      svg.appendChild(el('line', { x1: bx0 - 10, x2: bx0 + 4 * gap, y1: by1, y2: by1, 'class': 'st-rule' }));
+      MODS.forEach(function (m, i) {
+        var xs = bx0 + i * gap;
+        var h0 = A0[i] * bh, h1 = cur.skill[i] * bh, hu = uni.skill[i] * bh;
+        svg.appendChild(el('rect', { x: xs, y: by1 - h0, width: bw, height: h0, rx: 3, fill: COL[i], opacity: 0.3 }));
+        svg.appendChild(el('rect', { x: xs + bw + 3, y: by1 - h1, width: bw, height: h1, rx: 3, fill: COL[i], opacity: 0.95 }));
+        svg.appendChild(el('line', { x1: xs + bw + 3, x2: xs + 2 * bw + 3, y1: by1 - hu, y2: by1 - hu, 'class': 'st-fg', 'stroke-width': 1.5, 'stroke-dasharray': '3 2' }));
+        svg.appendChild(el('text', { x: xs + bw / 2, y: by1 - h0 - 4, 'text-anchor': 'middle', 'font-size': 9.5, 'class': 'svg-muted' }, (100 * A0[i]).toFixed(0)));
+        svg.appendChild(el('text', { x: xs + bw * 1.5 + 3, y: by1 - h1 - 4, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 600, 'class': 'svg-fg' }, (100 * cur.skill[i]).toFixed(1)));
+        svg.appendChild(el('text', { x: xs + bw + 1, y: by1 + 13, 'text-anchor': 'middle', 'font-size': 10.5, 'class': 'svg-fg' }, m));
+      });
+      svg.appendChild(el('text', { x: bx0 + 2 * gap, y: by1 + 30, 'text-anchor': 'middle', 'font-size': 9.5, 'class': 'svg-faint' }, '浅色 = SFT 起点 · 深色 = 当前设置 · 虚线 = 均匀采样对照'));
+
+      var peak = 0, peakT = 0;
+      if (opts.aug) cur.P.forEach(function (p, t) { if (p[5] > peak) { peak = p[5]; peakT = t; } });
+      var natEval = evalNat(cur.skill), uniEval = evalNat(uni.skill), natNat = evalNat(nat.skill);
+      var balCur = cur.skill.reduce(function (a, b) { return a + b; }, 0) / 4;
+      var balUni = uni.skill.reduce(function (a, b) { return a + b; }, 0) / 4;
+      var dG = 100 * (cur.skill[1] - uni.skill[1]), dT = 100 * (cur.skill[0] - uni.skill[0]);
+      $('ex-out').innerHTML =
+        '评测（自然分布加权）：当前 ' + span('acc', (100 * natEval).toFixed(1) + '%') + '  均匀 ' + (100 * uniEval).toFixed(1) + '%  自然分布 raw-only ' + (100 * natNat).toFixed(1) + '%\n' +
+        '评测（四模态平均）：当前 ' + span('acc', (100 * balCur).toFixed(1) + '%') + '  均匀 ' + (100 * balUni).toFixed(1) + '%；graph ' + (100 * cur.skill[1]).toFixed(1) + '%（SFT 44.0%）\n' +
+        (sig !== 'uniform' ? '相对均匀采样：graph ' + span(dG >= 0 ? 'ok' : 'bad', (dG >= 0 ? '+' : '') + dG.toFixed(1) + ' pp') + '，text ' + span(dT >= 0 ? 'ok' : 'q', (dT >= 0 ? '+' : '') + dT.toFixed(1) + ' pp') + ' —— 老虎机做的是再分配，收益体现在弱模态与均衡评测上\n' : '') +
+        (opts.aug ? 'graph-aug 的 p 峰值 ' + span('q', peak.toFixed(3)) + ' @ 第 ' + (peakT + 1) + ' 期（均匀 ' + (1 / K).toFixed(3) + '）\n' : '没有 aug arm：重加权只能在 2K 题库里打转，弱模态几乎涨不动\n') +
+        (cur.degenerate ? span('bad', 'm × K ≥ B：固定配额已经把一期的 128 次抽样分完，p 对抽样没有任何影响——这就是 “每 arm ⌊B/K⌋” 式分配的下场，论文用的是纯 i.i.d.') + '\n' : '') +
+        (opts.bad && sig !== 'uniform' ? (sig === 'learn' ? span('ok', 'learnability 信号对 85% 不可答的 graph-aug 撤资（ρ̂≈0.15 → 4ρ̂(1−ρ̂)≈0.5，低于中等难度 arm）') : span('bad', '弱点信号持续给 85% 不可答的 graph-aug 加码：它的 ρ̂ 永远最低，cap 只把信号从 0.85 压到 0.8。论文靠 Verifier 让这种 arm 不出现')) + '\n' : '') +
+        span('q', '提醒：这是机制示意，不是对论文数字的预测；学习曲线、题库饱和与 aug 效率都是假设参数');
+    }
+    seg('ex-sig', function (v) { sig = v; draw(); });
+    bind(['ex-g', 'ex-m', 'ex-t', 'ex-d', 'ex-aug', 'ex-bad'], draw);
+    draw();
+  })();
+
+  /* ---------------- 实验 B：复合奖励下的 GRPO 组 ---------------- */
+  (function () {
+    var svg = $('rw-svg'); if (!svg) return;
+    var LAM_E = 0.3, LAM_EFF = 0.3, LAM_LAZY = 0.2;
+    function draw() {
+      var k = +$('rw-k').value, b = +$('rw-b').value, l = Math.min(+$('rw-l').value, k), f = Math.min(+$('rw-f').value, 8 - k), hack = $('rw-hack').checked;
+      setOut('rw-ko', String(k)); setOut('rw-bo', b.toFixed(2)); setOut('rw-lo', String(l)); setOut('rw-fo', String(f));
+      var rows = [];
+      for (var i = 0; i < 8; i++) {
+        var r;
+        if (i < k - l) r = { lb: '对·有证据', rho: 1, bev: b, ceff: 0.10, lazy: false };
+        else if (i < k) r = hack ? { lb: '对·假检索', rho: 1, bev: 0, ceff: 0.10, lazy: false } : { lb: '对·不检索', rho: 1, bev: 0, ceff: 0.05, lazy: true };
+        else if (i < k + f) r = { lb: '错·强制答', rho: 0, bev: 0, ceff: 0.50, lazy: false };
+        else r = { lb: '错·干净', rho: 0, bev: 0, ceff: 0.10, lazy: false };
+        r.R = r.rho * (1 + LAM_E * r.bev - LAM_LAZY * (r.lazy ? 1 : 0)) - LAM_EFF * r.ceff;
+        rows.push(r);
+      }
+      var bin = advantages(rows.map(function (r) { return r.rho; }));
+      var comp = advantages(rows.map(function (r) { return r.R; }));
+      clear(svg);
+      var maxabs = 0.5; bin.adv.concat(comp.adv).forEach(function (a) { if (Math.abs(a) > maxabs) maxabs = Math.abs(a); });
+      var x0 = 40, base = 116, scale = Math.min(44, 84 / maxabs), cw = 68;
+      svg.appendChild(el('text', { x: 310, y: 14, 'text-anchor': 'middle', 'font-size': 12, 'class': 'svg-muted' }, '每条轨迹的 advantage：浅色 = 二值奖励，深色 = 复合奖励'));
+      svg.appendChild(el('line', { x1: x0 - 10, x2: 600, y1: base, y2: base, 'class': 'st-rule' }));
+      rows.forEach(function (r, i) {
+        var x = x0 + i * cw;
+        [[bin.adv[i], 0.35], [comp.adv[i], 0.95]].forEach(function (pair, j) {
+          var a = pair[0], h = Math.abs(a) * scale, y = a >= 0 ? base - h : base;
+          var cls = r.rho ? 'svg-good' : 'svg-bad';
+          svg.appendChild(el('rect', { x: x + j * 26, y: y, width: 22, height: Math.max(1, h), rx: 3, 'class': cls, opacity: pair[1] }));
+          svg.appendChild(el('text', { x: x + j * 26 + 11, y: a >= 0 ? y - 3 : y + h + 11, 'text-anchor': 'middle', 'font-size': 9.5, 'class': 'svg-fg' }, a.toFixed(2)));
+        });
+        svg.appendChild(el('text', { x: x + 24, y: 200, 'text-anchor': 'middle', 'font-size': 10, 'class': 'svg-muted' }, r.lb));
+        svg.appendChild(el('text', { x: x + 24, y: 214, 'text-anchor': 'middle', 'font-size': 9.5, 'class': 'svg-faint' }, 'R=' + r.R.toFixed(2)));
+      });
+      var lazyRows = rows.filter(function (r) { return r.lb.indexOf('不检索') >= 0 || r.lb.indexOf('假检索') >= 0; });
+      var lazyR = lazyRows.length ? lazyRows[0].R : null;
+      var lazyAdv = lazyRows.length ? comp.adv[rows.indexOf(lazyRows[0])] : null;
+      $('rw-out').innerHTML =
+        '奖励标准差：二值 ' + span(bin.std < 1e-6 ? 'bad' : 'acc', bin.std.toFixed(3)) + '  复合 ' + span('acc', comp.std.toFixed(3)) +
+        (bin.std < 1e-6 ? '  ← 二值下全组相同，advantage 全为 0，这个 prompt 对梯度没有贡献' : '') + '\n' +
+        '答对·有证据的奖励 ' + (1 + LAM_E * b - LAM_EFF * 0.10).toFixed(2) + '；' +
+        (lazyR != null ? (hack ? '答对·假检索 ' + span('bad', lazyR.toFixed(2)) + '（lazy 惩罚被一次无关检索抵消，只多付 0.03 的 c_eff）' : '答对·不检索 ' + span('q', lazyR.toFixed(2)) + '（lazy 惩罚生效）') + '，其 advantage = ' + lazyAdv.toFixed(2) : '组内没有 lazy 轨迹') + '\n' +
+        (k === 8 ? span('q', '全对组：二值奖励下被 DAPO 式过滤丢弃；复合奖励下仍按过程排序——学到的是过程偏好，不是正确性') + '\n' : (k === 0 ? span('q', '全错组：复合奖励只区分 “干净地错” 与 “被强制作答”，差 0.12') + '\n' : '')) +
+        span('q', '复合奖励只在正确轨迹内部摊开（0.85–1.25），错误轨迹都在 0 附近：组内排序先由 ρ 决定，再由过程项决定');
+    }
+    bind(['rw-k', 'rw-b', 'rw-l', 'rw-f', 'rw-hack'], draw);
+    draw();
+  })();
+
+  /* ---------------- 实验 C：nano 规模的三张账单 ---------------- */
+  (function () {
+    var svg = $('np-svg'); if (!svg) return;
+    function draw() {
+      var C = +$('np-c').value, T = +$('np-t').value, L = +$('np-l').value, Vk = +$('np-v').value, S = +$('np-s').value, a = +$('np-a').value, q = +$('np-q').value;
+      var useJudge = $('np-j') ? $('np-j').checked : false;
+      setOut('np-co', num(C)); setOut('np-to', T.toFixed(1)); setOut('np-lo', L + ' s'); setOut('np-vo', num(Vk * 1000)); setOut('np-so', S + ' MB'); setOut('np-ao', Math.round(a * 100) + '%'); setOut('np-qo', Math.round(q * 100) + '%');
+      var G = 8;
+      var epTime = T * L + (T - 1) * 0.1 + 2;          // 解码 + 检索 + judge（异步，不阻塞但计入周期）
+      var epsPerS = C / epTime, promptsPerS = epsPerS / G;
+      var memQps = epsPerS * (T - 1);
+      var frameMBps = memQps * 0.3 * 4 * 0.12;         // 约 30% 的检索是 visual，返回 4 帧 × 120 KB
+      var judgeQps = useJudge ? epsPerS : 0;
+      var tgQps = promptsPerS * a / q, vfQps = tgQps;
+      var auxTok = judgeQps * 380 + tgQps * 1580 + vfQps * 1220;
+      var auxGpus = Math.max(1, Math.ceil(auxTok / 40000));   // 8B 级辅助模型，每卡约 40K prefill tok/s
+      var totalTB = Vk * 1000 * S / 1024 / 1024;
+      var hotGB = (C / G) * S / 1024;
+      var coldMBps = promptsPerS * S;                 // 最坏：每个 prompt 都是冷视频
+      var replicas = Math.max(3, Math.ceil(memQps / 500));
+      clear(svg);
+      var items = [['记忆服务 /search', memQps, 'svg-dat'], [useJudge ? 'LLM judge' : 'judge（精确匹配，无需）', judgeQps, 'svg-wgt'], ['TaskGenerator', tgQps, 'svg-wgt'], ['Verifier', vfQps, 'svg-wgt']];
+      var mx = Math.max.apply(null, items.map(function (i) { return i[1]; })) || 1;
+      var left = 150, right = 110, barH = 18, gap = 8, y0 = 14;
+      items.forEach(function (it, i) {
+        var y = y0 + i * (barH + gap);
+        svg.appendChild(el('text', { x: left - 8, y: y + 13, 'text-anchor': 'end', 'font-size': 11.5, 'class': 'svg-muted' }, it[0]));
+        svg.appendChild(el('rect', { x: left, y: y, width: Math.max(2, it[1] / mx * (620 - left - right)), height: barH, rx: 4, 'class': it[2], opacity: 0.9 }));
+        svg.appendChild(el('text', { x: left + it[1] / mx * (620 - left - right) + 6, y: y + 13, 'font-size': 11.5, 'font-weight': 600, 'class': 'svg-fg' }, num(it[1], 1) + ' /s'));
+      });
+      $('np-out').innerHTML =
+        'episode 周期 ≈ ' + epTime.toFixed(0) + ' s → 完成 ' + span('acc', num(epsPerS, 1) + ' 条轨迹/s') + '，' + num(promptsPerS, 2) + ' 个 prompt/s（G=8）\n' +
+        '① 记忆服务：' + span('acc', num(memQps, 0) + ' QPS') + '，帧图带宽 ≈ ' + num(frameMBps, 1) + ' MB/s；按每副本 500 QPS 估需 ' + span(replicas > 8 ? 'bad' : 'ok', replicas + ' 个副本') + '\n' +
+        '   索引总量 ' + num(totalTB, 2) + ' TB（对象存储）；在途热集 ≈ ' + span('ok', num(hotGB, 1) + ' GB') + '（' + num(C / G) + ' 个视频）→ LRU 即可，不必全量驻留\n' +
+        '   冷加载最坏带宽 ' + num(coldMBps, 0) + ' MB/s' + (coldMBps > 500 ? span('q', '（偏高：长视频索引应把帧图拆成按需加载）') : '') + '\n' +
+        '② 辅助池：' + (useJudge ? 'judge ' + num(judgeQps, 1) + '/s，' : '打分为精确匹配（0 调用），') + 'TaskGen ' + num(tgQps, 2) + '/s，Verifier ' + num(vfQps, 2) + '/s → 约 ' + num(auxTok, 0) + ' prefill tok/s\n   → 自托管约 ' + span(auxGpus > 2 ? 'q' : 'ok', auxGpus + ' 块卡') + '（8B 级；32B 级约 ×4），或走 GPT-4o API 约 ' + num((tgQps + vfQps) * 86400) + ' 次/天' +
+        (a > 0 ? '；增广预生成后 TaskGen / Verifier 从关键路径消失，只剩补货' : '') + '\n' +
+        '③ 结论：' + (memQps < 2000 && auxGpus <= 2 ? span('ok', '这个规模下三张账单都很轻——瓶颈在推理引擎的解码，不在环境') : span('q', '账单开始变重：优先加记忆副本 / 把帧图按需加载，其次扩辅助池'));
+    }
+    bind(['np-c', 'np-t', 'np-l', 'np-v', 'np-s', 'np-a', 'np-q', 'np-j'], draw);
+    draw();
+  })();
+
+  /* ---------------- 目录高亮 ---------------- */
+  (function () {
+    var links = document.querySelectorAll('nav.toc a');
+    if (!links.length || !('IntersectionObserver' in window)) return;
+    var map = {};
+    links.forEach(function (a) { map[a.getAttribute('href').slice(1)] = a; });
+    var current = null;
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting && map[e.target.id]) {
+          if (current) current.classList.remove('active');
+          current = map[e.target.id]; current.classList.add('active');
+        }
+      });
+    }, { rootMargin: '-20% 0px -70% 0px' });
+    Object.keys(map).forEach(function (id) { var t = document.getElementById(id); if (t) io.observe(t); });
+  })();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1812 @@
+<title>LLM 强化学习与训推一致性</title>
+<meta name="description" content="从策略梯度、GAE、PPO 到 GRPO、TIS、ICE-POP、R3、Score Centering：结合 slime 源码的 LLM 强化学习算法详解">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700;900&display=swap">
+<style>
+/* Layout: 左侧粘性目录 + 约 780px 正文栏；图、交互实验、源码块都在正文栏内，窄屏退化为单栏 */
+:root{
+  --bg:#F4F6F8; --panel:#FFFFFF; --sunk:#EBEFF3; --fg:#161A21; --muted:#5A6371; --faint:#8A93A0; --rule:#D9DEE5;
+  --accent:#0B7A69; --accent-soft:#DDF0EB;
+  /* 三种策略的固定配色：q = SGLang 行为策略，p0 = 冻结训练策略，pθ = 当前可训练策略 */
+  --q:#B26A00; --q-soft:#FAEBD3;
+  --p0:#7044B5; --p0-soft:#ECE4F8;
+  --pt:#1C5DC0; --pt-soft:#E0EAF9;
+  --good:#2E7A48; --warn:#A16300; --bad:#B53C27;
+  --code-bg:#EDF0F4; --code-fg:#1F2430;
+  --hl-key:#8B2FA8; --hl-str:#2E7A48; --hl-num:#A15C00; --hl-com:#7A8494; --hl-fn:#1C5DC0; --hl-built:#0B7A69;
+  --font-display:"Noto Serif SC","Source Han Serif SC","Songti SC","STSong",serif;
+  --font-body:"Noto Sans SC","PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono","SFMono-Regular",Menlo,Consolas,monospace;
+  --radius:10px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0F1318; --panel:#161B22; --sunk:#1C222B; --fg:#E5E9EF; --muted:#9BA4B2; --faint:#6E7785; --rule:#2B323D;
+    --accent:#3CC4AE; --accent-soft:#12302B;
+    --q:#F0A93C; --q-soft:#3A2A12; --p0:#B79AF2; --p0-soft:#2A2140; --pt:#71A6F6; --pt-soft:#15284A;
+    --good:#5DBB7E; --warn:#E5A93E; --bad:#F07A63;
+    --code-bg:#1A2029; --code-fg:#D9DEE6;
+    --hl-key:#D49BEA; --hl-str:#8FD19E; --hl-num:#F2B866; --hl-com:#7D8796; --hl-fn:#86B4F8; --hl-built:#5ED3BF;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0F1318; --panel:#161B22; --sunk:#1C222B; --fg:#E5E9EF; --muted:#9BA4B2; --faint:#6E7785; --rule:#2B323D;
+  --accent:#3CC4AE; --accent-soft:#12302B;
+  --q:#F0A93C; --q-soft:#3A2A12; --p0:#B79AF2; --p0-soft:#2A2140; --pt:#71A6F6; --pt-soft:#15284A;
+  --good:#5DBB7E; --warn:#E5A93E; --bad:#F07A63;
+  --code-bg:#1A2029; --code-fg:#D9DEE6;
+  --hl-key:#D49BEA; --hl-str:#8FD19E; --hl-num:#F2B866; --hl-com:#7D8796; --hl-fn:#86B4F8; --hl-built:#5ED3BF;
+  color-scheme:dark;
+}
+
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:24px}
+@media (prefers-reduced-motion: reduce){html{scroll-behavior:auto}}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:16.5px;line-height:1.85;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+
+.wrap{display:grid;grid-template-columns:minmax(0,1fr);max-width:1160px;margin:0 auto;padding-inline:20px;padding-block:0 96px;gap:0}
+@media (min-width:1100px){.wrap{grid-template-columns:232px minmax(0,780px);column-gap:60px;justify-content:center}}
+main{min-width:0}
+
+/* ---------- 目录 ---------- */
+nav.toc{display:none}
+@media (min-width:1100px){
+  nav.toc{display:block;position:sticky;top:calc(env(safe-area-inset-top,0px) + 28px);align-self:start;max-height:calc(100vh - 56px);overflow:auto;padding-block:36px 24px;font-size:13.5px;line-height:1.55;scrollbar-width:thin}
+}
+nav.toc .toc-title{font-family:var(--font-display);font-weight:700;font-size:15px;margin:0 0 12px}
+nav.toc ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+nav.toc .toc-part{margin-top:14px;font-size:11.5px;letter-spacing:.12em;color:var(--faint);text-transform:uppercase}
+nav.toc a{display:block;color:var(--muted);text-decoration:none;padding:4px 10px;border-left:2px solid transparent;border-radius:0 6px 6px 0}
+nav.toc a:hover{color:var(--fg);background:var(--sunk)}
+nav.toc a.active{color:var(--fg);border-left-color:var(--accent);background:var(--accent-soft)}
+details.toc-mobile{margin:0 0 28px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel);padding:10px 16px}
+details.toc-mobile summary{cursor:pointer;font-weight:600}
+details.toc-mobile ol{margin:8px 0 4px;padding-left:20px;font-size:14.5px;line-height:1.7}
+@media (min-width:1100px){details.toc-mobile{display:none}}
+
+/* ---------- 标题与排版 ---------- */
+header.hero{padding-block:56px 28px}
+.eyebrow{font-size:12.5px;letter-spacing:.14em;color:var(--accent);font-weight:600;text-transform:uppercase;margin:0 0 14px}
+h1{font-family:var(--font-display);font-weight:900;font-size:clamp(30px,5.2vw,46px);line-height:1.22;letter-spacing:-.005em;margin:0 0 18px;text-wrap:balance}
+.lede{font-size:18px;color:var(--muted);max-width:40em;margin:0 0 22px}
+.meta{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13px;color:var(--faint);font-family:var(--font-mono)}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin:28px 0 0}
+.legend .pol-card{border-radius:var(--radius);padding:12px 14px;border:1px solid var(--rule);background:var(--panel);font-size:14px;line-height:1.6;min-width:0}
+.legend .pol-card b{font-family:var(--font-mono);font-size:16px;display:block;margin-bottom:2px}
+.pol-card.q{border-top:3px solid var(--q)} .pol-card.q b{color:var(--q)}
+.pol-card.p0{border-top:3px solid var(--p0)} .pol-card.p0 b{color:var(--p0)}
+.pol-card.pt{border-top:3px solid var(--pt)} .pol-card.pt b{color:var(--pt)}
+
+.part-head{margin:84px 0 8px;padding-top:26px;border-top:2px solid var(--fg)}
+.part-head .part-no{font-size:12.5px;letter-spacing:.16em;color:var(--muted);font-weight:600;text-transform:uppercase}
+.part-head h2{font-family:var(--font-display);font-weight:900;font-size:clamp(26px,4vw,34px);line-height:1.3;margin:6px 0 8px;text-wrap:balance}
+.part-head p{color:var(--muted);margin:0}
+
+section.chap{margin-top:56px}
+h3{font-family:var(--font-display);font-weight:700;font-size:clamp(21px,3vw,25px);line-height:1.4;margin:0 0 14px;text-wrap:balance;display:flex;gap:12px;align-items:baseline}
+h3 .no{font-family:var(--font-mono);font-size:.62em;color:var(--accent);font-weight:600;flex:none}
+h4{font-size:17px;font-weight:700;margin:30px 0 8px;text-wrap:balance}
+p{margin:0 0 16px}
+main ul,main ol{padding-left:1.4em;margin:0 0 16px}
+main li{margin:4px 0}
+strong{font-weight:700}
+.muted{color:var(--muted)}
+hr.soft{border:0;border-top:1px dashed var(--rule);margin:32px 0}
+
+code{font-family:var(--font-mono);font-size:.88em;background:var(--code-bg);color:var(--code-fg);padding:.1em .38em;border-radius:5px;word-break:break-word}
+.c-q{color:var(--q);font-weight:600} .c-p0{color:var(--p0);font-weight:600} .c-pt{color:var(--pt);font-weight:600}
+mjx-container .cq{color:var(--q)} mjx-container .cz{color:var(--p0)} mjx-container .ct{color:var(--pt)}
+mjx-container[display="true"]{overflow-x:auto;overflow-y:hidden;max-width:100%;padding-block:4px;margin:14px 0 !important}
+mjx-container{color:inherit;position:relative}
+mjx-assistive-mml{max-width:100% !important;right:0 !important}
+.wrap{overflow-x:clip}
+
+/* ---------- 信息块 ---------- */
+.box{border-radius:var(--radius);padding:16px 18px 6px;margin:22px 0;border:1px solid var(--rule);background:var(--panel)}
+.box > .box-label{font-size:12px;letter-spacing:.14em;font-weight:700;text-transform:uppercase;margin:0 0 6px;display:block}
+.box.clarify{border-left:4px solid var(--accent)} .box.clarify > .box-label{color:var(--accent)}
+.box.recap{background:var(--accent-soft);border-color:transparent} .box.recap > .box-label{color:var(--accent)}
+.box.think{border-style:dashed} .box.think > .box-label{color:var(--p0)}
+.box.warn{border-left:4px solid var(--warn)} .box.warn > .box-label{color:var(--warn)}
+.box.impl{border-left:4px solid var(--pt)} .box.impl > .box-label{color:var(--pt)}
+.box ol,.box ul{margin-bottom:12px}
+
+/* ---------- 图 ---------- */
+figure{margin:26px 0;padding:0}
+figure .fig-body{background:var(--panel);border:1px solid var(--rule);border-radius:var(--radius);padding:16px;overflow-x:auto}
+.fig-body > svg{display:block;width:100%;height:auto;color:var(--fg)}
+.fig-body > svg text{font-family:var(--font-body)}
+.fig-body > svg .mono{font-family:var(--font-mono)}
+@media (max-width:640px){.fig-body > svg{min-width:620px}}
+figcaption{font-size:14px;color:var(--muted);margin-top:10px;line-height:1.7}
+figcaption b{color:var(--fg)}
+.svg-fg{fill:var(--fg)} .svg-muted{fill:var(--muted)} .svg-faint{fill:var(--faint)}
+.svg-panel{fill:var(--panel)} .svg-sunk{fill:var(--sunk)} .svg-rule{stroke:var(--rule)}
+.svg-q{fill:var(--q)} .svg-p0{fill:var(--p0)} .svg-pt{fill:var(--pt)} .svg-acc{fill:var(--accent)}
+.svg-qs{fill:var(--q-soft)} .svg-p0s{fill:var(--p0-soft)} .svg-pts{fill:var(--pt-soft)} .svg-accs{fill:var(--accent-soft)}
+.st-q{stroke:var(--q)} .st-p0{stroke:var(--p0)} .st-pt{stroke:var(--pt)} .st-acc{stroke:var(--accent)} .st-fg{stroke:var(--fg)} .st-muted{stroke:var(--muted)} .st-rule{stroke:var(--rule)} .st-bad{stroke:var(--bad)}
+.svg-bad{fill:var(--bad)} .svg-good{fill:var(--good)}
+
+/* ---------- 表格 ---------- */
+.table-wrap{overflow-x:auto;margin:20px 0;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:14.5px;line-height:1.6}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--rule)}
+th{font-weight:700;background:var(--sunk);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td code{white-space:nowrap}
+
+/* ---------- 源码 ---------- */
+.src{margin:22px 0;border:1px solid var(--rule);border-radius:var(--radius);overflow:hidden;background:var(--code-bg)}
+.src-head{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px;padding:8px 14px;font-family:var(--font-mono);font-size:12.5px;color:var(--muted);border-bottom:1px solid var(--rule);background:var(--sunk)}
+.src-head a{color:var(--muted)}
+.src pre{margin:0;padding:14px 16px;overflow-x:auto;font-family:var(--font-mono);font-size:13px;line-height:1.65;color:var(--code-fg);tab-size:4}
+.src pre code{background:none;padding:0;font-size:inherit;border-radius:0;word-break:normal;white-space:pre}
+.hljs-keyword,.hljs-meta .hljs-keyword{color:var(--hl-key)}
+.hljs-string{color:var(--hl-str)}
+.hljs-number,.hljs-literal{color:var(--hl-num)}
+.hljs-comment{color:var(--hl-com);font-style:italic}
+.hljs-title,.hljs-title.function_{color:var(--hl-fn)}
+.hljs-built_in{color:var(--hl-built)}
+.hljs-params{color:inherit}
+.hljs-variable,.hljs-attr{color:var(--hl-fn)}
+
+/* ---------- 交互实验 ---------- */
+.lab{margin:26px 0;border:1px solid var(--rule);border-radius:var(--radius);background:var(--panel);overflow:hidden}
+.lab-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--rule);background:var(--sunk)}
+.lab-head .lab-title{font-weight:700;font-size:15px}
+.lab-head .lab-tag{font-size:11.5px;letter-spacing:.14em;color:var(--accent);font-weight:700;text-transform:uppercase}
+.lab-body{padding:14px 16px 16px;display:grid;gap:14px}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px 18px}
+.ctl{display:grid;gap:2px;font-size:13.5px;min-width:0}
+.ctl label{display:flex;justify-content:space-between;gap:8px;color:var(--muted)}
+.ctl label output{font-family:var(--font-mono);color:var(--fg)}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.seg{display:inline-flex;flex-wrap:wrap;border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+.seg button{font:inherit;font-size:13px;padding:5px 12px;border:0;background:var(--panel);color:var(--muted);cursor:pointer;border-right:1px solid var(--rule)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--panel)}
+.btn{font:inherit;font-size:13px;padding:5px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--panel);color:var(--fg);cursor:pointer}
+.btn:hover{border-color:var(--accent)}
+.readout{font-family:var(--font-mono);font-size:13px;line-height:1.75;background:var(--sunk);border-radius:8px;padding:10px 12px;overflow-x:auto;white-space:pre}
+.readout .ok{color:var(--good)} .readout .bad{color:var(--bad)} .readout .q{color:var(--q)} .readout .pt{color:var(--pt)} .readout .p0{color:var(--p0)} .readout .acc{color:var(--accent)}
+.plot-scroll{overflow-x:auto;min-width:0}
+.plot-scroll > svg{display:block;width:100%;height:auto;color:var(--fg)}
+.plot-scroll > svg text{font-family:var(--font-body)}
+@media (max-width:640px){.plot-scroll > svg{min-width:540px}}
+.lab-body{min-width:0}
+.lab-note{font-size:13.5px;color:var(--muted);margin:0}
+.reward-cells{display:flex;flex-wrap:wrap;gap:6px}
+.reward-cells button{font-family:var(--font-mono);font-size:14px;width:44px;height:38px;border-radius:8px;border:1px solid var(--rule);background:var(--panel);color:var(--fg);cursor:pointer}
+.reward-cells button.on{background:var(--good);border-color:var(--good);color:var(--panel)}
+.row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+.row > span.lbl{font-size:13.5px;color:var(--muted)}
+
+/* ---------- 尾部 ---------- */
+.refs{font-size:14.5px;line-height:1.75}
+.refs li{margin:6px 0}
+footer{margin-top:64px;padding-top:20px;border-top:1px solid var(--rule);font-size:13px;color:var(--faint)}
+</style>
+
+<div class="wrap">
+<nav class="toc" aria-label="目录">
+  <p class="toc-title">目录</p>
+  <ol>
+    <li><a href="#clarify">先把问题说清楚</a></li>
+    <li class="toc-part">第一部分 · RL 基础</li>
+    <li><a href="#s1">§1 RL 在解决什么问题</a></li>
+    <li><a href="#s2">§2 RL 算法地图</a></li>
+    <li><a href="#s3">§3 策略梯度定理</a></li>
+    <li><a href="#s4">§4 Baseline 与方差</a></li>
+    <li><a href="#s5">§5 Critic、TD 与 GAE</a></li>
+    <li><a href="#s6">§6 重要性采样</a></li>
+    <li><a href="#s7">§7 信任域、PPO 与 KL</a></li>
+    <li class="toc-part">第二部分 · LLM-RL 现实</li>
+    <li><a href="#s8">§8 把生成写成 MDP</a></li>
+    <li><a href="#s9">§9 RLHF-PPO 到 RLVR-GRPO</a></li>
+    <li><a href="#s10">§10 slime 的一轮训练</a></li>
+    <li><a href="#s11">§11 三个策略与训推不一致</a></li>
+    <li class="toc-part">第三部分 · 算法拆解</li>
+    <li><a href="#s12">§12 GRPO</a></li>
+    <li><a href="#s13">§13 同族变体</a></li>
+    <li><a href="#s14">§14 TIS</a></li>
+    <li><a href="#s15">§15 ICE-POP</a></li>
+    <li><a href="#s16">§16 R3 路由重放</a></li>
+    <li><a href="#s17">§17 Score Centering</a></li>
+    <li><a href="#s18">§18 组合、选择与验证</a></li>
+    <li><a href="#s19">§19 全篇 Recap 与思考</a></li>
+    <li><a href="#refs">参考资料</a></li>
+  </ol>
+</nav>
+
+<main>
+<header class="hero">
+  <p class="eyebrow">slime · 策略梯度 · 训推一致性</p>
+  <h1>LLM 强化学习：<br>从策略梯度到训推一致性</h1>
+  <p class="lede">这篇长文先补齐 RL 基础（策略梯度、baseline、GAE、重要性采样、PPO），再讲 LLM-RL 在真实系统里是怎么跑的，最后逐个拆解 GRPO、TIS、ICE-POP、R3 和 Score Centering：公式里每个符号在训练时对应哪个张量，slime 源码又是在哪一行实现的。</p>
+  <div class="meta"><span>源码基线：THUDM/slime main @ 05e3b01（2026-10-12）</span><span>原文：docs/zh/advanced/policy-mismatch.md</span></div>
+  <div class="legend" role="list" aria-label="全文固定使用的三种策略配色">
+    <div class="pol-card q" role="listitem"><b>q(a | h)</b>行为分布：真正产生 token 的 SGLang 采样器，带着量化、kernel、采样变换，甚至可能是过期权重。</div>
+    <div class="pol-card p0" role="listitem"><b>p₀(a | h)</b>冻结的训练策略：Megatron 在更新前重新算出的 old log-prob。</div>
+    <div class="pol-card pt" role="listitem"><b>p_θ(a | h)</b>当前可训练策略：Megatron 带梯度的 forward。</div>
+  </div>
+</header>
+
+<details class="toc-mobile">
+  <summary>目录</summary>
+  <ol>
+    <li><a href="#clarify">先把问题说清楚</a></li>
+    <li><a href="#s1">第一部分 · RL 基础（§1–§7）</a></li>
+    <li><a href="#s8">第二部分 · LLM-RL 现实（§8–§11）</a></li>
+    <li><a href="#s12">第三部分 · 算法拆解（§12–§18）</a></li>
+    <li><a href="#s19">全篇 Recap 与思考</a></li>
+    <li><a href="#refs">参考资料</a></li>
+  </ol>
+</details>
+
+<section class="box clarify" id="clarify">
+  <span class="box-label">先把问题说清楚</span>
+  <p>slime 文档那一页想回答的，其实是同一个问题：<strong>训练用的梯度公式默认样本来自当前策略，可现实里样本来自另一个引擎、另一种精度、甚至另一个权重版本，梯度还对不对？</strong>所以这篇文章按三层来写：</p>
+  <ol>
+    <li><strong>原理层</strong>：策略梯度为什么成立、依赖哪些前提（尤其是 “score 的期望为零” 这条引理）。</li>
+    <li><strong>系统层</strong>：LLM-RL 里 rollout 引擎和训练引擎是两套代码，前提在哪里被打破。</li>
+    <li><strong>算法层</strong>：GRPO、TIS、ICE-POP、R3、SC 各自修补哪一项误差，分别是精确恒等式、有偏近似还是工程近似，slime 又是怎样把它们落到张量上的。</li>
+  </ol>
+  <p>颜色约定贯穿全文：<span class="c-q">琥珀色 = q</span>，<span class="c-p0">紫色 = p₀</span>，<span class="c-pt">蓝色 = p_θ</span>。</p>
+</section>
+
+<!-- ======================= 第一部分 ======================= -->
+<div class="part-head" id="part1">
+  <div class="part-no">第一部分</div>
+  <h2>RL 基础：后面所有算法都建在这几块砖上</h2>
+  <p>只讲后文真正用得到的东西：目标函数、策略梯度、baseline、GAE、重要性采样、信任域。</p>
+</div>
+
+<section class="chap" id="s1">
+<h3><span class="no">§1</span>强化学习在解决什么问题</h3>
+<p>监督学习有标准答案，告诉模型 “应该输出什么”；强化学习只有<strong>评价</strong>，告诉模型 “刚才那样做有多好”。智能体在状态 $s_t$ 按策略 $\pi_\theta(a\mid s_t)$ 选动作 $a_t$，环境转移到 $s_{t+1}$ 并给出奖励 $r_t$。目标是让期望累计回报最大：</p>
+$$J(\theta)=\E_{\tau\sim\pi_\theta}\Big[\sum_{t\ge 0}\gamma^t r_t\Big],\qquad \tau=(s_0,a_0,r_0,s_1,a_1,r_1,\ldots).$$
+
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 780 250" role="img" aria-label="左：经典 RL 的智能体与环境循环；右：同一循环在 LLM 生成中的对应，动作是下一个 token，奖励只在结束时给出">
+    <defs><marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <g>
+      <text x="16" y="22" font-size="13" font-weight="700" class="svg-muted">经典 RL</text>
+      <rect x="105" y="36" width="170" height="58" rx="8" class="svg-pts st-pt" stroke-width="1.5"/>
+      <text x="190" y="60" font-size="14" font-weight="700" text-anchor="middle" class="svg-fg">智能体</text>
+      <text x="190" y="81" font-size="12.5" text-anchor="middle" class="svg-fg">策略 π_θ(a | s)</text>
+      <rect x="105" y="170" width="170" height="58" rx="8" class="svg-sunk st-muted" stroke-width="1.2"/>
+      <text x="190" y="194" font-size="14" font-weight="700" text-anchor="middle" class="svg-fg">环境</text>
+      <text x="190" y="215" font-size="12.5" text-anchor="middle" class="svg-fg">转移 P(s′ | s, a)、奖励 R</text>
+      <path d="M275,65 H325 V199 H281" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah1)"/>
+      <text x="318" y="130" font-size="12.5" text-anchor="end" class="svg-fg">动作 aₜ</text>
+      <path d="M105,199 H55 V65 H99" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah1)"/>
+      <text x="62" y="126" font-size="12.5" class="svg-fg">状态 sₜ₊₁</text>
+      <text x="62" y="144" font-size="12.5" class="svg-fg">奖励 rₜ</text>
+    </g>
+    <line x1="390" y1="14" x2="390" y2="236" class="st-rule" stroke-width="1" stroke-dasharray="4 4"/>
+    <g transform="translate(400,0)">
+      <text x="16" y="22" font-size="13" font-weight="700" class="svg-muted">LLM 生成（同一个循环）</text>
+      <rect x="105" y="36" width="190" height="58" rx="8" class="svg-pts st-pt" stroke-width="1.5"/>
+      <text x="200" y="60" font-size="14" font-weight="700" text-anchor="middle" class="svg-fg">语言模型</text>
+      <text x="200" y="81" font-size="12.5" text-anchor="middle" class="svg-fg">π_θ(aₜ | x, a&lt;ₜ)</text>
+      <rect x="105" y="170" width="190" height="58" rx="8" class="svg-sunk st-muted" stroke-width="1.2"/>
+      <text x="200" y="194" font-size="14" font-weight="700" text-anchor="middle" class="svg-fg">拼接 + 验证器</text>
+      <text x="200" y="215" font-size="12.5" text-anchor="middle" class="svg-fg">转移确定；EOS 处才给 R</text>
+      <path d="M295,65 H345 V199 H301" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah1)"/>
+      <text x="338" y="122" font-size="12.5" text-anchor="end" class="svg-fg">下一个</text>
+      <text x="338" y="140" font-size="12.5" text-anchor="end" class="svg-fg">token</text>
+      <path d="M105,199 H55 V65 H99" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah1)"/>
+      <text x="62" y="126" font-size="12.5" class="svg-fg">前缀 hₜ₊₁</text>
+      <text x="62" y="144" font-size="12.5" class="svg-fg">奖励 0,…,0,R</text>
+    </g>
+  </svg>
+  </div>
+  <figcaption><b>图 1</b>　同一个交互循环的两种实例。LLM 里 “环境” 几乎没有随机性：动作就是把 token 接到前缀后面，难点在于动作空间是整个词表、回合长达上万步、奖励只在最后出现一次。</figcaption>
+</figure>
+
+<p>后文反复出现的几个量：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>符号</th><th>定义</th><th>直觉</th></tr></thead>
+<tbody>
+<tr><td>回报 $G_t$</td><td>$\sum_{k\ge0}\gamma^k r_{t+k}$</td><td>从 $t$ 开始实际拿到的（折扣）总奖励，是随机变量</td></tr>
+<tr><td>状态价值 $V^\pi(s)$</td><td>$\E_\pi[G_t\mid s_t=s]$</td><td>站在 $s$ 上，按策略走下去平均能拿多少</td></tr>
+<tr><td>动作价值 $Q^\pi(s,a)$</td><td>$\E_\pi[G_t\mid s_t=s,a_t=a]$</td><td>先做 $a$，之后按策略走，平均能拿多少</td></tr>
+<tr><td>优势 $A^\pi(s,a)$</td><td>$Q^\pi(s,a)-V^\pi(s)$</td><td>这个动作比 “该状态下的平均水平” 好多少</td></tr>
+</tbody></table></div>
+<p>它们满足 Bellman 方程 $V^\pi(s)=\E_{a\sim\pi,\,s'}[\,r+\gamma V^\pi(s')\,]$。<strong>后面所有算法本质上都在用不同的办法估计优势 $A$</strong>：PPO 用 critic 加 GAE，GRPO 用同一 prompt 的组内比较，REINFORCE++ 用全 batch 白化。</p>
+</section>
+
+<section class="chap" id="s2">
+<h3><span class="no">§2</span>RL 算法地图</h3>
+<p>给一个 RL 算法定位，问三个问题就够了：<strong>是否学习环境模型？学的是价值、策略还是两者？训练数据由谁产生？</strong></p>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 800 330" role="img" aria-label="RL 算法分类树：先分 model-based 与 model-free，model-free 再分价值方法、策略梯度、Actor-Critic；LLM 后训练主要落在策略梯度与 Actor-Critic 两支">
+    <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <rect x="320" y="12" width="160" height="40" rx="8" class="svg-panel st-fg" stroke-width="1.5"/>
+    <text x="400" y="37" text-anchor="middle" font-size="14" font-weight="700" class="svg-fg">强化学习</text>
+    <path d="M400,52 V70 H150 V88 M400,70 H560 V88" fill="none" stroke="currentColor" stroke-width="1.2"/>
+    <rect x="50" y="88" width="200" height="44" rx="8" class="svg-sunk st-muted" stroke-width="1"/>
+    <text x="150" y="108" text-anchor="middle" font-size="13.5" font-weight="700" class="svg-fg">Model-based</text>
+    <text x="150" y="125" text-anchor="middle" font-size="11.5" class="svg-muted">学习或利用环境模型来规划</text>
+    <text x="150" y="156" text-anchor="middle" font-size="12" class="svg-muted">Dyna · MCTS 规划 · MuZero</text>
+    <rect x="460" y="88" width="200" height="44" rx="8" class="svg-sunk st-muted" stroke-width="1"/>
+    <text x="560" y="108" text-anchor="middle" font-size="13.5" font-weight="700" class="svg-fg">Model-free</text>
+    <text x="560" y="125" text-anchor="middle" font-size="11.5" class="svg-muted">只从采样到的经验里学</text>
+    <path d="M560,132 V150 H400 V168 M560,150 V168 M560,150 H720 V168" fill="none" stroke="currentColor" stroke-width="1.2"/>
+    <rect x="330" y="168" width="140" height="54" rx="8" class="svg-panel st-muted" stroke-width="1"/>
+    <text x="400" y="190" text-anchor="middle" font-size="13.5" font-weight="700" class="svg-fg">价值方法</text>
+    <text x="400" y="209" text-anchor="middle" font-size="11.5" class="svg-muted">Q-learning · DQN</text>
+    <rect x="490" y="168" width="140" height="54" rx="8" class="svg-accs st-acc" stroke-width="1.8"/>
+    <text x="560" y="190" text-anchor="middle" font-size="13.5" font-weight="700" class="svg-fg">策略梯度</text>
+    <text x="560" y="209" text-anchor="middle" font-size="11.5" class="svg-muted">REINFORCE · RLOO</text>
+    <rect x="650" y="168" width="140" height="54" rx="8" class="svg-accs st-acc" stroke-width="1.8"/>
+    <text x="720" y="190" text-anchor="middle" font-size="13.5" font-weight="700" class="svg-fg">Actor-Critic</text>
+    <text x="720" y="209" text-anchor="middle" font-size="11.5" class="svg-muted">A2C · TRPO · PPO · SAC</text>
+    <path d="M560,222 V250 M720,222 V250 M560,250 H720 M640,250 V262" fill="none" class="st-acc" stroke-width="1.8" marker-end="url(#ah2)" style="color:var(--accent)"/>
+    <rect x="470" y="264" width="320" height="52" rx="8" class="svg-panel st-acc" stroke-width="1.8"/>
+    <text x="630" y="286" text-anchor="middle" font-size="13" font-weight="700" class="svg-fg">LLM 后训练落在这里</text>
+    <text x="630" y="305" text-anchor="middle" font-size="11.5" class="svg-muted">PPO（有 critic）· GRPO / REINFORCE++（无 critic）</text>
+    <text x="20" y="232" font-size="12" font-weight="700" class="svg-fg">两条正交的轴</text>
+    <text x="20" y="254" font-size="12" class="svg-muted">数据由谁产生：on-policy ⟷ off-policy</text>
+    <text x="20" y="274" font-size="12" class="svg-muted">何时产生：online 边采边训 ⟷ offline 固定数据</text>
+    <text x="20" y="300" font-size="12" class="svg-muted">DPO 属于 offline 偏好优化，不走 rollout 循环</text>
+  </svg>
+  </div>
+  <figcaption><b>图 2</b>　LLM 后训练用的几乎都是 model-free 的策略优化。“on-policy” 这个标签在 LLM 系统里尤其要打问号：§11 会说明，哪怕两个引擎加载了同一个 checkpoint，样本也不严格来自训练策略。</figcaption>
+</figure>
+
+<p>把常见的 LLM-RL 算法放进这张图，再标上 slime 里的开关：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>算法</th><th>Advantage 从哪来</th><th>重要性比值的粒度</th><th>slime 开关</th></tr></thead>
+<tbody>
+<tr><td>PPO（RLHF 经典）</td><td>critic + GAE，逐 token</td><td>token，clip</td><td><code>--advantage-estimator ppo</code></td></tr>
+<tr><td>GRPO</td><td>同 prompt 组内 reward 标准化，整条回答共用</td><td>token，clip</td><td><code>grpo</code>（默认）</td></tr>
+<tr><td>Dr.GRPO 式</td><td>只减组均值，不除标准差</td><td>token，clip</td><td><code>grpo</code> + <code>--disable-grpo-std-normalization</code></td></tr>
+<tr><td>GSPO</td><td>同 GRPO</td><td>序列级（log 比值取平均）</td><td><code>gspo</code></td></tr>
+<tr><td>CISPO</td><td>同 GRPO</td><td>token，裁剪权重但不截断梯度</td><td><code>cispo</code></td></tr>
+<tr><td>REINFORCE++</td><td>含 KL 的折扣回报，全 batch 白化</td><td>token，clip</td><td><code>reinforce_plus_plus</code></td></tr>
+<tr><td>REINFORCE + SC</td><td>组内中心化 reward</td><td>无 clip，score 中心化</td><td><code>--use-score-centering</code></td></tr>
+</tbody></table></div>
+</section>
+
+<section class="chap" id="s3">
+<h3><span class="no">§3</span>策略梯度定理：一切的起点</h3>
+<p>用 LLM 的记号：$x$ 是 prompt，$y=(a_1,\ldots,a_T)$ 是回答，$h_t=(x,a_{&lt;t})$ 是前缀，奖励 $R(x,y)$ 由验证器给出、不依赖参数。目标是</p>
+$$J(\theta)=\sum_y p_\theta(y\mid x)\,R(x,y).$$
+<p>难点在于：$y$ 是<strong>采样</strong>出来的，采样这一步不可导。<strong>对数导数技巧</strong>把梯度从 “分布” 挪到 “对数概率” 上：</p>
+$$\nabla_\theta J=\sum_y \nabla_\theta p_\theta(y\mid x)\,R=\sum_y p_\theta(y\mid x)\,\nabla_\theta\log p_\theta(y\mid x)\,R=\E_{y\sim p_\theta}\big[R\,\nabla_\theta\log p_\theta(y\mid x)\big].$$
+<p>再用自回归分解 $\log p_\theta(y\mid x)=\sum_t\log p_\theta(a_t\mid h_t)$，记 <strong>score</strong> $s_a=\nabla_\theta\log p_\theta(a\mid h)$：</p>
+$$\nabla_\theta J=\E_{y\sim p_\theta}\Big[R\sum_{t=1}^{T} s_{a_t}\Big].$$
+<p>这就是 REINFORCE。期望可以用采样估计：采一条回答，算 $R$，把每个 token 的 $\log p$ 往 $R$ 的方向推。实际代码里写成一个 “求导后方向正确” 的代理 loss：</p>
+$$\ell(\theta)=-\sg(R)\sum_t\log p_\theta(a_t\mid h_t),\qquad -\nabla\ell=R\sum_t s_{a_t}.$$
+<p>其中 $\sg(\cdot)$ 是 stop-gradient。slime 的 REINFORCE 分支一字不差就是这一行：<code>pg_loss = -advantages.detach() * log_probs</code>。<strong>loss 不等于目标函数，它只是梯度的载体</strong>；后面 TIS、SC 改的也都是这个载体。</p>
+
+<h4>贯穿全文的引理：score 在自己的分布下均值为零</h4>
+<p>固定前缀 $h$，只要概率可微、归一化、求和与求导可交换：</p>
+$$\sum_a p_\theta(a\mid h)\,s_a=\sum_a\nabla_\theta p_\theta(a\mid h)=\nabla_\theta\sum_a p_\theta(a\mid h)=\nabla_\theta 1=0.$$
+<p>对 softmax 可以把它写得完全具体。设 logits 为 $z$、$p=\operatorname{softmax}(z)$，则 $\partial\log p_a/\partial z_j=\mathbf 1_{a=j}-p_j$，也就是在 logit 坐标下 $s_a=e_a-p$（$e_a$ 是 one-hot）。于是</p>
+$$\sum_a p_a(e_a-p)=p-p=0,\qquad\text{但}\qquad \sum_a q_a(e_a-p)=q-p\neq 0\ \ (q\neq p).$$
+<p>右边这一行就是第三部分 SC 的出发点：<strong>样本如果来自另一个分布 $q$，score 的均值就不再是零。</strong>下面的小实验可以直接看到这一点。</p>
+
+<div class="lab" id="lab-score">
+  <div class="lab-head"><span class="lab-title">实验 A · softmax 的 score 与它的均值</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="controls">
+      <div class="ctl"><label for="sa-z1">训练 logit z₁ <output id="sa-z1o"></output></label><input type="range" id="sa-z1" min="-3" max="3" step="0.1" value="1.2"></div>
+      <div class="ctl"><label for="sa-z2">训练 logit z₂ <output id="sa-z2o"></output></label><input type="range" id="sa-z2" min="-3" max="3" step="0.1" value="0.5"></div>
+      <div class="ctl"><label for="sa-z3">训练 logit z₃ <output id="sa-z3o"></output></label><input type="range" id="sa-z3" min="-3" max="3" step="0.1" value="-0.6"></div>
+      <div class="ctl"><label for="sa-d">采样器对 token 1 的 logit 偏差 δ <output id="sa-do"></output></label><input type="range" id="sa-d" min="-1.5" max="1.5" step="0.05" value="0.4"></div>
+    </div>
+    <div class="plot-scroll"><svg id="sa-svg" viewBox="0 0 620 170" role="img" aria-label="三个 token 在训练分布 p 与采样分布 q 下的概率柱状图"></svg></div>
+    <div class="readout" id="sa-out"></div>
+    <p class="lab-note">δ 模拟 “推理引擎的 logits 和训练引擎差了一点”。把 δ 拖到 0，$\sum q_a s_a$ 立刻归零；只要 δ≠0，它就等于 $q-p$。</p>
+  </div>
+</div>
+</section>
+
+<section class="chap" id="s4">
+<h3><span class="no">§4</span>Baseline 与方差：为什么能减一个数</h3>
+<p>纯 REINFORCE 的方差非常大：如果所有回答的 $R$ 都是正数，每个被采到的 token 都会被往上推，只是推的力度不同。解决办法是减掉一个 <strong>baseline</strong> $b(h_t)$，只要它不依赖当前动作 $a_t$：</p>
+$$\E_{a_t\sim p_\theta(\cdot\mid h_t)}\big[b(h_t)\,s_{a_t}\big]=b(h_t)\sum_a p_\theta(a\mid h_t)\,s_a=0.$$
+<p>所以 $\E[(R-b)\,s]=\E[R\,s]$：期望不变，方差下降。$b$ 越接近 $\E[R\mid h_t]$，$R-b$ 的波动就越小，最自然的选择是价值函数 $V(h_t)$，此时 $R-b$ 就是优势的一个估计。在一般 MDP 里，还可以利用因果性：$t$ 之前的奖励与 $a_t$ 无关，只保留 reward-to-go：</p>
+$$\nabla_\theta J=\E\Big[\sum_t s_{a_t}\,\big(G_t-b(s_t)\big)\Big]=\E\Big[\sum_t s_{a_t}\,A^\pi(s_t,a_t)\Big].$$
+
+<div class="box warn">
+  <span class="box-label">关键前提</span>
+  <p>上面消掉 baseline 用的是 $\sum_a p_\theta(a\mid h)s_a=0$，<strong>求和权重必须是 $p_\theta$ 自己</strong>。如果 token 实际是从 <span class="c-q">q</span> 采的，那么 $\E_q[b\,s]=b\,\mu$，其中 $\mu=\sum_a q_a s_a\neq 0$，baseline 本身就会带来一项偏差 $b\mu$。slime 文档强调的那句 “两个引擎加载了同名 checkpoint，并不证明训练是 on-policy”，说的正是这件事。</p>
+</div>
+</section>
+
+<section class="chap" id="s5">
+<h3><span class="no">§5</span>Critic、TD 误差与 GAE</h3>
+<p>Actor-Critic 用一个神经网络 $V_\phi$ 近似价值函数，再用它构造优势。最简单的一步估计是 <strong>TD 误差</strong>：</p>
+$$\delta_t=r_t+\gamma V_\phi(s_{t+1})-V_\phi(s_t).$$
+<p>$\delta_t$ 只看一步、方差小，但完全依赖 $V_\phi$ 是否准确（有偏）；蒙特卡洛的 $G_t-V_\phi(s_t)$ 无偏但方差大。<strong>GAE</strong>（Generalized Advantage Estimation）在两者之间连续插值，对所有 $n$ 步估计做指数加权：</p>
+$$\hat A_t^{\mathrm{GAE}(\gamma,\lambda)}=\sum_{l\ge 0}(\gamma\lambda)^l\,\delta_{t+l},\qquad\text{等价递推：}\ \hat A_t=\delta_t+\gamma\lambda\,\hat A_{t+1}.$$
+<ul>
+  <li>$\lambda=0$：$\hat A_t=\delta_t$，方差最小、偏差最大。</li>
+  <li>$\lambda=1$：$\hat A_t=\sum_l\gamma^l r_{t+l}-V_\phi(s_t)=G_t-V_\phi(s_t)$，中间的 $V$ 全部望远镜相消。</li>
+</ul>
+<p>LLM 场景下 slime 的默认值是 $\gamma=\lambda=1$（<code>--gamma 1.0 --lambd 1.0</code>），也就是 “最终回报减当前前缀的价值”。奖励又只在最后一个 token 出现，所以 critic 的作用就是给每个前缀一个 “截至此处成功率的估计”，让不同位置的 token 拿到不同的 advantage。</p>
+
+<div class="lab" id="lab-gae">
+  <div class="lab-head"><span class="lab-title">实验 B · GAE 的 γ 与 λ</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="row"><span class="lbl">奖励形态</span>
+      <div class="seg" id="gae-mode"><button type="button" data-v="sparse" aria-pressed="true">稀疏：只有 EOS 给 1</button><button type="button" data-v="dense" aria-pressed="false">稠密：中途也有奖励</button></div>
+    </div>
+    <div class="controls">
+      <div class="ctl"><label for="gae-g">γ 折扣 <output id="gae-go"></output></label><input type="range" id="gae-g" min="0.8" max="1" step="0.01" value="1"></div>
+      <div class="ctl"><label for="gae-l">λ 偏差-方差折中 <output id="gae-lo"></output></label><input type="range" id="gae-l" min="0" max="1" step="0.05" value="0.95"></div>
+    </div>
+    <div class="plot-scroll"><svg id="gae-svg" viewBox="0 0 620 220" role="img" aria-label="8 个 token 位置上的 TD 误差与 GAE 优势"></svg></div>
+    <div class="readout" id="gae-out"></div>
+    <p class="lab-note">critic 的估计 $V(s_t)$ 是固定的一组示例值（0.40 → 0.85，模拟 “越写越有把握”）。把 λ 拉到 0，每个位置只剩自己的 δₜ；拉到 1，就变成 $G_t-V(s_t)$。</p>
+  </div>
+</div>
+
+<p>slime 的 PPO 分支先把 KL 惩罚摊到每个 token、把 reward 加到最后一个 token，再交给 GAE：</p>
+<div class="src">
+  <div class="src-head"><span>slime/backends/megatron_utils/loss.py · compute_advantages_and_returns</span><a href="https://github.com/THUDM/slime/blob/main/slime/backends/megatron_utils/loss.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">elif args.advantage_estimator == "ppo":
+    old_rewards = rewards
+    rewards = []
+    kl_coef = -args.kl_coef
+    cp_rank = mpu.get_context_parallel_rank()
+    for reward, per_token_kl in zip(old_rewards, kl, strict=False):
+        token_level_rewards = per_token_kl * kl_coef      # r_t = -β·KL_t
+        if cp_rank == 0:
+            token_level_rewards[-1] += reward             # 最后一个 token 加上 R
+        rewards.append(token_level_rewards)
+    advantages, returns = get_advantages_and_returns_batch(
+        total_lengths, response_lengths, values, rewards, args.gamma, args.lambd
+    )</code></pre>
+</div>
+<p>GAE 的递推 $\hat A_t=\delta_t+\gamma\lambda\hat A_{t+1}$ 天然是串行的，长度上万的回答逐 token 回溯会很慢。slime 的 <code>chunked_gae</code> 把它改写成 “对 $\delta$ 做折扣累加”，再用<strong>分块并行扫描</strong>计算：每 128 个位置一块，块内用一个上三角矩阵 $M_{ij}=(\gamma\lambda)^{j-i}$ 做一次矩阵乘，块间只串行传递一个标量。</p>
+<div class="src">
+  <div class="src-head"><span>slime/utils/ppo_utils.py · chunked_gae / chunked_discounted_returns（节选）</span><a href="https://github.com/THUDM/slime/blob/main/slime/utils/ppo_utils.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">def chunked_gae(rewards, values, gamma, lambd, chunk_size=128):
+    next_values = torch.cat([values[:, 1:], torch.zeros(B, 1, ...)], dim=1)
+    deltas = rewards + gamma * next_values - values               # δ_t
+    advantages = chunked_discounted_returns(deltas, gamma * lambd, chunk_size)
+    returns = advantages + values                                  # critic 的回归目标
+    return advantages, returns
+
+# chunked_discounted_returns 内部：
+#   反转序列后递推变成 S[i] = x[i] + d * S[i-1]
+#   M[i, j] = d ** (j - i)  (j >= i)，块内 S_local = x_chunk @ M  一次矩阵乘
+#   块间：S_global = S_local + s_prev * d ** (1..C)，只串行 T / C 次</code></pre>
+</div>
+<p>critic 自己的 loss 也带裁剪，对应 <code>value_loss_function</code> 和 <code>--value-clip</code>（默认 0.2）：</p>
+$$\mathcal L_V=\max\Big((V-G)^2,\ \big(V_{\text{old}}+\clip(V-V_{\text{old}},-c,c)-G\big)^2\Big).$$
+</section>
+
+<section class="chap" id="s6">
+<h3><span class="no">§6</span>重要性采样：用别人的样本估计自己的期望</h3>
+<p>样本来自分布 $q$，想估计 $p$ 下的期望，只要在 $p(a)f(a)\neq 0$ 的地方都有 $q(a)>0$，就有<strong>换测度恒等式</strong>：</p>
+$$\E_{p}[f(a)]=\sum_a q(a)\frac{p(a)}{q(a)}f(a)=\E_q\big[\rho_a f(a)\big],\qquad \rho_a=\frac{p(a)}{q(a)}=\exp(\log p(a)-\log q(a)).$$
+<p>这是精确的、无偏的。代价是方差：$q$ 很小而 $p$ 不小的地方，$\rho$ 会非常大。放到整条回答上，序列级的权重是 token 比值的连乘：</p>
+$$\frac{p(y\mid x)}{q(y\mid x)}=\prod_{t=1}^{T}\rho_t .$$
+<p>估算一下它有多糟。假设每个 token 的 $\log\rho_t$ 独立服从 $\mathcal N(-\sigma^2/2,\sigma^2)$（这样 $\E[\rho_t]=1$），则 $\E\big[(\prod_t\rho_t)^2\big]=e^{T\sigma^2}$。取很温和的 $\sigma=0.05$、回答长 $T=8000$，二阶矩约是 $e^{20}\approx 4.9\times10^{8}$。<strong>序列级重要性采样在长回答上基本不可用。</strong></p>
+<p>实际做法是逐 token 使用 $\rho_t$，只修正 “固定前缀下这个 token 的选择概率”，不修正 “前缀本身的分布”。这是一个有偏但可用的 surrogate。下一节 PPO 的比值 $r_t$ 用的也是同一个近似。</p>
+<div class="box warn">
+  <span class="box-label">支撑集</span>
+  <p>恒等式要求 $q(a)>0$。如果推理端用了 top-p 截断，被截掉的 token 在 $q$ 下概率为 0，而训练端的完整 softmax 仍给它们正概率，比值就没有定义。slime 的 top-p replay 会记录采样时的 nucleus，训练时在同一个支撑集上重新归一化 $p_\theta$（<code>_build_topp_keep_mask</code>）。</p>
+</div>
+</section>
+
+<section class="chap" id="s7">
+<h3><span class="no">§7</span>信任域、PPO-clip 与 KL</h3>
+<p>一批样本只用一次太浪费。如果样本来自冻结策略 <span class="c-p0">p₀</span>，可以构造 surrogate</p>
+$$L(\theta)=\E_{h,a\sim \pz}\big[r_t(\theta)\,A_t\big],\qquad r_t(\theta)=\frac{\pth(a_t\mid h_t)}{\pz(a_t\mid h_t)}.$$
+<p>在 $\theta=\theta_0$ 处 $\nabla r_t=r_t\nabla\log\pth=s_{a_t}$，所以 $\nabla L$ 恰好等于策略梯度。但 $L$ 忽略了 “参数变了之后前缀分布也会变”，只在 $\pth$ 离 $\pz$ 不远时可信。TRPO 用 KL 约束显式限制步长；<strong>PPO</strong> 用一个便宜的裁剪近似它：</p>
+$$J_{\rm clip}=\E\Big[\min\big(r_tA_t,\ \clip(r_t,1-\epsilon_-,1+\epsilon_+)\,A_t\big)\Big].$$
+<p>取 min 得到的是一个<strong>悲观下界</strong>：对目标有利的方向走过头了就不再给奖励，对目标不利的方向则照常惩罚。四种情况：</p>
+<div class="table-wrap"><table>
+<thead><tr><th></th><th>$r_t&lt;1-\epsilon_-$</th><th>$1-\epsilon_-\le r_t\le 1+\epsilon_+$</th><th>$r_t&gt;1+\epsilon_+$</th></tr></thead>
+<tbody>
+<tr><td>$A_t&gt;0$（想提高概率）</td><td>未裁剪，梯度照常把概率往回拉</td><td>正常梯度</td><td><strong>裁剪</strong>，梯度为 0：已经提得够多</td></tr>
+<tr><td>$A_t&lt;0$（想降低概率）</td><td><strong>裁剪</strong>，梯度为 0：已经降得够多</td><td>正常梯度</td><td>未裁剪，继续惩罚；dual-clip 会在 $c\lvert A\rvert$ 处封顶</td></tr>
+</tbody></table></div>
+
+<div class="lab" id="lab-clip">
+  <div class="lab-head"><span class="lab-title">实验 C · PPO-clip 的目标曲线</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="row"><span class="lbl">Advantage 符号</span>
+      <div class="seg" id="clip-sign"><button type="button" data-v="1" aria-pressed="true">A = +1</button><button type="button" data-v="-1" aria-pressed="false">A = −1</button></div>
+      <label class="row" style="gap:6px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="clip-dual"> dual-clip（c = 3）</label>
+    </div>
+    <div class="controls">
+      <div class="ctl"><label for="clip-lo">ε₋（--eps-clip） <output id="clip-loo"></output></label><input type="range" id="clip-lo" min="0.05" max="0.5" step="0.01" value="0.2"></div>
+      <div class="ctl"><label for="clip-hi">ε₊（--eps-clip-high） <output id="clip-hio"></output></label><input type="range" id="clip-hi" min="0.05" max="0.6" step="0.01" value="0.28"></div>
+      <div class="ctl"><label for="clip-r">观察点 r <output id="clip-ro"></output></label><input type="range" id="clip-r" min="0" max="4" step="0.01" value="1.35"></div>
+    </div>
+    <div class="plot-scroll"><svg id="clip-svg" viewBox="0 0 620 240" role="img" aria-label="PPO 裁剪目标随比值 r 变化的曲线，阴影区为梯度为零的区域"></svg></div>
+    <div class="readout" id="clip-out"></div>
+    <p class="lab-note">实线是 $\min(rA,\clip(r)A)$，虚线是未裁剪的 $rA$，阴影区梯度为 0。默认 ε₊=0.28 &gt; ε₋=0.2，即 DAPO 的 clip-higher：给低概率 token 更多 “往上涨” 的空间，缓解熵坍缩。</p>
+  </div>
+</div>
+
+<p>slime 的实现把 “最大化目标” 写成 “最小化 loss”，所以 min 变成 max：</p>
+<div class="src">
+  <div class="src-head"><span>slime/utils/ppo_utils.py · compute_policy_loss</span><a href="https://github.com/THUDM/slime/blob/main/slime/utils/ppo_utils.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">def compute_policy_loss(ppo_kl, advantages, eps_clip, eps_clip_high, eps_clip_c=None):
+    ratio = (-ppo_kl).exp()                                   # ppo_kl = log p0 - log pθ  ⇒  ratio = pθ/p0
+    pg_losses1 = -ratio * advantages
+    pg_losses2 = -ratio.clamp(1 - eps_clip, 1 + eps_clip_high) * advantages
+    clip_pg_losses1 = torch.maximum(pg_losses1, pg_losses2)   # = -min(rA, clip(r)A)
+    clipfrac = torch.gt(pg_losses2, pg_losses1).float()       # 被裁剪的 token 比例
+
+    if eps_clip_c is not None:                                # dual-clip：A&lt;0 时 loss 不超过 c·|A|
+        pg_losses3 = -eps_clip_c * advantages
+        clip_pg_losses2 = torch.min(pg_losses3, clip_pg_losses1)
+        pg_losses = torch.where(advantages &lt; 0, clip_pg_losses2, clip_pg_losses1)
+    else:
+        pg_losses = clip_pg_losses1
+    return pg_losses, clipfrac</code></pre>
+</div>
+
+<div class="box impl">
+  <span class="box-label">slime 细节：clip 什么时候真的生效</span>
+  <p>如果每个 rollout 只做<strong>一次</strong>优化器更新，并且不需要单独重算 old log-prob（KL 系数为 0、不开 TIS 指标等），slime 会走 <code>can_reuse_log_probs_in_loss</code>：在 loss 里直接令 <code>old_log_probs = log_probs.detach()</code>，此时 $r\equiv1$，clip 永远不会触发，PPO loss 退化为 $-A\log\pth$ 的梯度。clip 只在两种情况下起作用：一是 <code>--num-steps-per-rollout &gt; 1</code>，同一批数据拆成多个 minibatch，从第二步起 $\pth\neq\pz$；二是 <code>--use-rollout-logprobs</code>，直接拿 <span class="c-q">q</span> 当分母，训推差异会让 $r\neq 1$。</p>
+</div>
+
+<h4>KL 正则：两种放法，三种估计器</h4>
+<p>为了不让策略离参考模型 $\pi_{\rm ref}$ 太远，可以加 KL。slime 区分两种位置（两者不能同时开）：</p>
+<ul>
+  <li><strong>放进 reward</strong>（<code>--kl-coef</code>）：$r_t\leftarrow r_t-\beta\,\mathrm{KL}_t$，进入 advantage 计算，PPO 和 REINFORCE++ 用这种。</li>
+  <li><strong>放进 loss</strong>（<code>--use-kl-loss --kl-loss-coef</code>）：$\mathcal L\leftarrow\mathcal L+\beta\cdot\widehat{\mathrm{KL}}$，GRPO 原论文用这种。</li>
+</ul>
+<p>令 $\ell=\log\pth-\log\pi_{\rm ref}$，单样本 KL 估计器（Schulman 的 k1/k2/k3）为：</p>
+$$k_1=\ell,\qquad k_2=\tfrac12\ell^2,\qquad k_3=e^{-\ell}-1+\ell .$$
+<p>$k_3$ 非负、对 $\mathrm{KL}(\pth\Vert\pi_{\rm ref})$ 无偏且方差小，<code>low_var_kl</code> 就是加了 $[-10,10]$ 截断的 $k_3$。<code>--use-unbiased-kl</code> 再乘上 $\pth/\pz$，修正 “样本来自 old 策略” 带来的偏差（DeepSeek-V3.2 报告中的做法）。</p>
+
+<div class="box recap">
+  <span class="box-label">第一部分 Recap</span>
+  <ol>
+    <li>策略梯度 $\nabla J=\E_{p_\theta}[R\sum_t s_{a_t}]$ 靠对数导数技巧绕开采样不可导；代码里写成 $-\sg(A)\log p$。</li>
+    <li>引理 $\sum_a p_\theta(a)s_a=0$ 是 baseline 能 “白减” 的唯一理由，而且<strong>只在 $p_\theta$ 加权下成立</strong>。</li>
+    <li>优势估计是各算法的主要分歧：GAE 用 critic 在偏差和方差之间插值，LLM 默认取 $\gamma=\lambda=1$。</li>
+    <li>重要性采样是精确恒等式，但序列级连乘的方差随长度指数爆炸，实践中都退回 token 级 surrogate。</li>
+    <li>PPO-clip 是一个悲观的局部 surrogate，只限制 “有利方向” 的步长；单步更新时它根本不生效。</li>
+  </ol>
+</div>
+<div class="box think">
+  <span class="box-label">启发思考</span>
+  <ul>
+    <li>LLM 的转移是确定的，$Q(h_t,a_t)=V(h_{t+1})$。那么 $\gamma=\lambda=1$ 的 GAE 给出的 $A_t=R-V(h_t)$，和 “相邻前缀价值之差” $V(h_{t+1})-V(h_t)$ 有什么关系？critic 如果学不准，token 级信用分配还剩多少？</li>
+    <li>PPO 的 $r_t$ 和 §6 的 token 级 IS 用的是同一个 “忽略前缀分布变化” 的近似。既然如此，为什么 PPO 要用 clip，而第三部分的 TIS 选择截断权重？</li>
+  </ul>
+</div>
+</section>
+
+<!-- ======================= 第二部分 ======================= -->
+<div class="part-head" id="part2">
+  <div class="part-no">第二部分</div>
+  <h2>LLM-RL 的真实情况：两个引擎、三个策略</h2>
+  <p>把教科书的假设逐条对照真实系统，看哪些成立、哪些被打破。</p>
+</div>
+
+<section class="chap" id="s8">
+<h3><span class="no">§8</span>把文本生成写成 MDP</h3>
+<p>状态是前缀 $h_t=(x,a_{&lt;t})$，动作是下一个 token $a_t\in\mathcal V$，转移是确定性的拼接 $h_{t+1}=(h_t,a_t)$，生成到 EOS 或长度上限结束，奖励 $R(x,y)$ 通常只在最后一步给出，折扣取 $\gamma=1$。</p>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 780 200" role="img" aria-label="token 级 MDP：prompt 之后每个 token 是一个动作，前缀是状态，奖励只在 EOS 处出现，可选的 KL 惩罚出现在每个 token 上">
+    <defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <text x="10" y="74" font-size="12" class="svg-muted">token</text>
+    <text x="10" y="132" font-size="12" class="svg-muted">奖励</text>
+    <text x="10" y="166" font-size="12" class="svg-muted">KL 惩罚</text>
+    <rect x="70" y="50" width="150" height="40" rx="6" class="svg-sunk st-muted" stroke-width="1"/>
+    <text x="145" y="75" text-anchor="middle" font-size="13" class="svg-fg">prompt x</text>
+    <g font-size="13" text-anchor="middle">
+      <rect x="232" y="50" width="66" height="40" rx="6" class="svg-pts st-pt" stroke-width="1.3"/><text x="265" y="75" class="svg-fg mono">a₁</text>
+      <rect x="306" y="50" width="66" height="40" rx="6" class="svg-pts st-pt" stroke-width="1.3"/><text x="339" y="75" class="svg-fg mono">a₂</text>
+      <rect x="380" y="50" width="66" height="40" rx="6" class="svg-pts st-pt" stroke-width="1.3"/><text x="413" y="75" class="svg-fg mono">a₃</text>
+      <text x="485" y="75" class="svg-muted">⋯</text>
+      <rect x="524" y="50" width="66" height="40" rx="6" class="svg-pts st-pt" stroke-width="1.3"/><text x="557" y="75" class="svg-fg mono">a_T</text>
+      <rect x="598" y="50" width="66" height="40" rx="6" class="svg-pts st-pt" stroke-width="1.3"/><text x="631" y="75" class="svg-fg mono">EOS</text>
+    </g>
+    <path d="M70,40 V30 H372 V40" fill="none" class="st-muted" stroke-width="1.2"/>
+    <text x="221" y="22" text-anchor="middle" font-size="12" class="svg-muted">状态 h₃ = (x, a₁, a₂)，用来预测 a₃</text>
+    <g font-size="13" text-anchor="middle" class="svg-muted">
+      <text x="265" y="132">0</text><text x="339" y="132">0</text><text x="413" y="132">0</text><text x="485" y="132">⋯</text><text x="557" y="132">0</text>
+    </g>
+    <text x="631" y="132" text-anchor="middle" font-size="14" font-weight="700" class="svg-acc">R</text>
+    <g font-size="12" text-anchor="middle" class="svg-faint">
+      <text x="265" y="166">−βKL₁</text><text x="339" y="166">−βKL₂</text><text x="413" y="166">−βKL₃</text><text x="485" y="166">⋯</text><text x="557" y="166">−βKL_T</text><text x="631" y="166">−βKL</text>
+    </g>
+    <rect x="690" y="104" width="80" height="40" rx="6" class="svg-accs st-acc" stroke-width="1.3"/>
+    <text x="730" y="129" text-anchor="middle" font-size="12.5" class="svg-fg">验证器</text>
+    <path d="M690,124 H650" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah3)"/>
+  </svg>
+  </div>
+  <figcaption><b>图 3</b>　token 级 MDP。可验证任务（数学、代码）里验证器只在结尾给 0/1；PPO 风格的 reward-KL 会给每个 token 加一个小的负奖励，GRPO 风格则把 KL 放进 loss。</figcaption>
+</figure>
+
+<div class="table-wrap"><table>
+<thead><tr><th>维度</th><th>经典 RL（Atari / MuJoCo）</th><th>LLM-RL</th></tr></thead>
+<tbody>
+<tr><td>动作空间</td><td>几个到几十个离散动作，或低维连续</td><td>整个词表，约 10⁵ 个 token</td></tr>
+<tr><td>转移</td><td>随机，必须和环境交互</td><td>确定性拼接；“环境” 只是验证器、工具或沙箱</td></tr>
+<tr><td>回合长度</td><td>10²–10³ 步</td><td>10³–10⁵ token</td></tr>
+<tr><td>奖励</td><td>常常是稠密的</td><td>通常只在结尾给一次</td></tr>
+<tr><td>初始策略</td><td>随机初始化</td><td>预训练 + SFT，起点已经很强</td></tr>
+<tr><td>采样成本</td><td>模拟器便宜</td><td>自回归解码，往往占一轮耗时的大头</td></tr>
+<tr><td>采样方式</td><td>一个起点一条轨迹</td><td>同一 prompt 采 G 条，便于组内比较</td></tr>
+</tbody></table></div>
+<p>同一件事有两种看法。<strong>bandit 视角</strong>把整条回答当成一个动作，只关心 $R(x,y)$；<strong>token-MDP 视角</strong>把每个 token 当成一个动作，可以做逐 token 的信用分配。GRPO 处在中间：advantage 是回答级的（同一回答所有 token 共用一个 $A_i$），重要性比值和裁剪却是 token 级的。</p>
+</section>
+
+<section class="chap" id="s9">
+<h3><span class="no">§9</span>从 RLHF-PPO 到 RLVR-GRPO</h3>
+<p>InstructGPT 式的 RLHF 用 PPO：奖励来自学出来的 reward model，advantage 来自 critic。数学、代码这类可验证任务（RLVR）可以用程序直接判对错，GRPO 又把 critic 换成了组内比较，要训练的网络只剩一个。</p>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 790 280" role="img" aria-label="左：PPO 需要 Actor、Critic、Reward Model、Reference 四个模型，advantage 由 GAE 计算；右：GRPO 只训练 Actor，用验证器打分并在同一 prompt 的 G 条回答内标准化">
+    <defs><marker id="ah4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <text x="10" y="20" font-size="13" font-weight="700" class="svg-muted">PPO（RLHF）：4 个模型，2 个要训练</text>
+    <rect x="20" y="36" width="160" height="48" rx="8" class="svg-pts st-pt" stroke-width="1.5"/>
+    <text x="100" y="57" text-anchor="middle" font-size="13" font-weight="700" class="svg-fg">Actor π_θ</text><text x="100" y="75" text-anchor="middle" font-size="11.5" class="svg-muted">训练</text>
+    <rect x="200" y="36" width="160" height="48" rx="8" class="svg-pts st-pt" stroke-width="1.5"/>
+    <text x="280" y="57" text-anchor="middle" font-size="13" font-weight="700" class="svg-fg">Critic V_φ</text><text x="280" y="75" text-anchor="middle" font-size="11.5" class="svg-muted">训练</text>
+    <rect x="20" y="124" width="160" height="48" rx="8" class="svg-sunk st-muted" stroke-width="1"/>
+    <text x="100" y="145" text-anchor="middle" font-size="13" font-weight="700" class="svg-fg">Reward Model</text><text x="100" y="163" text-anchor="middle" font-size="11.5" class="svg-muted">冻结</text>
+    <rect x="200" y="124" width="160" height="48" rx="8" class="svg-sunk st-muted" stroke-width="1"/>
+    <text x="280" y="145" text-anchor="middle" font-size="13" font-weight="700" class="svg-fg">Reference</text><text x="280" y="163" text-anchor="middle" font-size="11.5" class="svg-muted">冻结</text>
+    <rect x="40" y="214" width="300" height="40" rx="20" class="svg-accs st-acc" stroke-width="1.5"/>
+    <text x="190" y="239" text-anchor="middle" font-size="12.5" class="svg-fg">Âₜ = GAE(rₜ − β·KLₜ, V_φ)，逐 token</text>
+    <path d="M100,84 V118" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah4)"/><text x="108" y="106" font-size="11.5" class="svg-muted">回答 y</text>
+    <path d="M100,172 V208" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah4)"/><text x="108" y="194" font-size="11.5" class="svg-muted">R</text>
+    <path d="M280,172 V208" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah4)"/><text x="288" y="194" font-size="11.5" class="svg-muted">KLₜ</text>
+    <path d="M360,60 H374 V234 H346" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah4)"/><text x="368" y="150" font-size="11.5" text-anchor="end" class="svg-muted">V(hₜ)</text>
+    <line x1="396" y1="14" x2="396" y2="266" class="st-rule" stroke-width="1" stroke-dasharray="4 4"/>
+    <g transform="translate(410,0)">
+      <text x="10" y="20" font-size="13" font-weight="700" class="svg-muted">GRPO（RLVR）：只训练 1 个网络</text>
+      <rect x="20" y="36" width="160" height="48" rx="8" class="svg-pts st-pt" stroke-width="1.5"/>
+      <text x="100" y="57" text-anchor="middle" font-size="13" font-weight="700" class="svg-fg">Actor π_θ</text><text x="100" y="75" text-anchor="middle" font-size="11.5" class="svg-muted">训练</text>
+      <g class="svg-pts st-pt" stroke-width="1">
+        <rect x="204" y="40" width="16" height="16" rx="3"/><rect x="224" y="40" width="16" height="16" rx="3"/><rect x="244" y="40" width="16" height="16" rx="3"/><rect x="264" y="40" width="16" height="16" rx="3"/>
+        <rect x="204" y="62" width="16" height="16" rx="3"/><rect x="224" y="62" width="16" height="16" rx="3"/><rect x="244" y="62" width="16" height="16" rx="3"/><rect x="264" y="62" width="16" height="16" rx="3"/>
+      </g>
+      <text x="290" y="56" font-size="11.5" class="svg-muted">同一 prompt</text><text x="290" y="73" font-size="11.5" class="svg-muted">采 G = 8 条</text>
+      <rect x="20" y="124" width="160" height="48" rx="8" class="svg-accs st-acc" stroke-width="1.3"/>
+      <text x="100" y="145" text-anchor="middle" font-size="13" font-weight="700" class="svg-fg">验证器</text><text x="100" y="163" text-anchor="middle" font-size="11.5" class="svg-muted">规则 / 程序，不是网络</text>
+      <rect x="200" y="124" width="160" height="48" rx="8" class="svg-sunk st-muted" stroke-width="1" stroke-dasharray="4 3"/>
+      <text x="280" y="145" text-anchor="middle" font-size="13" font-weight="700" class="svg-fg">Reference</text><text x="280" y="163" text-anchor="middle" font-size="11.5" class="svg-muted">冻结，可选</text>
+      <rect x="20" y="214" width="340" height="40" rx="20" class="svg-accs st-acc" stroke-width="1.5"/>
+      <text x="190" y="239" text-anchor="middle" font-size="12.5" class="svg-fg">Aᵢ = (Rᵢ − R̄) / σ，整条回答共用</text>
+      <path d="M100,84 V118" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah4)"/><text x="108" y="106" font-size="11.5" class="svg-muted">y₁ … y_G</text>
+      <path d="M100,172 V208" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah4)"/><text x="108" y="194" font-size="11.5" class="svg-muted">R₁ … R_G</text>
+      <path d="M280,172 V208" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ah4)"/><text x="288" y="194" font-size="11.5" class="svg-muted">可选 KL loss</text>
+    </g>
+  </svg>
+  </div>
+  <figcaption><b>图 4</b>　两条路线的差别就在 advantage 从哪来。GRPO 省掉了 critic 和 reward model，代价是失去逐 token 的信用分配，并且需要每个 prompt 多采几条回答。</figcaption>
+</figure>
+</section>
+
+<section class="chap" id="s10">
+<h3><span class="no">§10</span>slime 的一轮训练到底发生了什么</h3>
+<p>slime 把 rollout 交给 SGLang，训练交给 Megatron，中间用 Ray 编排。下图标出一个样本经过的每一站，以及三种策略分别在哪里产生：</p>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 800 420" role="img" aria-label="slime 的一轮训练：SGLang 生成回答并返回 token、logprob 和元数据，验证器打分，BatchBuilder 做组内标准化，Megatron 依次计算 ref、old log-prob、advantage 并训练，最后把新权重同步回 SGLang">
+    <defs><marker id="ah5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <rect x="20" y="24" width="200" height="40" rx="8" class="svg-sunk st-muted" stroke-width="1"/>
+    <text x="120" y="49" text-anchor="middle" font-size="13" class="svg-fg">Prompt 数据集</text>
+    <path d="M120,64 V100" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah5)"/>
+    <rect x="20" y="106" width="200" height="190" rx="10" class="svg-qs st-q" stroke-width="1.8"/>
+    <text x="120" y="130" text-anchor="middle" font-size="14" font-weight="700" class="svg-q">SGLang：产生 q</text>
+    <g font-size="12" class="svg-fg">
+      <text x="36" y="156">· 每个 prompt 采 G 条回答</text>
+      <text x="36" y="180">· 返回 token 与 log q</text>
+      <text x="36" y="204">· R3：每个 token 的专家</text>
+      <text x="36" y="228">· SC：top-k / top-p 概率</text>
+      <text x="36" y="252">· FP8 / INT4、各自 kernel</text>
+      <text x="36" y="276">· async 时可能是旧版本</text>
+    </g>
+    <rect x="270" y="24" width="190" height="40" rx="8" class="svg-accs st-acc" stroke-width="1.3"/>
+    <text x="365" y="49" text-anchor="middle" font-size="13" class="svg-fg">Reward / 验证器</text>
+    <path d="M220,130 H244 V44 H264" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah5)"/>
+    <text x="250" y="96" font-size="11.5" class="svg-muted">回答</text>
+    <rect x="270" y="106" width="190" height="190" rx="10" class="svg-panel st-muted" stroke-width="1.2"/>
+    <text x="365" y="130" text-anchor="middle" font-size="14" font-weight="700" class="svg-fg">BatchBuilder</text>
+    <g font-size="12" class="svg-fg">
+      <text x="284" y="156">· 组内 reward 标准化</text>
+      <text x="284" y="180">· tokens、loss_mask</text>
+      <text x="284" y="204" class="svg-q">· rollout_log_probs</text>
+      <text x="284" y="228">· rollout_routed_experts</text>
+      <text x="284" y="252">· rollout_topk_*</text>
+      <text x="284" y="276">· rollout_mask_sums</text>
+    </g>
+    <path d="M365,64 V100" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah5)"/><text x="372" y="88" font-size="11.5" class="svg-muted">R</text>
+    <path d="M220,200 H264" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah5)"/>
+    <rect x="510" y="24" width="270" height="320" rx="10" class="svg-panel st-p0" stroke-width="1.8"/>
+    <text x="645" y="50" text-anchor="middle" font-size="14" font-weight="700" class="svg-fg">Megatron：train_actor</text>
+    <g font-size="12.5">
+      <rect x="526" y="64" width="238" height="36" rx="6" class="svg-sunk"/>
+      <text x="538" y="87" class="svg-fg">① R3：把路由写进 RoutingReplay</text>
+      <rect x="526" y="108" width="238" height="36" rx="6" class="svg-sunk"/>
+      <text x="538" y="131" class="svg-fg">② ref forward → ref_log_probs</text>
+      <rect x="526" y="152" width="238" height="36" rx="6" class="svg-p0s"/>
+      <text x="538" y="175" class="svg-p0" font-weight="700">③ old forward → log_probs = p₀</text>
+      <rect x="526" y="196" width="238" height="36" rx="6" class="svg-sunk"/>
+      <text x="538" y="219" class="svg-fg">④ compute_advantages_and_returns</text>
+      <rect x="526" y="240" width="238" height="58" rx="6" class="svg-pts"/>
+      <text x="538" y="263" class="svg-pt" font-weight="700">⑤ train：forward p_θ → loss</text>
+      <text x="538" y="285" class="svg-fg" font-size="11.5">PPO / TIS / SC → backward → step</text>
+      <text x="538" y="326" class="svg-muted" font-size="11.5">② 只在需要 KL 时；③ 可被复用跳过</text>
+    </g>
+    <path d="M460,200 H504" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ah5)"/>
+    <text x="466" y="192" font-size="11.5" class="svg-muted">rollout</text><text x="466" y="216" font-size="11.5" class="svg-muted">data</text>
+    <path d="M645,344 V392 H120 V302" fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah5)"/>
+    <text x="382" y="384" text-anchor="middle" font-size="12" class="svg-fg">update_weights：新权重同步回 SGLang（同卡 CUDA IPC；分离 NCCL / 磁盘）</text>
+  </svg>
+  </div>
+  <figcaption><b>图 5</b>　一个样本在 slime 里的旅程。琥珀色是行为分布 <span class="c-q">q</span> 的来源，紫色是 <span class="c-p0">p₀</span>，蓝色是 <span class="c-pt">p_θ</span>。第 ① 到 ⑤ 步的顺序对应 <code>MegatronTrainRayActor.train_actor</code>。</figcaption>
+</figure>
+
+<p>主循环在 <code>train.py</code>，同步模式下就是 “生成 → 训练 → 同步权重”：</p>
+<div class="src">
+  <div class="src-head"><span>train.py（节选，删去了 eval / checkpoint / critic 分支）</span><a href="https://github.com/THUDM/slime/blob/main/train.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">for rollout_id in range(args.start_rollout_id, args.num_rollout):
+    rollout_data_ref = ray.get(rollout_manager.generate.remote(rollout_id))   # SGLang 采样 + 打分
+    if args.offload_rollout:
+        ray.get(rollout_manager.offload.remote())                             # 同卡：腾出显存给训练
+    ray.get(actor_model.async_train(rollout_id, rollout_data_ref))            # Megatron 训练
+    ...
+    was_paused = ray.get(rollout_manager.pause_rollout_admission.remote())
+    actor_model.update_weights()                                              # 新权重推给 SGLang
+    ray.get(rollout_manager.resume_rollout_admission.remote(was_paused))</code></pre>
+</div>
+<p>进入 Megatron 之后，<code>train_actor</code> 的顺序决定了 <span class="c-p0">p₀</span> 是怎么来的：</p>
+<div class="src">
+  <div class="src-head"><span>slime/backends/megatron_utils/actor.py · train_actor（节选）</span><a href="https://github.com/THUDM/slime/blob/main/slime/backends/megatron_utils/actor.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">if self.args.use_rollout_routing_replay:
+    self.fill_routing_replay(data_iterator, num_microbatches, rollout_data)       # ① R3
+
+if "ref" in self.weights_backuper.backup_tags:                                    # ② 需要 KL 时
+    self._switch_model("ref")
+    rollout_data.update(self.compute_log_prob(..., store_prefix="ref_"))
+
+self._switch_model("actor")
+can_reuse_log_probs_in_loss = (
+    len(num_microbatches) == 1          # 每个 rollout 只做一次优化器 step
+    and self.args.kl_coef == 0 and not self.args.use_rollout_logprobs
+    and not self.args.get_mismatch_metrics and not self.args.use_critic ...
+)
+if (not self.args.use_rollout_logprobs or self.args.get_mismatch_metrics) \
+        and not can_reuse_log_probs_in_loss:
+    rollout_data.update(self.compute_log_prob(..., store_prefix=""))              # ③ p0：无梯度 forward
+
+compute_advantages_and_returns(self.args, rollout_data)                           # ④
+train(rollout_id, self.model, self.optimizer, ...)                                # ⑤ 带梯度 forward = pθ</code></pre>
+</div>
+<p>同步模式下 SGLang 用的就是刚同步过来的权重；<strong>fully async</strong> 模式（<code>--rollout-function-path slime.rollout.fully_async_rollout.generate_rollout_fully_async</code>）让生成跨越权重更新持续进行，用独立 GPU 换吞吐，代价是样本会 “过期”，需要盯着 <code>staleness/mean</code> 和 <code>staleness/max</code>。</p>
+</section>
+
+<section class="chap" id="s11">
+<h3><span class="no">§11</span>三个策略，以及训推为什么不一致</h3>
+<p>教科书的 PPO 只有两个策略：采样用的 old 策略，和正在更新的新策略。LLM 系统里实际有三个：</p>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 780 262" role="img" aria-label="三种策略 q、p0、pθ 与两个比值：rho 等于 p0 除以 q 负责行为修正，r 等于 pθ 除以 p0 负责更新步长，二者相乘为 pθ 除以 q">
+    <path d="M150,88 Q270,30 390,88" fill="none" class="st-q" stroke-width="2"/>
+    <text x="270" y="38" text-anchor="middle" font-size="13" font-weight="700" class="svg-q">ρ = p₀ / q</text>
+    <text x="270" y="56" text-anchor="middle" font-size="11.5" class="svg-muted">行为修正：TIS / ICE-POP</text>
+    <path d="M390,88 Q510,30 630,88" fill="none" class="st-pt" stroke-width="2"/>
+    <text x="510" y="38" text-anchor="middle" font-size="13" font-weight="700" class="svg-pt">r = p_θ / p₀</text>
+    <text x="510" y="56" text-anchor="middle" font-size="11.5" class="svg-muted">更新步长：PPO clip</text>
+    <path d="M150,182 Q390,262 630,182" fill="none" class="st-muted" stroke-width="1.4" stroke-dasharray="5 4"/>
+    <text x="390" y="248" text-anchor="middle" font-size="12" class="svg-muted">未裁剪时 ρ · r = p_θ / q</text>
+    <rect x="50" y="88" width="200" height="56" rx="28" class="svg-qs st-q" stroke-width="2"/>
+    <text x="150" y="113" text-anchor="middle" font-size="16" font-weight="700" class="svg-q mono">q</text>
+    <text x="150" y="132" text-anchor="middle" font-size="11.5" class="svg-fg">SGLang 采样器</text>
+    <rect x="290" y="88" width="200" height="56" rx="28" class="svg-p0s st-p0" stroke-width="2"/>
+    <text x="390" y="113" text-anchor="middle" font-size="16" font-weight="700" class="svg-p0 mono">p₀</text>
+    <text x="390" y="132" text-anchor="middle" font-size="11.5" class="svg-fg">Megatron 重算，无梯度</text>
+    <rect x="530" y="88" width="200" height="56" rx="28" class="svg-pts st-pt" stroke-width="2"/>
+    <text x="630" y="113" text-anchor="middle" font-size="16" font-weight="700" class="svg-pt mono">p_θ</text>
+    <text x="630" y="132" text-anchor="middle" font-size="11.5" class="svg-fg">Megatron forward，有梯度</text>
+    <text x="150" y="168" text-anchor="middle" font-size="11.5" class="svg-muted">量化 · kernel · 采样变换 · 旧权重</text>
+    <text x="630" y="168" text-anchor="middle" font-size="11.5" class="svg-muted">step 1 时数值等于 p₀</text>
+  </svg>
+  </div>
+  <figcaption><b>图 6</b>　两个比值各管一件事：<span class="c-q">ρ</span> 处理 “采样的引擎和训练的引擎不同”，<span class="c-pt">r</span> 处理 “同一批数据上多次更新走得太远”。混在一起就说不清每一项修正的是什么。</figcaption>
+</figure>
+
+<div class="table-wrap"><table>
+<thead><tr><th>数学符号</th><th>slime 里的张量</th><th>怎么得到</th></tr></thead>
+<tbody>
+<tr><td><span class="c-q">$\log q$</span></td><td><code>batch["rollout_log_probs"]</code></td><td>SGLang 的 <code>meta_info["output_token_logprobs"]</code>，随 token 一起返回</td></tr>
+<tr><td><span class="c-p0">$\log p_0$</span></td><td><code>batch["log_probs"]</code></td><td><code>compute_log_prob(store_prefix="")</code>，<code>forward_only</code> 无梯度</td></tr>
+<tr><td><span class="c-pt">$\log p_\theta$</span></td><td><code>policy_loss_function</code> 中的 <code>log_probs</code></td><td><code>get_log_probs_and_entropy</code>，可微</td></tr>
+<tr><td>$\log\pi_{\rm ref}$</td><td><code>batch["ref_log_probs"]</code></td><td>切换到 ref 权重后再 forward 一次</td></tr>
+</tbody></table></div>
+<p>开 <code>--use-rollout-logprobs</code> 时 slime 直接把 <span class="c-q">q</span> 当成 old 策略（跳过 ③），PPO 的 $r$ 就变成 $\pth/\qq$。这能省一次 forward，但更新步长和引擎差异就搅在同一个比值里了。</p>
+
+<h4>差异从哪里来</h4>
+<p><strong>精度与 kernel。</strong>设训练 logits 为 $z$、推理 logits 为 $z+\delta$。用 $\partial\log p_a/\partial z_j=\mathbf 1_{a=j}-p_j$ 做一阶展开：</p>
+$$\log q_a-\log p_a\approx\delta_a-\sum_j p_j\delta_j .$$
+<p>所有 token 一起平移的部分被消掉了，只有 token 之间不同的扰动才改变概率。FP8 / INT4 量化、不同的 attention 和 GEMM kernel、batch 形状改变导致的归约顺序变化，都会产生这种扰动。注意<strong>可复现不等于相等</strong>：两边各自 deterministic，只保证各自每次结果一样，不保证 $p=q$。</p>
+<p><strong>离散选择。</strong>MoE 的 top-k 路由是不连续的：logits 差一点点，可能就换掉一个专家，一阶近似在这里失效，产生的往往是离群的大偏差。这是 R3 要解决的问题。</p>
+<p><strong>采样变换。</strong>temperature 和 top-p 改变了 $q$ 本身。slime 训练侧会把 logits 除以 <code>rollout_temperature</code>，top-p 时在记录的 nucleus 上重新归一化，让 $\pth$ 和 $\qq$ 至少在定义上可比。</p>
+<p><strong>参数过期。</strong>样本在版本 $v_s$ 生成、在 $v_t$ 被使用，固定前缀可以把差异拆成两项：</p>
+$$\log p_{v_t}(a\mid h)-\log q_{v_s}(a\mid h)=\underbrace{\log p_{v_t}-\log p_{v_s}}_{\text{参数过期}}+\underbrace{\log p_{v_s}-\log q_{v_s}}_{\text{同版本的引擎差异}} .$$
+<p>deterministic kernel 只能减小第二项。partial rollout 还会让一条回答的前 $k$ 个 token 来自 $v_0$、后面来自 $v_1$，所以 slime 坚持<strong>逐 token</strong> 记录真正生成它的那个 log-prob，而不是用一个当前采样器替代整条回答。</p>
+
+<h4>为什么 “差一点点” 也要处理</h4>
+<ul>
+  <li><strong>baseline 不再白减。</strong>§4 说过，$\E_q[b\,s]=b\mu\neq0$。GRPO 的组均值就是 baseline，它会通过 $\mu$ 漏进梯度。</li>
+  <li><strong>离群 token。</strong>平均差异很小，但长回答里总有几个 token 的 $\rho$ 很大或很小，它们在梯度里的权重会失控。</li>
+  <li><strong>累积。</strong>一次 step 的小偏差会改变下一轮的策略，偏差会随训练步数累积，表现为训练后期 reward 突然坍塌。</li>
+</ul>
+<p>slime 用 <code>train_rollout_logprob_abs_diff</code> 记录 $\lvert\log p-\log q\rvert$ 的均值，这是判断问题严重程度的第一个指标。</p>
+
+<div class="box recap">
+  <span class="box-label">第二部分 Recap</span>
+  <ol>
+    <li>LLM-RL 是一个转移确定、奖励稀疏、动作空间巨大的 token 级 MDP；GRPO 的 advantage 是回答级，比值和裁剪是 token 级。</li>
+    <li>slime 的一轮是：SGLang 生成并返回 <span class="c-q">log q</span> → 打分、组内标准化 → Megatron 重算 <span class="c-p0">p₀</span> → 算 advantage → 带梯度 forward <span class="c-pt">p_θ</span> 并更新 → 同步权重。</li>
+    <li>$\rho=p_0/q$ 管引擎差异，$r=p_\theta/p_0$ 管更新步长，两者不能混为一谈。</li>
+    <li>差异来自精度、kernel、MoE 路由、采样变换、参数过期和 partial rollout，其中路由翻转是不连续的大偏差。</li>
+  </ol>
+</div>
+<div class="box think">
+  <span class="box-label">启发思考</span>
+  <ul>
+    <li>如果把 SGLang 和 Megatron 做到逐位一致，$q=p_0$，是不是就不需要任何修正了？fully async 下的参数过期项还在吗？</li>
+    <li>$\log q_a-\log p_a\approx\delta_a-\sum_j p_j\delta_j$ 说明 “全体 logits 一起偏移” 无害。哪些数值误差更像整体偏移，哪些更像 token 相关的扰动？</li>
+  </ul>
+</div>
+</section>
+
+<!-- ======================= 第三部分 ======================= -->
+<div class="part-head" id="part3">
+  <div class="part-no">第三部分</div>
+  <h2>算法逐个拆解：原理、公式、运行时、源码</h2>
+  <p>每个算法都按同一个顺序讲：它修正哪一项误差 → 数学上是恒等式还是近似 → 训练时张量怎么流动 → slime 的哪几行代码在做这件事。</p>
+</div>
+
+<section class="chap" id="s12">
+<h3><span class="no">§12</span>GRPO：用组内比较代替 critic</h3>
+<p>原论文 <a href="https://arxiv.org/abs/2402.03300" target="_blank" rel="noopener">DeepSeekMath</a>，裁剪目标沿用 <a href="https://arxiv.org/abs/1707.06347" target="_blank" rel="noopener">PPO</a>。对同一个 prompt 采样 $G$ 个回答，用组内统计量构造 advantage：</p>
+$$\bar R=\frac1G\sum_i R_i,\qquad \sigma_R=\sqrt{\frac1G\sum_i(R_i-\bar R)^2},\qquad A_i=\frac{R_i-\bar R}{\sigma_R+\epsilon}.$$
+<p>同一回答的所有 response token 共用 $A_i$。令 $r_{i,t}(\theta)=\pth(a_{i,t}\mid h_{i,t})/\pz(a_{i,t}\mid h_{i,t})$，忽略可选的 KL 项，要最大化的目标是：</p>
+$$J_{\rm clip}=\frac1G\sum_{i=1}^{G}\frac1{T_i}\sum_{t=1}^{T_i}\min\Big(r_{i,t}A_i,\ \clip(r_{i,t},1-\epsilon_-,1+\epsilon_+)\,A_i\Big).$$
+
+<h4>手算一遍</h4>
+<p>8 个回答，4 个对（$R=1$）、4 个错（$R=0$）。$\bar R=0.5$，中心化后是 $\pm0.5$。slime 的 <code>centered.std()</code> 是 PyTorch 默认的<strong>样本标准差</strong>（除以 $G-1$）：$\sqrt{8\times0.25/7}=\sqrt{2/7}\approx0.5345$，于是 $A=\pm0.5/0.5345\approx\pm0.935$。如果只有 1 个对、7 个错：对的那条拿到 $A\approx+2.47$，错的每条只有 $-0.35$。<strong>稀有的成功会被大幅放大</strong>，这是标准差归一化的效果，也是它的风险。</p>
+
+<div class="lab" id="lab-grpo">
+  <div class="lab-head"><span class="lab-title">实验 D · GRPO 组内 advantage 计算器</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="row"><span class="lbl">点击切换每个回答的 reward（G = 8）</span></div>
+    <div class="reward-cells" id="grpo-cells" role="group" aria-label="8 个回答的 reward"></div>
+    <div class="row">
+      <span class="lbl">预设</span>
+      <button type="button" class="btn" data-preset="4">4 对 4 错</button>
+      <button type="button" class="btn" data-preset="1">1 对 7 错</button>
+      <button type="button" class="btn" data-preset="7">7 对 1 错</button>
+      <button type="button" class="btn" data-preset="8">全对</button>
+      <label class="row" style="gap:6px;font-size:13.5px;color:var(--muted)"><input type="checkbox" id="grpo-std" checked> 除以标准差（关掉 = <code>--disable-grpo-std-normalization</code>）</label>
+    </div>
+    <div class="plot-scroll"><svg id="grpo-svg" viewBox="0 0 620 200" role="img" aria-label="8 个回答的 advantage 柱状图"></svg></div>
+    <div class="readout" id="grpo-out"></div>
+  </div>
+</div>
+
+<h4>四个容易忽略的细节</h4>
+<p><strong>① 组均值包含了自己。</strong>经典的 “baseline 无偏” 证明要求 baseline 与当前样本独立，可 $\bar R$ 里有 $R_i$。设 $G$ 个回答独立采样，第 $i$ 条的梯度贡献是</p>
+$$\E\Big[\big(R_i-\tfrac1G\textstyle\sum_j R_j\big)s_i\Big]=\big(1-\tfrac1G\big)\E[R_is_i]-\tfrac1G\sum_{j\neq i}\E[R_j]\,\E[s_i].$$
+<p>在 $\pth$ 下 $\E[s_i]=0$，第二项消失，梯度只是被缩放成 $1-1/G$ 倍（$G=8$ 时是 0.875），方向不变。<strong>但样本若来自 <span class="c-q">q</span>，$\E[s_i]=\mu\neq0$，第二项就不会消失</strong>。训推差异和组 baseline 就是这样纠缠在一起的，§17 的 SC 正是冲着这一项去的。</p>
+<p><strong>② 除以标准差引入了随机尺度。</strong>$\sigma_R$ 是从同一组样本估出来的，它让方差小的 prompt（几乎全对或几乎全错）权重变大。<a href="https://arxiv.org/abs/2503.20783" target="_blank" rel="noopener">Dr.GRPO</a> 指出这会带来难度偏置，建议只减均值；slime 对应 <code>--disable-grpo-std-normalization</code>，关掉后 $A_i=R_i-\bar R$。<code>n_samples_per_prompt=1</code> 时 slime 会自动关掉它。</p>
+<p><strong>③ 全对或全错的组没有信号。</strong>$A_i\equiv0$，这一组 prompt 只白白占了 rollout 时间。DAPO 的 dynamic sampling 会丢弃这类组；slime 对应 <code>--dynamic-sampling-filter-path slime.rollout.filter_hub.dynamic_sampling_filters.check_reward_nonzero_std</code>。</p>
+<p><strong>④ loss 怎么聚合。</strong>上面公式是 “先对每个回答求 token 平均，再对回答求平均”（sample mean）。另一种是 “所有 token 一起平均”（token mean）：</p>
+$$\mathcal L_{\rm sample}=\frac1N\sum_i\frac1{T_i}\sum_t\ell_{i,t}\qquad\text{vs}\qquad \mathcal L_{\rm token}=\frac{\sum_i\sum_t\ell_{i,t}}{\sum_i T_i}.$$
+<p>sample mean 下长回答的每个 token 权重更小，模型可能学到 “错的时候写长一点能摊薄惩罚”。<code>--calculate-per-token-loss</code> 切到 token mean；slime 实现里前者是 <code>sum_of_sample_mean</code>，后者是 <code>sum_of_token</code>，再由 Megatron 除以全局 token 数。对 agent 多段 rollout，分母 <code>rollout_mask_sums</code> 是同一 rollout 所有段的 mask 总和，保证一个 rollout 被切到不同 micro-batch 时分母仍然一致。</p>
+
+<h4>slime 源码：advantage 在哪里算</h4>
+<p>组内标准化发生在数据进入训练<strong>之前</strong>，在 rollout 侧的 BatchBuilder 里：</p>
+<div class="src">
+  <div class="src-head"><span>slime/data/batch_builder.py · _post_process_rewards（节选）</span><a href="https://github.com/THUDM/slime/blob/main/slime/data/batch_builder.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">raw_rewards = [sample.get_reward_value(self.args) for sample in samples]
+if self.args.advantage_estimator in ["grpo", "gspo", "cispo", "reinforce_plus_plus_baseline"] \
+        and self.args.rewards_normalization:
+    # agent rollout 可能产生多个训练段：按“唯一 rollout 结果”统计，再复制回各段
+    ...
+    rewards = torch.tensor([value[1] for value in rollouts.values()], dtype=torch.float)
+    for positions in groups.values():                       # 每个 prompt 一组
+        centered = rewards[positions] - rewards[positions].mean()
+        if (self.args.advantage_estimator in ["grpo", "gspo", "cispo"]
+                and self.args.grpo_std_normalization and len(positions) &gt; 1):
+            centered = centered / (centered.std() + 1e-6)   # 样本标准差（G-1）
+        rewards[positions] = centered
+    return raw_rewards, rewards[sample_rollouts].tolist()</code></pre>
+</div>
+<p>到了 Megatron 侧，GRPO 的 “returns” 就是把这个标量广播到每个 token：</p>
+<div class="src">
+  <div class="src-head"><span>slime/utils/ppo_utils.py · get_grpo_returns</span><a href="https://github.com/THUDM/slime/blob/main/slime/utils/ppo_utils.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">def get_grpo_returns(rewards, kl):
+    returns = []
+    for i in range(len(rewards)):
+        returns.append(torch.ones_like(kl[i]) * rewards[i])   # 回答级 A_i → 每个 token
+    return returns</code></pre>
+</div>
+
+<h4>一个 token 的 loss 在 slime 里是怎么算出来的</h4>
+<p><code>policy_loss_function</code> 是本文所有算法的汇合点。按执行顺序：</p>
+<ol>
+  <li><strong>算 <span class="c-pt">log p_θ</span>。</strong><code>get_log_probs_and_entropy</code> 把 logits 除以 <code>rollout_temperature</code>，在张量并行切分的词表上做 log-softmax（<code>_VocabParallelLogProbEntropy</code>，跨 TP rank 做 max / sum 的 all-reduce），top-p 时套上 replay 的 keep-mask。</li>
+  <li><strong>取 old。</strong><code>old_log_probs</code> 来自 <code>batch["log_probs"]</code>（<span class="c-p0">p₀</span>），或者开了 <code>--use-rollout-logprobs</code> 时来自 <span class="c-q">q</span>；两者都没有时用 <code>log_probs.detach()</code>，即 $r\equiv1$。</li>
+  <li><strong>算比值。</strong><code>ppo_kl = old_log_probs - log_probs</code>；GSPO 改成序列平均。</li>
+  <li><strong>选目标。</strong><code>pg_loss_type</code> 为 <code>ppo</code> 走 <code>compute_policy_loss</code>，<code>cispo</code> 走 <code>compute_cispo_loss</code>，<code>reinforce</code> 直接 <code>-A.detach() * log_probs</code>。</li>
+  <li><strong>OPSM</strong>（可选）：乘上序列 mask。</li>
+  <li><strong>TIS / ICE-POP</strong>（可选）：调用 <code>tis_func</code>，把 per-token loss 乘以停止梯度的权重 $w(\rho)$。</li>
+  <li><strong>SC</strong>（可选）：加上 <code>A.detach() * sc_correction</code>。</li>
+  <li><strong>聚合。</strong>用 sample mean 或 token mean 把 per-token loss 归约成标量，再减去 <code>entropy_coef × entropy</code>，加上可选的 KL loss。</li>
+</ol>
+<p>后面几节只讲第 6、7 步和 R3 对第 1 步的影响，其余步骤不变。</p>
+</section>
+
+<section class="chap" id="s13">
+<h3><span class="no">§13</span>GRPO 的同族变体</h3>
+<p>这些方法共享 “组内 advantage + token 级重要性比值” 的骨架，差别在比值的粒度、裁剪的方式和梯度流向。slime 都已实现：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>方法</th><th>核心改动</th><th>slime 实现与开关</th></tr></thead>
+<tbody>
+<tr><td><a href="https://arxiv.org/abs/2507.18071" target="_blank" rel="noopener">GSPO</a></td><td>序列级比值 $s_i=\exp\big(\frac1{T_i}\sum_t\log\frac{\pth}{\pz}\big)$，整条回答一起裁剪</td><td><code>compute_gspo_kl</code> 先跨 CP 收齐整条序列再取平均；<code>--advantage-estimator gspo</code></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2506.13585" target="_blank" rel="noopener">CISPO</a></td><td>$\ell=-\sg\big(\clip(r,1-\epsilon_-,1+\epsilon_+)\big)A\log\pth$：裁剪的是权重，被裁剪的 token 仍有梯度</td><td><code>compute_cispo_loss</code>；推荐 <code>--eps-clip 1.0</code> 关下界、<code>--eps-clip-high</code> 取较大值（如 4.0）</td></tr>
+<tr><td><a href="https://arxiv.org/abs/1912.09729" target="_blank" rel="noopener">Dual-clip</a></td><td>$A&lt;0$ 时 loss 不超过 $c\lvert A\rvert$，防止 $r$ 很大的负样本主导更新</td><td><code>--eps-clip-c</code>（须 &gt; 1）</td></tr>
+<tr><td>Clip-higher（DAPO）</td><td>$\epsilon_+&gt;\epsilon_-$，给低概率 token 留出上涨空间</td><td><code>--eps-clip-high</code></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2501.03262" target="_blank" rel="noopener">REINFORCE++</a></td><td>token 奖励 $-\beta\,\mathrm{KL}_t$，末尾加 $R$，折扣回报，再全 batch 白化</td><td><code>reinforce_plus_plus</code>，必须加 <code>--normalize-advantages</code></td></tr>
+<tr><td>REINFORCE++-baseline</td><td>$R-\bar R_{\rm group}-\beta\,\mathrm{KL}_t$，再全 batch 白化</td><td><code>reinforce_plus_plus_baseline</code></td></tr>
+<tr><td>OPSM</td><td>若 $A&lt;0$ 且序列平均的 $\log\pz-\log\pth&gt;\delta$，整条序列 mask 掉</td><td><code>--use-opsm --opsm-delta</code>（默认 1e-4）；<code>compute_opsm_mask</code></td></tr>
+</tbody></table></div>
+<p>CISPO 与 PPO 的差别值得多看一眼：PPO 被裁剪的 token 梯度为零，相当于 “这些 token 不参与本次更新”；CISPO 把裁剪后的比值当作常数系数乘在 $\log\pth$ 上，所有 token 都贡献梯度，只是幅度被限制。第三部分的 TIS 采用的也是 “停止梯度的系数” 这一思路。</p>
+</section>
+
+<section class="chap" id="s14">
+<h3><span class="no">§14</span>TIS：截断重要性采样</h3>
+<p>原始工作：<a href="https://openreview.net/forum?id=8MHqvb4lK9" target="_blank" rel="noopener">On the Rollout-Training Mismatch in Modern RL Systems</a>，以及<a href="https://fengyao.notion.site/off-policy-rl" target="_blank" rel="noopener">作者的技术文章</a>。</p>
+<h4>原理：把 “来自 q 的样本” 换算成 “来自 p₀ 的期望”</h4>
+<p>PPO 的 surrogate 默认 token 是从 <span class="c-p0">p₀</span> 采的，实际却来自 <span class="c-q">q</span>。固定前缀，只要 $\pz(a)f(a)\neq0$ 处都有 $\qq(a)&gt;0$：</p>
+$$\E_{\pz}[f(a)]=\sum_a \qq(a)\frac{\pz(a)}{\qq(a)}f(a)=\E_{\qq}[\rho_a f(a)],\qquad \rho_a=\exp\big(\log\pz(a)-\log\qq(a)\big).$$
+<p>这里的 $f$ 就是 PPO 的 per-token 目标。<strong>PPO 的 $r=\pth/\pz$ 和 TIS 的 $\rho=\pz/\qq$ 负责不同的问题</strong>，未裁剪时乘积是 $\pth/\qq$。直接乘 $\rho$ 方差太大，slime 把 PPO loss 乘上一个停止梯度的截断权重：</p>
+$$\ell^{\rm TIS}_t=\sg\big(w(\rho_t)\big)\cdot\ell^{\rm PPO}_t,\qquad w(\rho)=\clip(\rho,L,U),\quad L=0,\ U=2 .$$
+
+<h4>代价：偏差可以精确写出来</h4>
+<p>用截断后的估计减去精确值：</p>
+$$\E_{\qq}[w(\rho)f]-\E_{\pz}[f]=\E_{\qq}\big[(w(\rho)-\rho)f\big].$$
+<p>$L=0$ 时只有 $\rho&gt;U$ 的部分被改动，偏差是 $-\E_{\qq}\big[(\rho-U)f\,\mathbf 1_{\rho&gt;U}\big]$。截断抑制了离群值，但不再无偏；$L&gt;0$ 还会抬高小权重。</p>
+<div class="box warn">
+  <span class="box-label">它没有修正什么</span>
+  <p>这个恒等式固定了前缀，<strong>没有修正前缀本身的分布</strong>。完整序列的换测度需要 $\pz(y)/\qq(y)=\prod_t\rho_t$，§6 已经算过它的方差会随长度指数增长。逐 token 的 TIS 是一个实用的 surrogate，不能说成与完整乘积等价。</p>
+</div>
+
+<h4>运行时：一个 token 上发生了什么</h4>
+<p>设某 token 的 $\log\qq=-2.30$，$\log\pz=-1.20$，则 $\rho=e^{1.10}\approx3.0$，被截到 $w=2$。若它 $A&gt;0$、$r=1.05$ 未触发 PPO 裁剪，最终梯度是 $2\times1.05\times A\times s_a$，而不是未截断时的 $3\times1.05\times A\times s_a$。若 $\rho=0.4$，$w=0.4$，这个 token 的贡献被缩小到 0.4 倍。</p>
+<div class="box impl">
+  <span class="box-label">分子用谁：PPO 与 REINFORCE 不同</span>
+  <p>PPO 分支中 $\rho$ 的分子是 <span class="c-p0">p₀</span>（<code>batch["log_probs"]</code>）。REINFORCE 分支（包括 SC）没有 $r$ 这一层，分子换成停止梯度的<strong>当前</strong>策略：$\rho=\sg(\pth)/\qq$。代码里是 <code>if pg_loss_type == "reinforce" ...: train_log_probs_for_tis = [log_prob.detach() for log_prob in log_probs]</code>。</p>
+</div>
+
+<h4>slime 源码</h4>
+<div class="src">
+  <div class="src-head"><span>slime/backends/megatron_utils/loss.py · vanilla_tis_function</span><a href="https://github.com/THUDM/slime/blob/main/slime/backends/megatron_utils/loss.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">def vanilla_tis_function(args, *, pg_loss, train_log_probs, rollout_log_probs, loss_masks, **kwargs):
+    rollout_log_probs = torch.cat(rollout_log_probs, dim=0)        # log q
+    old_log_probs = torch.cat(train_log_probs, dim=0)              # log p0（REINFORCE 时是 sg(log pθ)）
+    tis = torch.exp(old_log_probs - rollout_log_probs)             # ρ
+    tis_abs = (torch.exp(old_log_probs - rollout_log_probs) - 1).abs()
+    tis_weights = importance_weights(tis, mode="tis", low=args.tis_clip_low, high=args.tis_clip)
+    tis_clipfrac = (tis_weights != tis).float()                    # 被截断的 token 比例
+    metrics = {"tis": tis.clone().detach(), "tis_clipfrac": tis_clipfrac.clone().detach(),
+               "tis_abs": tis_abs.clone().detach()}
+    pg_loss = pg_loss * tis_weights                                # 权重没有梯度：ρ 本身不依赖 θ
+    return pg_loss, loss_masks, metrics
+
+# slime/utils/ppo_utils.py
+def importance_weights(ratio, mode="none", low=None, high=None):
+    if mode == "tis":
+        return ratio.clamp(min=0.0 if low is None else low, max=2.0 if high is None else high)
+    if mode == "mis":                                              # ICE-POP 用这个
+        return torch.where((ratio &gt;= low) &amp; (ratio &lt;= high), ratio, 0.0)</code></pre>
+</div>
+<p>在 <code>policy_loss_function</code> 里，TIS 函数可以通过 <code>--custom-tis-function-path</code> 替换，它还可以返回修改过的 loss mask（rejection sampling 风格）。slime 用修改后的 mask 重建分子，但<strong>分母仍用原始的 <code>rollout_mask_sums</code></strong>，mismatch 指标也按原始 mask 统计，避免 “被拒的 token 不计入分母” 把指标人为压到 0。</p>
+<p>开关：<code>--use-tis</code>，<code>--tis-clip 2</code>（默认），<code>--tis-clip-low 0</code>（默认）。日志看 <code>tis</code>（$\rho$ 的均值）、<code>tis_clipfrac</code>、<code>tis_abs</code>（$\lvert\rho-1\rvert$）和 <code>ois</code>（PPO 的 $r$ 均值）。注意 PPO 路径下 <code>--use-rollout-logprobs</code> 与 <code>--use-tis</code> 不能同时开（参数校验会报错）：前者已经让 PPO 的比值直接以 $q$ 为分母，再叠一层行为修正就重复了。</p>
+</section>
+
+<section class="chap" id="s15">
+<h3><span class="no">§15</span>ICE-POP：区间外直接丢弃</h3>
+<p>原论文 <a href="https://arxiv.org/abs/2510.18855" target="_blank" rel="noopener">Every Step Evolves: Scaling Reinforcement Learning for Trillion-Scale Thinking Model</a>（Ring-1T）。slime 内置的 <code>icepop_function</code> 把截断换成区间 mask：</p>
+$$w_{\rm ice}(\rho)=\rho\,\mathbf 1_{L\le\rho\le U},\qquad L=0.5,\ U=2 .$$
+<p>区间内保留原始重要性权重，区间外贡献为零。相对同一个固定前缀的目标，偏差是：</p>
+$$\E_{\qq}[w_{\rm ice}(\rho)f]-\E_{\pz}[f]=-\E_{\qq}\big[\rho f\,\mathbf 1_{\rho&lt;L\,\lor\,\rho&gt;U}\big].$$
+<p>同一个 $\rho=4$：TIS 给权重 2，ICE-POP 给 0；$\rho=0.3$：TIS 给 0.3，ICE-POP 给 0。<strong>两者不是同一种估计器</strong>。TIS 的态度是 “方向可信，只限制力度”；ICE-POP 的态度是 “比值离 1 太远，说明这个 token 的数值本身出了问题（例如路由翻转），连方向都不可信”。</p>
+
+<div class="lab" id="lab-is">
+  <div class="lab-head"><span class="lab-title">实验 E · TIS 与 ICE-POP 的权重和偏差</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="controls">
+      <div class="ctl"><label for="is-sig">训推差异 σ（log ρ 的标准差） <output id="is-sigo"></output></label><input type="range" id="is-sig" min="0.02" max="1" step="0.01" value="0.35"></div>
+      <div class="ctl"><label for="is-L">ICE-POP 下界 L <output id="is-Lo"></output></label><input type="range" id="is-L" min="0" max="0.95" step="0.05" value="0.5"></div>
+      <div class="ctl"><label for="is-U">上界 U（两者共用） <output id="is-Uo"></output></label><input type="range" id="is-U" min="1.1" max="4" step="0.1" value="2"></div>
+    </div>
+    <div class="plot-scroll"><svg id="is-svg" viewBox="0 0 620 250" role="img" aria-label="TIS 与 ICE-POP 的权重函数，以及 ρ 的分布"></svg></div>
+    <div class="readout" id="is-out"></div>
+    <p class="lab-note">假设 $\log\rho\sim\mathcal N(-\sigma^2/2,\sigma^2)$，使 $\E_q[\rho]=1$。取 $f\equiv1$ 时精确答案是 1，读数里的 $\E_q[w]$ 就是 “保留下来的学习信号比例”。σ 越大，ICE-POP 丢掉的越多。</p>
+  </div>
+</div>
+
+<div class="src">
+  <div class="src-head"><span>slime/backends/megatron_utils/loss.py · icepop_function</span><a href="https://github.com/THUDM/slime/blob/main/slime/backends/megatron_utils/loss.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">def icepop_function(args, *, pg_loss, train_log_probs, rollout_log_probs, loss_masks, **kwargs):
+    rollout_log_probs = torch.cat(rollout_log_probs, dim=0)
+    old_log_probs = torch.cat(train_log_probs, dim=0)
+    ice_ratio = torch.exp(old_log_probs - rollout_log_probs)                 # ρ
+    ice_abs = (torch.exp(old_log_probs - rollout_log_probs) - 1).abs()
+    ice_weight = importance_weights(ice_ratio, mode="mis", low=args.tis_clip_low, high=args.tis_clip)
+    ice_clipfrac = (ice_weight != ice_ratio).float()                         # 被 mask 的比例
+    metrics = {"tis": ice_ratio.clone().detach(), "tis_clipfrac": ice_clipfrac.clone().detach(),
+               "tis_abs": ice_abs.clone().detach()}
+    pg_loss = pg_loss * ice_weight
+    return pg_loss, loss_masks, metrics                                      # 原样返回 mask：不重新归一化</code></pre>
+</div>
+<p>两个实现细节决定了它的实际行为：</p>
+<ul>
+  <li><strong>不重新归一化。</strong>被置零的 token 仍然留在分母里，所以 mask 比例越高，有效学习率越低。日志里的 <code>tis_clipfrac</code> 在这里就是 “被丢弃的比例”。</li>
+  <li><strong>PPO clipping 照常独立作用于 $r$。</strong>一个 token 可能同时被 ICE-POP 保留、被 PPO 裁剪。</li>
+</ul>
+<p>开关：<code>--use-tis --custom-tis-function-path slime.backends.megatron_utils.loss.icepop_function --tis-clip-low 0.5 --tis-clip 2</code>。论文的完整训练流程还有其他组成部分，只启用这个 callback 不等于复现整篇论文。训练时同时看 <code>tis</code>、<code>tis_clipfrac</code>、reward，确认 mask 之后还剩足够的学习信号。</p>
+</section>
+
+<section class="chap" id="s16">
+<h3><span class="no">§16</span>R3：Rollout Routing Replay</h3>
+<p>原论文 <a href="https://arxiv.org/abs/2510.11370" target="_blank" rel="noopener">Stabilizing MoE Reinforcement Learning by Aligning Training and Inference Routers</a>。前面的 TIS 和 ICE-POP 都是在 loss 上 “事后补救”，R3 则从源头上消掉一类差异。</p>
+<h4>问题：top-k 是离散的</h4>
+<p>把 MoE 层写成 $F(x)=\sum_{i\in I(x)}g_i(x)E_i(x)$，其中 $I(x)=\operatorname{TopK}(u(x))$ 是被选中的专家集合，$u$ 是 router 打分。当第 $k$ 名和第 $k+1$ 名分数接近时，推理端和训练端一点点数值差异就会选出不同的专家，输出随之突变。§11 的一阶近似在这里完全失效。</p>
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 780 250" role="img" aria-label="三组 router 打分柱状图：SGLang 选出专家 2 和 5，Megatron 因为微小数值差异选出专家 2 和 6，R3 让 Megatron 沿用 rollout 的专家 2 和 5，但门控权重仍由 Megatron 自己的打分计算">
+    <g>
+    <rect x="22" y="159.1" width="20" height="46.9" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="32" y="222" text-anchor="middle" font-size="11" class="svg-muted">E1</text>
+    <rect x="50" y="65.4" width="20" height="140.6" rx="2" class="svg-q"/>
+    <text x="60" y="222" text-anchor="middle" font-size="11" class="svg-muted">E2</text>
+    <text x="60" y="60.4" text-anchor="middle" font-size="10.5" class="svg-fg mono">.30</text>
+    <rect x="78" y="177.9" width="20" height="28.1" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="88" y="222" text-anchor="middle" font-size="11" class="svg-muted">E3</text>
+    <rect x="106" y="149.8" width="20" height="56.2" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="116" y="222" text-anchor="middle" font-size="11" class="svg-muted">E4</text>
+    <rect x="134" y="116.9" width="20" height="89.1" rx="2" class="svg-q"/>
+    <text x="144" y="222" text-anchor="middle" font-size="11" class="svg-muted">E5</text>
+    <text x="144" y="111.9" text-anchor="middle" font-size="10.5" class="svg-fg mono">.19</text>
+    <rect x="162" y="121.6" width="20" height="84.4" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="172" y="222" text-anchor="middle" font-size="11" class="svg-muted">E6</text>
+    <text x="172" y="116.6" text-anchor="middle" font-size="10.5" class="svg-fg mono">.18</text>
+    <rect x="190" y="187.2" width="20" height="18.8" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="200" y="222" text-anchor="middle" font-size="11" class="svg-muted">E7</text>
+    <rect x="218" y="201.3" width="20" height="4.7" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="228" y="222" text-anchor="middle" font-size="11" class="svg-muted">E8</text>
+    <line x1="16" y1="206" x2="252" y2="206" stroke="currentColor" stroke-width="1"/>
+    <rect x="282" y="159.1" width="20" height="46.9" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="292" y="222" text-anchor="middle" font-size="11" class="svg-muted">E1</text>
+    <rect x="310" y="65.4" width="20" height="140.6" rx="2" class="svg-pt"/>
+    <text x="320" y="222" text-anchor="middle" font-size="11" class="svg-muted">E2</text>
+    <text x="320" y="60.4" text-anchor="middle" font-size="10.5" class="svg-fg mono">.30</text>
+    <rect x="338" y="177.9" width="20" height="28.1" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="348" y="222" text-anchor="middle" font-size="11" class="svg-muted">E3</text>
+    <rect x="366" y="149.8" width="20" height="56.2" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="376" y="222" text-anchor="middle" font-size="11" class="svg-muted">E4</text>
+    <rect x="394" y="124.0" width="20" height="82.0" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="404" y="222" text-anchor="middle" font-size="11" class="svg-muted">E5</text>
+    <text x="404" y="119.0" text-anchor="middle" font-size="10.5" class="svg-fg mono">.175</text>
+    <rect x="422" y="119.3" width="20" height="86.7" rx="2" class="svg-pt"/>
+    <text x="432" y="222" text-anchor="middle" font-size="11" class="svg-muted">E6</text>
+    <text x="432" y="114.3" text-anchor="middle" font-size="10.5" class="svg-fg mono">.185</text>
+    <rect x="450" y="184.9" width="20" height="21.1" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="460" y="222" text-anchor="middle" font-size="11" class="svg-muted">E7</text>
+    <rect x="478" y="199.0" width="20" height="7.0" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="488" y="222" text-anchor="middle" font-size="11" class="svg-muted">E8</text>
+    <line x1="276" y1="206" x2="512" y2="206" stroke="currentColor" stroke-width="1"/>
+    <rect x="542" y="159.1" width="20" height="46.9" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="552" y="222" text-anchor="middle" font-size="11" class="svg-muted">E1</text>
+    <rect x="570" y="65.4" width="20" height="140.6" rx="2" class="svg-acc"/>
+    <text x="580" y="222" text-anchor="middle" font-size="11" class="svg-muted">E2</text>
+    <text x="580" y="60.4" text-anchor="middle" font-size="10.5" class="svg-fg mono">.30</text>
+    <rect x="598" y="177.9" width="20" height="28.1" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="608" y="222" text-anchor="middle" font-size="11" class="svg-muted">E3</text>
+    <rect x="626" y="149.8" width="20" height="56.2" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="636" y="222" text-anchor="middle" font-size="11" class="svg-muted">E4</text>
+    <rect x="654" y="124.0" width="20" height="82.0" rx="2" class="svg-acc"/>
+    <text x="664" y="222" text-anchor="middle" font-size="11" class="svg-muted">E5</text>
+    <text x="664" y="119.0" text-anchor="middle" font-size="10.5" class="svg-fg mono">.175</text>
+    <rect x="682" y="119.3" width="20" height="86.7" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="692" y="222" text-anchor="middle" font-size="11" class="svg-muted">E6</text>
+    <text x="692" y="114.3" text-anchor="middle" font-size="10.5" class="svg-fg mono">.185</text>
+    <rect x="710" y="184.9" width="20" height="21.1" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="720" y="222" text-anchor="middle" font-size="11" class="svg-muted">E7</text>
+    <rect x="738" y="199.0" width="20" height="7.0" rx="2" class="svg-sunk st-muted" stroke-width="0.8"/>
+    <text x="748" y="222" text-anchor="middle" font-size="11" class="svg-muted">E8</text>
+    <line x1="536" y1="206" x2="772" y2="206" stroke="currentColor" stroke-width="1"/>
+    </g>
+    <text x="130" y="22" text-anchor="middle" font-size="13" font-weight="700" class="svg-q">SGLang 路由：选 E2、E5</text>
+    <text x="390" y="22" text-anchor="middle" font-size="13" font-weight="700" class="svg-pt">Megatron 自己算：选 E2、E6</text>
+    <text x="650" y="22" text-anchor="middle" font-size="13" font-weight="700" class="svg-acc">R3：沿用 rollout 的 E2、E5</text>
+    <line x1="260" y1="34" x2="260" y2="236" class="st-rule" stroke-dasharray="4 4"/>
+    <line x1="520" y1="34" x2="520" y2="236" class="st-rule" stroke-dasharray="4 4"/>
+    <text x="390" y="242" text-anchor="middle" font-size="11.5" class="svg-muted">E5、E6 只差 0.01 左右，名次就翻转了</text>
+  </svg>
+  </div>
+  <figcaption><b>图 7</b>　同一个 token 在两个引擎里的 router 打分（示意数值）。左、中两组只差一点点，top-2 却不同。R3 记录左边选出的<b>专家编号</b>，训练时强制使用它们，门控权重仍由训练端自己的打分算出（右图中柱高取自中图）。</figcaption>
+</figure>
+
+<h4>R3 消掉的是哪一项</h4>
+<p>推理端的输入记为 $x_q$、选择记为 $I_q$，训练端为 $x_p$、$I_p$。加减同一个中间项：</p>
+$$F_{I_q}(x_q)-F_{I_p}(x_p)=\underbrace{F_{I_q}(x_q)-F_{I_q}(x_p)}_{\text{相同路由下的数值与输入差异}}+\underbrace{F_{I_q}(x_p)-F_{I_p}(x_p)}_{\text{专家选择差异}} .$$
+<p>训练时固定使用 rollout 记录的 $I_q$，就在<strong>这一层、这一次比较中</strong>消掉了第二项；第一项仍然存在，前面各层的差异也会让 $x_q\neq x_p$。以 softmax gate 为例，重放之后门控只在 $I_q$ 内归一化：</p>
+$$g_i=\frac{\mathbf 1_{i\in I_q}\exp u_i}{\sum_{j\in I_q}\exp u_j},\qquad \frac{\partial g_i}{\partial u_j}=g_i(\mathbf 1_{i=j}-g_j),\quad i,j\in I_q .$$
+<p><strong>重放的是专家身份，不是 detach 掉的专家输出</strong>，梯度照样流过被选中的 gate 和 expert。GLM 用的是 sigmoid 路由加自己的归一化与缩放，softmax 只是示例，实际实现保留模型原本的 gate 规则。</p>
+
+<h4>slime 的实现：路由从 SGLang 一路走到 compute_topk</h4>
+<ol>
+  <li><strong>SGLang 返回路由。</strong>slime 管理的引擎会自动加上 <code>enable_return_routed_experts</code>；外部引擎需要自己用 <code>--enable-return-routed-experts</code> 启动。请求里带 <code>return_routed_experts: True</code>，partial rollout 续写时用 <code>routed_experts_start_len</code> 对齐已有前缀。</li>
+  <li><strong>存进样本。</strong><code>sample.rollout_routed_experts</code> 的形状是 <code>[len(tokens)-1, num_layers, topk]</code>。<code>validate_routed_experts_tensor</code> 会检查形状，并拒绝 “某个 MoE 层全是 0” 的情况，这通常意味着 SGLang 流水线并行的各 stage 没有正确汇总路由，否则会把所有 token 都重放到 0 号专家。</li>
+  <li><strong>按层装填。</strong><code>fill_routing_replay</code> 在训练前遍历每个 micro-batch，把 <code>routed_experts[:, layer_id]</code> 交给对应 MoE 层的 <code>RoutingReplay.record</code>，存成 pinned CPU 张量；数据太大时改为磁盘引用加预取（<code>--routing-replay-prefetch-microbatches</code>）。</li>
+  <li><strong>替换 top-k。</strong>slime 给 Megatron 的 router 打补丁，<code>compute_topk</code> 根据环境变量 <code>ROUTING_REPLAY_STAGE</code> 决定行为。</li>
+</ol>
+<div class="src">
+  <div class="src-head"><span>slime/utils/routing_replay.py · get_routing_replay_compute_topk（节选）</span><a href="https://github.com/THUDM/slime/blob/main/slime/utils/routing_replay.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">def compute_topk(scores, topk, num_groups=None, group_topk=None):
+    if os.environ.get("ENABLE_ROUTING_REPLAY", "0") == "1":
+        stage = os.environ["ROUTING_REPLAY_STAGE"]
+        if stage == "fallthrough":                    # 正常路由，不记录（ref 模型用）
+            probs, top_indices = _compute_topk_for_current_router(...)
+        elif stage == "record":                       # R2：记录 old forward 的路由
+            probs, top_indices = _compute_topk_for_current_router(...)
+            ROUTING_REPLAY.record(top_indices)
+        elif stage == "replay_forward":               # 重放：专家编号来自记录
+            top_indices = ROUTING_REPLAY.pop_forward()
+            probs = scores.gather(1, top_indices)     # 门控仍取训练端自己的 scores → 有梯度
+        elif stage == "replay_backward":
+            top_indices = ROUTING_REPLAY.pop_backward()
+            probs = scores.gather(1, top_indices)
+    ...
+    return probs, top_indices</code></pre>
+</div>
+<p><code>train_actor</code> 在不同阶段切换这个变量：算 ref log-prob 时设为 <code>fallthrough</code>（参考模型用自己的路由）；算 <span class="c-p0">p₀</span> 时设为 <code>replay_forward</code>；正式训练时设为 <code>replay_backward</code>，forward 和激活重计算都按同一份 rollout 路由走。结束时 <code>RoutingReplay.assert_all_consumed()</code> 检查每一层的记录都被<strong>恰好消费一次</strong>，错位会直接报错，而不是静默地用错路由。</p>
+<div class="box impl">
+  <span class="box-label">R2 与 R3 的区别</span>
+  <p><code>--use-routing-replay</code>（<a href="https://arxiv.org/abs/2507.18071" target="_blank" rel="noopener">GSPO 论文</a>中的 routing replay）在算 <span class="c-p0">p₀</span> 时<strong>记录</strong>训练端自己的路由，训练时重放，让 <span class="c-pt">p_θ</span> 与 <span class="c-p0">p₀</span> 的路由一致，稳定的是 $r$。<code>--use-rollout-routing-replay</code>（R3）会自动打开前者，但重放的是 <span class="c-q">SGLang</span> 的路由，<span class="c-p0">p₀</span> 和 <span class="c-pt">p_θ</span> 都在 $I_q$ 下计算，对齐的是 $\rho$。</p>
+</div>
+<p><strong>代价。</strong>存储随 token 数 × MoE 层数 × top-k 增长。以 32K token、75 个 MoE 层、top-8 为例，一条回答约 2000 万个专家编号，按 int32 计约 79 MB。R3 可以与 TIS、ICE-POP、SC 任意组合；对 dense 模型没有意义。</p>
+</section>
+
+<section class="chap" id="s17">
+<h3><span class="no">§17</span>Score Centering：把 score 的均值减回零</h3>
+<p>原论文 <a href="https://arxiv.org/abs/2609.20807" target="_blank" rel="noopener">Score Centering Stabilizes Off-policy Reinforcement Learning</a>。以下推导按 slime 的 <code>score_centering_correction</code> 和 loss 实现展开。</p>
+
+<h4>动机：均值项是一个与 “好坏” 无关的漂移</h4>
+<p>固定前缀，令 $\mu=\sum_a \qq_a s_a$。§3 已经看到，只要 $\qq\neq\pth$，即使两侧 checkpoint 相同，一般也有 $\mu\neq0$。对停止梯度的 advantage $A$，用协方差分解：</p>
+$$\E_{\qq}[A\,s]=\E_{\qq}[A]\,\mu+\operatorname{Cov}_{\qq}(A,s).$$
+<p>第二项才是 “哪个 token 更好就往哪个方向推” 的信号；第一项只要该前缀下 $A$ 的均值不为零，就会把参数沿 $\mu$ 方向推，而 $\mu$ 完全由引擎差异决定。GRPO 的组内 reward 中心化只保证<strong>整组回答</strong>的 $A$ 均值为零，不保证<strong>每个前缀</strong>上 $\E[A\mid h]=0$，所以这一项在长回答的每个位置都可能存在。</p>
+<p>令中心化的 score 为 $\tilde s_a=s_a-\mu$，则 $\E_{\qq}[\tilde s]=0$，于是</p>
+$$\E_{\qq}[A\,\tilde s]=\operatorname{Cov}_{\qq}(A,s).$$
+<p>前缀条件下的均值项被消掉了。但要说清楚：协方差仍然是在 $\qq$ 下算的，<strong>这并不证明得到了 $\pth$ 下的无偏梯度</strong>。</p>
+
+<figure>
+  <div class="fig-body">
+  <svg viewBox="0 0 780 210" role="img" aria-label="两 token 的玩具例子：原始 score 在 p 加权下均值为 0，在 q 加权下均值为 -0.14；减去 mu 后 q 加权均值回到 0">
+    <defs><marker id="ah8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <text x="16" y="30" font-size="12.5" font-weight="700" class="svg-fg">原始 score</text>
+    <line x1="150" y1="64" x2="690" y2="64" stroke="currentColor" stroke-width="1.2"/>
+    <g font-size="11" text-anchor="middle" class="svg-faint"><text x="150" y="84">−1</text><text x="420" y="84">0</text><text x="690" y="84">+1</text></g>
+    <line x1="420" y1="56" x2="420" y2="72" stroke="currentColor" stroke-width="1"/>
+    <circle cx="573" cy="64" r="7" class="svg-pt"/><text x="573" y="46" text-anchor="middle" font-size="12" class="svg-fg">s₁ (+0.57)</text>
+    <circle cx="191" cy="64" r="7" class="svg-pt"/><text x="191" y="46" text-anchor="middle" font-size="12" class="svg-fg">s₂ (−0.85)</text>
+    <path d="M420,98 V76" class="st-pt" stroke-width="2" fill="none" marker-end="url(#ah8)" style="color:var(--pt)"/>
+    <text x="420" y="112" text-anchor="middle" font-size="11.5" class="svg-pt">p 加权均值 = 0</text>
+    <path d="M382,30 V56" class="st-q" stroke-width="2" fill="none" marker-end="url(#ah8)" style="color:var(--q)"/>
+    <text x="374" y="26" text-anchor="end" font-size="11.5" class="svg-q">q 加权均值 μ = −0.14</text>
+    <text x="16" y="150" font-size="12.5" font-weight="700" class="svg-fg">中心化后 s − μ</text>
+    <line x1="150" y1="170" x2="690" y2="170" stroke="currentColor" stroke-width="1.2"/>
+    <line x1="420" y1="162" x2="420" y2="178" stroke="currentColor" stroke-width="1"/>
+    <circle cx="611" cy="170" r="7" class="svg-acc"/><text x="611" y="152" text-anchor="middle" font-size="12" class="svg-fg">s̃₁ (+0.71)</text>
+    <circle cx="229" cy="170" r="7" class="svg-acc"/><text x="229" y="152" text-anchor="middle" font-size="12" class="svg-fg">s̃₂ (−0.71)</text>
+    <text x="420" y="198" text-anchor="middle" font-size="11.5" class="svg-q">q 加权均值 = 0</text>
+  </svg>
+  </div>
+  <figcaption><b>图 8</b>　文档里的小例子：$p=(0.6,0.4)$、$q=(0.5,0.5)$，logit 坐标下 $s_a=e_a-p$，即 $s_1=(0.4,-0.4)$、$s_2=(-0.6,0.6)$。两个向量都落在 $(1,-1)$ 方向上，图中横轴就是这个方向上的坐标。未中心化时 $\mu=q-p=(-0.1,0.1)$，减去之后 $q$ 加权均值为零。</figcaption>
+</figure>
+
+<h4>与重要性修正组合：中心化 “加权后的 score”</h4>
+<p>令 $w_a=f(p_a/q_a)$，$f$ 可以是原始比值、TIS 截断、ICE-POP mask 或常数 1。定义 $\mu_w=\sum_a q_aw_as_a$，对<strong>加权 score</strong> 做中心化：</p>
+$$\tilde s^w_a=w_as_a-\mu_w,\qquad \E_{\qq}[\tilde s^w]=0 .$$
+<p>实现这个梯度方向的一个最小 loss 是：</p>
+$$\ell=-\sg(A)\Big[\sg(w_a)\log p_a-\sum_v \sg(q_vw_v)\log p_v\Big],\qquad -\nabla\ell=A\,(w_as_a-\mu_w).$$
+<p>只对 $\log p$ 求导；如果让梯度流过 $w$，会多出额外的项。一个有用的检查：<strong>完整支撑集上若 $w=p/q$，则 $\mu_w=\sum_v p_vs_v=0$</strong>，SC 什么都不做；只有在截断或 mask 之后，$\mu_w$ 才通常不为零。</p>
+
+<h4>Top-k：为什么不能存整个词表，以及怎么近似</h4>
+<p>精确的 $\mu$ 需要每个 token 位置上采样器的完整分布 $q_v$。以 32K token、约 15 万词表、float32 计，一条回答就要约 20 GB，不可能存。slime 只保存采样器的 head $H$（默认 128 个 token），这些概率保留<strong>在完整词表上的质量</strong>，不在 head 内重新归一化。定义：</p>
+$$P_H=\sum_{v\in H}p_v,\quad Q_H=\sum_{v\in H}q_v,\quad \alpha=\frac{1-Q_H}{1-P_H},\quad \hat q_v=\begin{cases}q_v&v\in H\\ \alpha\,p_v&v\notin H.\end{cases}$$
+<p>也就是说，tail 部分 $q$ 未知，就假设它与训练端分布 “形状相同、总质量不同”，$\hat q$ 的总和恰好为 1。再利用 $\sum_v p_vs_v=0$，把 tail 项换成 head 项：</p>
+$$\mu_{\hat q}=\sum_{v\in H}q_vs_v+\alpha\sum_{v\notin H}p_vs_v=\sum_{v\in H}(q_v-\alpha p_v)\,s_v .$$
+<p>tail 中 $p_v/\hat q_v=1/\alpha$，所以加权版本是：</p>
+$$\mu_{\hat q,w}=\sum_{v\in H}\big[q_v f(p_v/q_v)-\alpha f(1/\alpha)\,p_v\big]\,s_v .$$
+<p>方括号里就是代码中的 <strong>head residual</strong>。只需要 head 上 $k$ 个 token 的 $\log p_v$（可微）和 $q_v$（rollout 时记下），就能算出整个词表上的中心化项。完整分布下的中心化是精确的，用重建的 tail 时是近似；tail 质量很小时还需要数值保护（代码里的 <code>clamp_min(eps)</code>）。</p>
+
+<div class="lab" id="lab-sc">
+  <div class="lab-head"><span class="lab-title">实验 F · 在 8 个 token 的小词表上验证 head residual</span><span class="lab-tag">交互</span></div>
+  <div class="lab-body">
+    <div class="row"><span class="lbl">重要性权重 f</span>
+      <div class="seg" id="sc-mode"><button type="button" data-v="none" aria-pressed="true">无（f ≡ 1）</button><button type="button" data-v="tis" aria-pressed="false">TIS [0, 2]</button><button type="button" data-v="mis" aria-pressed="false">ICE-POP [0.5, 2]</button></div>
+    </div>
+    <div class="controls">
+      <div class="ctl"><label for="sc-noise">采样器 logits 扰动强度 <output id="sc-noiseo"></output></label><input type="range" id="sc-noise" min="0" max="1.5" step="0.05" value="0.6"></div>
+      <div class="ctl"><label for="sc-k">head 大小 k <output id="sc-ko"></output></label><input type="range" id="sc-k" min="1" max="8" step="1" value="3"></div>
+    </div>
+    <div class="plot-scroll"><svg id="sc-svg" viewBox="0 0 620 200" role="img" aria-label="8 个 token 的训练概率与采样概率，head 内用真实 q，tail 用 alpha 乘 p 近似"></svg></div>
+    <div class="readout" id="sc-out"></div>
+    <p class="lab-note">柱子按 $q$ 从大到小排列。实心琥珀色是 head 内真实的 $q_v$，虚线框是 tail 的近似 $\alpha p_v$。k = 8 时没有 tail，近似变为精确；f 为 TIS / ICE-POP 时，如果所有比值都落在区间内，$\mu_w$ 会精确为零。</p>
+  </div>
+</div>
+
+<h4>slime 源码，逐行对应公式</h4>
+<div class="src">
+  <div class="src-head"><span>slime/utils/score_centering.py · score_centering_correction</span><a href="https://github.com/THUDM/slime/blob/main/slime/utils/score_centering.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">def score_centering_correction(train_head_logp, sampler_head_logp, *, mode="none", low=None, high=None, eps=1e-6):
+    # 输入：head 上 k 个 token 在完整词表上归一化的 log p（可微）与 log q（rollout 时记录）
+    with torch.no_grad():
+        p, q = train_head_logp.float().exp(), sampler_head_logp.float().exp()
+        p_mass, q_mass = p.sum(-1), q.sum(-1)                                    # P_H, Q_H
+        rho = (1 - q_mass).clamp_min(eps) / (1 - p_mass).clamp_min(eps)          # 文档里的 α
+        alpha = rho * importance_weights(rho.reciprocal(), mode, low, high)      # α · f(1/α)
+        weights = importance_weights((train_head_logp.float() - sampler_head_logp.float()).exp(),
+                                     mode, low, high)                            # f(p_v / q_v)
+        residual = q * weights - alpha.unsqueeze(-1) * p                         # head residual
+    return (residual * train_head_logp).sum(-1), q_mass, p_mass                  # 只有 log p 带梯度</code></pre>
+</div>
+<p>注意命名：代码里的 <code>rho</code> 是文档里的 $\alpha$，代码里的 <code>alpha</code> 是 $\alpha f(1/\alpha)$。返回值 $\sum_{v\in H}\sg(\text{residual}_v)\log p_v$ 对 $\theta$ 求导正好是 $\mu_{\hat q,w}$。它在 <code>policy_loss_function</code> 中这样加进去：</p>
+<div class="src">
+  <div class="src-head"><span>slime/backends/megatron_utils/loss.py · policy_loss_function（节选）</span><a href="https://github.com/THUDM/slime/blob/main/slime/backends/megatron_utils/loss.py" target="_blank" rel="noopener">GitHub</a></div>
+<pre><code class="language-python">if pg_loss_type == "reinforce":
+    pg_loss = -advantages.detach() * log_probs                 # -A · log p_a
+...
+pg_loss, modified_response_masks, tis_metrics = tis_func(**tis_kwargs)   # × w_a（若开 --use-tis）
+...
+if use_score_centering:
+    # 在 sampled score 加权之后再加修正；head/tail 系数已经含同一条 IS 规则，不能重复加权
+    sc_terms = get_score_centering_terms(args, batch, logits)
+    pg_loss = pg_loss + advantages.detach() * sc_terms["sc_correction"]</code></pre>
+</div>
+<p>合起来，一个 token 的 loss 是 $-A\,w_a\log p_a+A\sum_{v\in H}\text{residual}_v\log p_v$，负梯度为 $A\,(w_as_a-\mu_{\hat q,w})$，与上面的公式一致。本文写作时用数值实验核对过这一点（见 §19 前的说明）。head 上的 $\log p_v$ 由 <code>calculate_topk_log_probs</code> 在张量并行切分的词表上计算：forward 只保存每行的最大值和归一化常数，backward 时分块重算 softmax，避免为 $k$ 个 token 保留整张 $[N,V]$ 的 FP32 激活。</p>
+
+<h4>必须匹配真实的采样分布</h4>
+<p>SC 的正确性依赖 “记录下来的 $q$ 就是真正采样用的分布”，所以 slime 在 <code>score_centering_request</code> 和 <code>validate_score_centering_args</code> 里做了大量校验：</p>
+<ul>
+  <li>temperature &gt; 0 且等于 <code>--rollout-temperature</code>；<code>top_k=-1</code>、<code>min_p=0</code>；不允许 repetition / presence / frequency penalty；不允许 json_schema、regex 等约束解码；不允许逐请求修改 temperature 或 top-p；不支持 streaming rollout。</li>
+  <li>temperature ≠ 1 或 top-p &lt; 1 时，环境变量 <code>SGLANG_RETURN_ORIGINAL_LOGPROB</code> 必须关闭，因为要的是温度缩放、截断之后的采样概率。</li>
+  <li>目标只能是 REINFORCE（<code>--pg-loss-type reinforce</code>），不能与 PPO clip、GSPO、CISPO、OPSM、OPD、unbiased KL、自定义 reducer 组合；仅支持 Megatron 后端。</li>
+</ul>
+<p>文档推荐的起手配置：</p>
+<div class="src">
+  <div class="src-head"><span>启动参数</span><span>docs/zh/get_started/usage.md#score-centering</span></div>
+<pre><code class="language-bash">--use-score-centering \
+--score-centering-top-k 128 \
+--pg-loss-type reinforce \
+--advantage-estimator grpo \
+--disable-grpo-std-normalization \
+--calculate-per-token-loss \
+--rollout-temperature 1.0 \
+--rollout-top-p 1.0 \
+--rollout-top-k -1 \
+--entropy-coef 0 \
+--kl-coef 0
+# 可选：--use-tis（截断）或再加 --custom-tis-function-path ...icepop_function（mask），对加权 score 做中心化</code></pre>
+</div>
+<h4>top-p 精确版本</h4>
+<p>把 <code>--rollout-top-p</code> 设为小于 1（例如 0.9）时，SC 自动切到精确路径：SGLang 返回每个 token 完整的 nucleus 支撑集 $S$ 及截断、归一化后的 $q_v$，训练端也把 $p$ 归一化到 $S$ 上，此时</p>
+$$\mu_w=\sum_{v\in S}q_vw_v\nabla\log p^S_v,$$
+<p>不需要 tail 近似。代码里 residual 变成 $q_vw_v-w(1)\,p_v$：减去的 $w(1)\,p_v$ 项在完整支撑集上梯度为零，只是让训推完全一致时 <code>sc_correction</code> 恰好为 0。精确性只相对记录的支撑集成立，不等同于未截断的策略；数据量随每步支撑集大小变化，top-p 接近 1 时可能远大于固定的 top-128。</p>
+<p>日志指标：<code>sc_correction</code>、<code>sc_sampler_head_mass</code>（$Q_H$）、<code>sc_train_head_mass</code>（$P_H$）、<code>sc_importance_weight</code>。head 质量越接近 1，tail 近似越不重要。</p>
+</section>
+
+<section class="chap" id="s18">
+<h3><span class="no">§18</span>组合、选择与验证</h3>
+<p>把每个机制放回 §11 的误差分解里，就能看清它们各管什么、能否叠加：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>机制</th><th>针对的误差</th><th>数学性质</th><th>代价</th><th>开关</th></tr></thead>
+<tbody>
+<tr><td>PPO clip</td><td>多次更新的步长 $r=\pth/\pz$</td><td>局部悲观 surrogate</td><td>被裁剪 token 梯度为 0</td><td><code>--eps-clip(-high)</code></td></tr>
+<tr><td>TIS</td><td>引擎差异 $\rho=\pz/\qq$，逐 token</td><td>截断带来已知偏差；不修正前缀分布</td><td>$\rho&gt;U$ 的部分被低估</td><td><code>--use-tis</code></td></tr>
+<tr><td>ICE-POP</td><td>同上</td><td>区间外置零；不重新归一化</td><td>丢失学习信号</td><td><code>--custom-tis-function-path …icepop_function</code></td></tr>
+<tr><td>R3</td><td>MoE 专家选择的不连续差异</td><td>每层消掉 “选择差异” 项，数值差异仍在</td><td>tokens × 层数 × k 的存储</td><td><code>--use-rollout-routing-replay</code></td></tr>
+<tr><td>SC</td><td>$q$ 下 score（或加权 score）的非零均值</td><td>消掉前缀条件均值项；协方差仍在 $q$ 下；top-k 时是近似</td><td>top-k 存储；只能用 REINFORCE；采样受限</td><td><code>--use-score-centering</code></td></tr>
+<tr><td>Deterministic</td><td>同一配置的可复现性</td><td>不保证两个引擎相等</td><td>速度</td><td>见可复现性文档</td></tr>
+</tbody></table></div>
+<p>可以叠加的组合：R3 + TIS、R3 + ICE-POP、R3 + SC、SC + TIS、SC + ICE-POP。不能叠加的：SC 与 PPO clip、GSPO、CISPO。</p>
+
+<h4>怎么选</h4>
+<ol>
+  <li><strong>先量。</strong>开 <code>--get-mismatch-metrics</code>（或直接看 <code>train_rollout_logprob_abs_diff</code>），知道差异有多大、是普遍的小偏差还是少数离群。</li>
+  <li><strong>MoE 模型先上 R3。</strong>路由翻转是离群偏差的主要来源之一，从源头消掉比事后补救干净。</li>
+  <li><strong>普遍的小偏差</strong>（FP8 rollout、kernel 差异）用 TIS，温和地限制力度；<strong>离群多、怀疑数值故障</strong>用 ICE-POP，同时盯紧 mask 比例。</li>
+  <li><strong>能接受 REINFORCE 和采样约束</strong>、想处理 baseline 漂移，用 SC，可以再叠 TIS 或 ICE-POP。</li>
+  <li><strong>fully async</strong> 时额外看 <code>staleness/mean</code>、<code>staleness/max</code>。修正手段能帮助稳定训练，但不代表可以容忍任意旧的样本。</li>
+</ol>
+
+<h4>如何验证一个选择</h4>
+<p>固定 prompt 数据、seed、回复长度预算和评估集。从一个短的基线开始，<strong>每次只改一个机制</strong>，同时记录：</p>
+<div class="table-wrap"><table>
+<thead><tr><th>指标</th><th>含义</th><th>怎么读</th></tr></thead>
+<tbody>
+<tr><td>reward / 独立评估集</td><td>最终目标</td><td>唯一真正重要的；其他指标只是诊断</td></tr>
+<tr><td><code>train_rollout_logprob_abs_diff</code></td><td>$\lvert\log p-\log q\rvert$ 的均值</td><td>差异变小不自动意味着学得更好</td></tr>
+<tr><td><code>tis</code> / <code>tis_abs</code> / <code>tis_clipfrac</code></td><td>$\rho$ 均值、$\lvert\rho-1\rvert$、被截断或 mask 的比例</td><td>ICE-POP 下 clipfrac 高意味着学习信号在流失</td></tr>
+<tr><td><code>ois</code>、<code>pg_clipfrac</code>、<code>ppo_kl</code></td><td>PPO 的 $r$ 与裁剪比例</td><td>单步更新时应接近 1 和 0</td></tr>
+<tr><td><code>staleness/mean</code>、<code>staleness/max</code></td><td>样本落后的权重版本数</td><td>async 专用</td></tr>
+<tr><td><code>sc_*</code></td><td>修正量与 head 质量</td><td>head 质量低时 tail 近似占比大</td></tr>
+</tbody></table></div>
+<p>保存固定的一个 batch 做 debug replay（<code>--save-debug-train-data</code> 与对应的加载参数，见 slime 的 debug 文档），可以把 “优化器行为” 和 “采样变化” 分开定位。</p>
+</section>
+
+<section class="chap" id="s19">
+<h3><span class="no">§19</span>全篇 Recap 与启发思考</h3>
+<div class="box recap">
+  <span class="box-label">一页回顾</span>
+  <ol>
+    <li><strong>一条主线。</strong>策略梯度和 baseline 都建立在 $\sum_a\pth(a)s_a=0$ 上；LLM 系统里样本来自 <span class="c-q">q</span>，这条引理变成 $\sum_a\qq(a)s_a=\mu\neq0$，所有修正手段都是在处理这件事的后果。</li>
+    <li><strong>三个策略、两个比值。</strong>$\rho=\pz/\qq$ 管引擎差异，$r=\pth/\pz$ 管更新步长。</li>
+    <li><strong>GRPO</strong> 用组内统计代替 critic：组均值含自身带来 $1-1/G$ 缩放（在 $q$ 下还多一项），标准差带来随机尺度，聚合方式影响长度偏好。</li>
+    <li><strong>TIS</strong> 截断 $\rho$，偏差为 $-\E_q[(\rho-U)f\mathbf 1_{\rho&gt;U}]$；<strong>ICE-POP</strong> 把区间外置零，偏差为 $-\E_q[\rho f\mathbf 1_{\text{out}}]$，且不重新归一化。</li>
+    <li><strong>R3</strong> 重放专家身份而非输出，消掉每层的 “选择差异” 项，梯度照常流过 gate 与 expert。</li>
+    <li><strong>SC</strong> 把（加权）score 在 $q$ 下的均值减掉，用 head residual 在 128 个 token 上近似整个词表；它消掉的是漂移，不是全部偏差。</li>
+    <li><strong>验证。</strong>每次只改一个机制，最终看 reward 和独立评估，差异指标只用来诊断。</li>
+  </ol>
+</div>
+<div class="box think">
+  <span class="box-label">启发思考</span>
+  <ul>
+    <li><strong>偏差与方差的账怎么算？</strong>TIS、ICE-POP、SC 都用一点偏差换方差或稳定性。能否设计一个实验，在固定 batch 上分别测量三者梯度与 “精确 $\pth$ 梯度” 的夹角？slime 的 debug replay 正好可以做这件事。</li>
+    <li><strong>SC 的 tail 假设什么时候会失效？</strong>它假设 tail 上 $q\propto p$。如果推理端的量化误差恰好集中在低概率 token（例如 FP8 对小 logits 更粗糙），这个假设还成立吗？<code>sc_sampler_head_mass</code> 和 <code>sc_train_head_mass</code> 的差能告诉你什么？</li>
+    <li><strong>R3 修正的是 $\rho$，还是让 $\pth$ 学会了 SGLang 的路由？</strong>训练时强制用 rollout 的专家，更新后的 router 下一轮还会选出同样的专家吗？这对路由的负载均衡和长期稳定性意味着什么？</li>
+    <li><strong>组 baseline 与 SC 的关系。</strong>§12 里组均值在 $q$ 下多出的那一项正比于 $\mu$。如果 SC 已经把 $\mu$ 减掉，标准差归一化为什么仍然要关掉？</li>
+    <li><strong>系统与算法的边界。</strong>把 rollout 和训练做到逐位一致（slime 对六层 GLM-5.2 的 deterministic 验证要求 <code>train_rollout_logprob_abs_diff</code> $&lt;10^{-6}$）是一条路，算法修正是另一条路。在你的预算下，哪条更便宜？</li>
+  </ul>
+</div>
+<p class="muted" style="font-size:14px">核对说明：文中的数值例子（GRPO 的 ±0.935 与 +2.47 / −0.35、SC 玩具例子 $\mu=(-0.1,0.1)$、序列 IS 二阶矩 $e^{20}$、对数正态 $\rho$ 下 TIS / ICE-POP 保留的信号比例）都用独立脚本复算过；slime 的 head residual 公式也在随机小词表上与 “$\hat q$ 定义式” 及负梯度 $A(w_as_a-\mu_{\hat q,w})$ 逐项对照过。</p>
+</section>
+
+<section class="chap" id="refs">
+<h3><span class="no">参考</span>资料</h3>
+<ol class="refs">
+  <li>slime 文档：<a href="https://thudm.github.io/slime/zh/_sources/advanced/policy-mismatch.md" target="_blank" rel="noopener">从策略梯度到训推一致性</a>；<a href="https://github.com/THUDM/slime" target="_blank" rel="noopener">THUDM/slime 源码</a>（本文基于 main @ 05e3b01）</li>
+  <li>Williams, 1992. Simple statistical gradient-following algorithms（REINFORCE）</li>
+  <li>Schulman et al. <a href="https://arxiv.org/abs/1506.02438" target="_blank" rel="noopener">High-Dimensional Continuous Control Using Generalized Advantage Estimation</a></li>
+  <li>Schulman et al. <a href="https://arxiv.org/abs/1502.05477" target="_blank" rel="noopener">Trust Region Policy Optimization</a>；<a href="https://arxiv.org/abs/1707.06347" target="_blank" rel="noopener">Proximal Policy Optimization Algorithms</a></li>
+  <li>John Schulman. <a href="http://joschu.net/blog/kl-approx.html" target="_blank" rel="noopener">Approximating KL Divergence</a></li>
+  <li>Shao et al. <a href="https://arxiv.org/abs/2402.03300" target="_blank" rel="noopener">DeepSeekMath（GRPO）</a></li>
+  <li>Liu et al. <a href="https://arxiv.org/abs/2503.20783" target="_blank" rel="noopener">Understanding R1-Zero-Like Training（Dr.GRPO）</a>；Yu et al. <a href="https://arxiv.org/abs/2503.14476" target="_blank" rel="noopener">DAPO</a></li>
+  <li>Zheng et al. <a href="https://arxiv.org/abs/2507.18071" target="_blank" rel="noopener">Group Sequence Policy Optimization（GSPO）</a>；MiniMax <a href="https://arxiv.org/abs/2506.13585" target="_blank" rel="noopener">MiniMax-M1（CISPO）</a>；Hu <a href="https://arxiv.org/abs/2501.03262" target="_blank" rel="noopener">REINFORCE++</a>；Ye et al. <a href="https://arxiv.org/abs/1912.09729" target="_blank" rel="noopener">Dual-clip PPO</a></li>
+  <li><a href="https://openreview.net/forum?id=8MHqvb4lK9" target="_blank" rel="noopener">On the Rollout-Training Mismatch in Modern RL Systems</a>；<a href="https://fengyao.notion.site/off-policy-rl" target="_blank" rel="noopener">Your Efficient RL Framework Secretly Brings You Off-Policy RL Training（TIS）</a></li>
+  <li><a href="https://arxiv.org/abs/2510.18855" target="_blank" rel="noopener">Every Step Evolves: Scaling RL for Trillion-Scale Thinking Model（ICE-POP）</a></li>
+  <li><a href="https://arxiv.org/abs/2510.11370" target="_blank" rel="noopener">Stabilizing MoE RL by Aligning Training and Inference Routers（R3）</a></li>
+  <li><a href="https://arxiv.org/abs/2609.20807" target="_blank" rel="noopener">Score Centering Stabilizes Off-policy Reinforcement Learning（SC）</a></li>
+  <li><a href="https://lmsys.org/blog/2025-09-22-sglang-deterministic/" target="_blank" rel="noopener">SGLang deterministic inference</a>；<a href="https://arxiv.org/abs/2509.19128" target="_blank" rel="noopener">PipelineRL</a>（异步流水线背景）</li>
+</ol>
+</section>
+
+<footer>
+  依据 slime main @ 05e3b01（2026-10-12）的源码与中文文档整理。Score Centering 论文（arXiv 2609.20807）的内容以 slime 文档和实现为准。图中路由打分、critic 价值等为示意数值。
+</footer>
+</main>
+</div>
+
+<script>
+window.MathJax = {
+  tex: {
+    inlineMath: [['$', '$'], ['\\(', '\\)']],
+    displayMath: [['$$', '$$']],
+    packages: {'[+]': ['html']},
+    macros: {
+      E: '\\mathbb{E}',
+      sg: '\\operatorname{sg}',
+      clip: '\\operatorname{clip}',
+      qq: '{\\class{cq}{q}}',
+      pz: '{\\class{cz}{p_0}}',
+      pth: '{\\class{ct}{p_\\theta}}'
+    }
+  },
+  svg: { fontCache: 'global', mtextInheritFont: true },
+  options: { enableMenu: false }
+};
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg-full.js" async></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script>
+(function () {
+  'use strict';
+  try { if (window.hljs) window.hljs.highlightAll(); } catch (e) {}
+
+  var NS = 'http://www.w3.org/2000/svg';
+  function $(id) { return document.getElementById(id); }
+  function el(tag, attrs, text) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) e.setAttribute(k, attrs[k]);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function f(x, d) { d = d == null ? 3 : d; if (Math.abs(x) < 0.5 * Math.pow(10, -d)) x = 0; var s = x.toFixed(d); return (x >= 0 ? ' ' : '') + s; }
+  function softmax(z) { var m = Math.max.apply(null, z); var e = z.map(function (v) { return Math.exp(v - m); }); var s = e.reduce(function (a, b) { return a + b; }, 0); return e.map(function (v) { return v / s; }); }
+  function vec(v, d) { return '(' + v.map(function (x) { return f(x, d); }).join(',') + ')'; }
+  function norm(v) { return Math.sqrt(v.reduce(function (a, b) { return a + b * b; }, 0)); }
+  function seg(id, cb) {
+    var box = $(id); if (!box) return;
+    var btns = box.querySelectorAll('button');
+    btns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        btns.forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+        cb(b.getAttribute('data-v'));
+      });
+    });
+  }
+  function span(cls, text) { return '<span class="' + cls + '">' + text + '</span>'; }
+
+  /* ---------------- 实验 A：score 均值 ---------------- */
+  (function () {
+    var svg = $('sa-svg'); if (!svg) return;
+    var ids = ['sa-z1', 'sa-z2', 'sa-z3', 'sa-d'];
+    function draw() {
+      var z = [+$('sa-z1').value, +$('sa-z2').value, +$('sa-z3').value];
+      var d = +$('sa-d').value;
+      $('sa-z1o').textContent = z[0].toFixed(1); $('sa-z2o').textContent = z[1].toFixed(1); $('sa-z3o').textContent = z[2].toFixed(1);
+      $('sa-do').textContent = d.toFixed(2);
+      var p = softmax(z), q = softmax([z[0] + d, z[1], z[2]]);
+      clear(svg);
+      var base = 140, H = 118;
+      svg.appendChild(el('line', { x1: 30, y1: base, x2: 600, y2: base, stroke: 'currentColor', 'stroke-width': 1 }));
+      [0, 1, 2].forEach(function (i) {
+        var cx = 130 + i * 185;
+        var hp = p[i] * H, hq = q[i] * H;
+        svg.appendChild(el('rect', { x: cx - 42, y: base - hp, width: 38, height: hp, rx: 3, 'class': 'svg-pt' }));
+        svg.appendChild(el('rect', { x: cx + 4, y: base - hq, width: 38, height: hq, rx: 3, 'class': 'svg-q' }));
+        svg.appendChild(el('text', { x: cx - 23, y: base - hp - 6, 'text-anchor': 'middle', 'font-size': 11.5, 'class': 'svg-pt' }, p[i].toFixed(3)));
+        svg.appendChild(el('text', { x: cx + 23, y: base - hq - 6, 'text-anchor': 'middle', 'font-size': 11.5, 'class': 'svg-q' }, q[i].toFixed(3)));
+        svg.appendChild(el('text', { x: cx, y: base + 20, 'text-anchor': 'middle', 'font-size': 12.5, 'class': 'svg-fg' }, 'token ' + (i + 1)));
+      });
+      svg.appendChild(el('rect', { x: 34, y: 8, width: 12, height: 12, rx: 2, 'class': 'svg-pt' }));
+      svg.appendChild(el('text', { x: 52, y: 18, 'font-size': 12, 'class': 'svg-fg' }, '训练分布 p = softmax(z)'));
+      svg.appendChild(el('rect', { x: 250, y: 8, width: 12, height: 12, rx: 2, 'class': 'svg-q' }));
+      svg.appendChild(el('text', { x: 268, y: 18, 'font-size': 12, 'class': 'svg-fg' }, '采样分布 q = softmax(z + δ·e₁)'));
+      var S = [0, 1, 2].map(function (a) { return [0, 1, 2].map(function (j) { return (a === j ? 1 : 0) - p[j]; }); });
+      var mp = [0, 1, 2].map(function (j) { return p[0] * S[0][j] + p[1] * S[1][j] + p[2] * S[2][j]; });
+      var mq = [0, 1, 2].map(function (j) { return q[0] * S[0][j] + q[1] * S[1][j] + q[2] * S[2][j]; });
+      var qp = [0, 1, 2].map(function (j) { return q[j] - p[j]; });
+      var zero = norm(mq) < 5e-4;
+      $('sa-out').innerHTML =
+        'score（logit 坐标）s_a = e_a − p\n' +
+        '  s₁ = ' + vec(S[0]) + '\n  s₂ = ' + vec(S[1]) + '\n  s₃ = ' + vec(S[2]) + '\n' +
+        span('pt', 'Σ p_a·s_a = ' + vec(mp)) + '   ' + span('ok', '← 恒为零') + '\n' +
+        span('q', 'Σ q_a·s_a = ' + vec(mq)) + '   ' + (zero ? span('ok', '← δ = 0，也为零') : span('bad', '← 不为零，等于 q − p = ' + vec(qp)));
+    }
+    ids.forEach(function (id) { $(id).addEventListener('input', draw); });
+    draw();
+  })();
+
+  /* ---------------- 实验 B：GAE ---------------- */
+  (function () {
+    var svg = $('gae-svg'); if (!svg) return;
+    var V = [0.40, 0.42, 0.45, 0.43, 0.55, 0.62, 0.70, 0.85];
+    var R = { sparse: [0, 0, 0, 0, 0, 0, 0, 1], dense: [0.1, 0, 0.2, 0, 0, 0.1, 0, 0.5] };
+    var mode = 'sparse';
+    function draw() {
+      var g = +$('gae-g').value, l = +$('gae-l').value;
+      $('gae-go').textContent = g.toFixed(2); $('gae-lo').textContent = l.toFixed(2);
+      var r = R[mode], T = r.length;
+      var delta = [], A = new Array(T), G = new Array(T);
+      for (var t = 0; t < T; t++) delta.push(r[t] + g * (t + 1 < T ? V[t + 1] : 0) - V[t]);
+      var acc = 0, ret = 0;
+      for (t = T - 1; t >= 0; t--) { acc = delta[t] + g * l * acc; A[t] = acc; ret = r[t] + g * ret; G[t] = ret; }
+      clear(svg);
+      var all = A.concat(delta), mx = Math.max(0.6, Math.max.apply(null, all.map(Math.abs)));
+      var y0 = 118, sc = 82 / mx;
+      svg.appendChild(el('line', { x1: 40, y1: y0, x2: 600, y2: y0, stroke: 'currentColor', 'stroke-width': 1 }));
+      for (t = 0; t < T; t++) {
+        var cx = 75 + t * 68, h = A[t] * sc;
+        svg.appendChild(el('rect', { x: cx - 16, y: h >= 0 ? y0 - h : y0, width: 32, height: Math.max(1, Math.abs(h)), rx: 3, 'class': 'svg-acc' }));
+        svg.appendChild(el('circle', { cx: cx, cy: y0 - delta[t] * sc, r: 4.5, 'class': 'svg-q' }));
+        svg.appendChild(el('text', { x: cx, y: h >= 0 ? y0 - h - 6 : y0 - h + 15, 'text-anchor': 'middle', 'font-size': 11, 'class': 'svg-fg' }, A[t].toFixed(2)));
+        svg.appendChild(el('text', { x: cx, y: 214, 'text-anchor': 'middle', 'font-size': 11.5, 'class': 'svg-muted' }, 't=' + (t + 1) + (r[t] ? ' r=' + r[t] : '')));
+      }
+      svg.appendChild(el('rect', { x: 44, y: 8, width: 12, height: 12, rx: 2, 'class': 'svg-acc' }));
+      svg.appendChild(el('text', { x: 62, y: 18, 'font-size': 12, 'class': 'svg-fg' }, 'GAE 优势 Âₜ'));
+      svg.appendChild(el('circle', { cx: 180, cy: 14, r: 4.5, 'class': 'svg-q' }));
+      svg.appendChild(el('text', { x: 190, y: 18, 'font-size': 12, 'class': 'svg-fg' }, 'TD 误差 δₜ'));
+      var mc = G.map(function (x, i) { return x - V[i]; });
+      $('gae-out').innerHTML =
+        'δₜ        = [' + delta.map(function (x) { return f(x, 2); }).join(',') + ']\n' +
+        span('acc', 'Âₜ (GAE)  = [' + A.map(function (x) { return f(x, 2); }).join(',') + ']') + '\n' +
+        'Gₜ − V(sₜ) = [' + mc.map(function (x) { return f(x, 2); }).join(',') + ']' +
+        (Math.abs(l - 1) < 1e-9 ? '   ' + span('ok', '← λ = 1：与 GAE 相同') : (l < 1e-9 ? '   ' + span('ok', '← λ = 0：GAE 只剩 δₜ') : ''));
+    }
+    seg('gae-mode', function (v) { mode = v; draw(); });
+    ['gae-g', 'gae-l'].forEach(function (id) { $(id).addEventListener('input', draw); });
+    draw();
+  })();
+
+  /* ---------------- 实验 C：PPO clip ---------------- */
+  (function () {
+    var svg = $('clip-svg'); if (!svg) return;
+    var sign = 1;
+    function J(r, A, lo, hi, dual) {
+      var c = Math.min(Math.max(r, 1 - lo), 1 + hi);
+      var v = Math.min(r * A, c * A);
+      if (dual && A < 0) v = Math.max(v, 3 * A);
+      return v;
+    }
+    function zeroGrad(r, A, lo, hi, dual) {
+      if (A > 0) return r > 1 + hi;
+      if (r < 1 - lo) return true;
+      if (dual && r > 3) return true;
+      return false;
+    }
+    function draw() {
+      var lo = +$('clip-lo').value, hi = +$('clip-hi').value, r0 = +$('clip-r').value, dual = $('clip-dual').checked;
+      $('clip-loo').textContent = lo.toFixed(2); $('clip-hio').textContent = hi.toFixed(2); $('clip-ro').textContent = r0.toFixed(2);
+      var A = sign;
+      clear(svg);
+      var x0 = 56, x1 = 600, yt = 32, yb = 206;
+      var ymin = A > 0 ? -0.3 : -4.2, ymax = A > 0 ? 4.2 : 0.3;
+      function X(r) { return x0 + (r / 4) * (x1 - x0); }
+      function Y(v) { return yb - (v - ymin) / (ymax - ymin) * (yb - yt); }
+      // 零梯度阴影
+      var start = null;
+      for (var i = 0; i <= 400; i++) {
+        var r = i / 100, z = zeroGrad(r, A, lo, hi, dual);
+        if (z && start === null) start = r;
+        if ((!z || i === 400) && start !== null) {
+          var end = z ? r : r - 0.01;
+          svg.appendChild(el('rect', { x: X(start), y: yt, width: Math.max(0, X(end) - X(start)), height: yb - yt, 'class': 'svg-sunk' }));
+          start = null;
+        }
+      }
+      // 坐标轴
+      svg.appendChild(el('line', { x1: x0, y1: Y(0), x2: x1, y2: Y(0), stroke: 'currentColor', 'stroke-width': 1 }));
+      svg.appendChild(el('line', { x1: x0, y1: yt, x2: x0, y2: yb, stroke: 'currentColor', 'stroke-width': 1 }));
+      [0, 1, 2, 3, 4].forEach(function (t) {
+        svg.appendChild(el('line', { x1: X(t), y1: Y(0) - 3, x2: X(t), y2: Y(0) + 3, stroke: 'currentColor' }));
+        svg.appendChild(el('text', { x: X(t), y: A > 0 ? Y(0) + 16 : Y(0) - 8, 'text-anchor': 'middle', 'font-size': 11, 'class': 'svg-muted' }, String(t)));
+      });
+      var ticks = A > 0 ? [0, 1, 2, 3, 4] : [-4, -3, -2, -1, 0];
+      ticks.forEach(function (v) {
+        svg.appendChild(el('text', { x: x0 - 8, y: Y(v) + 4, 'text-anchor': 'end', 'font-size': 11, 'class': 'svg-muted' }, String(v)));
+      });
+      svg.appendChild(el('text', { x: x1, y: A > 0 ? Y(0) + 32 : Y(0) - 22, 'text-anchor': 'end', 'font-size': 12, 'class': 'svg-fg' }, 'r = p_θ / p₀'));
+      [1 - lo, 1 + hi].forEach(function (b) {
+        svg.appendChild(el('line', { x1: X(b), y1: yt, x2: X(b), y2: yb, 'class': 'st-muted', 'stroke-dasharray': '3 3', 'stroke-width': 1 }));
+      });
+      // 未裁剪 rA
+      svg.appendChild(el('line', { x1: X(0), y1: Y(0), x2: X(4), y2: Y(4 * A), 'class': 'st-muted', 'stroke-dasharray': '6 4', 'stroke-width': 1.5 }));
+      // 裁剪目标
+      var pts = [];
+      for (i = 0; i <= 400; i++) { var rr = i / 100; pts.push(X(rr).toFixed(1) + ',' + Y(J(rr, A, lo, hi, dual)).toFixed(1)); }
+      svg.appendChild(el('polyline', { points: pts.join(' '), fill: 'none', 'class': 'st-acc', 'stroke-width': 2.5 }));
+      // 观察点
+      var v0 = J(r0, A, lo, hi, dual), zg = zeroGrad(r0, A, lo, hi, dual);
+      svg.appendChild(el('line', { x1: X(r0), y1: yt, x2: X(r0), y2: yb, 'class': 'st-fg', 'stroke-width': 1 }));
+      svg.appendChild(el('circle', { cx: X(r0), cy: Y(v0), r: 5.5, 'class': zg ? 'svg-bad' : 'svg-acc' }));
+      var lbl = A > 0 ? 'A > 0' : 'A < 0';
+      svg.appendChild(el('text', { x: x0, y: 16, 'font-size': 12, 'class': 'svg-fg' }, lbl + '：实线 = 裁剪目标，虚线 = rA，灰底 = 梯度为 0'));
+      var cr = Math.min(Math.max(r0, 1 - lo), 1 + hi);
+      $('clip-out').innerHTML =
+        'r = ' + r0.toFixed(2) + '   rA = ' + f(r0 * A, 3) + '   clip(r)·A = ' + f(cr * A, 3) + (dual && A < 0 ? '   c·A = ' + f(3 * A, 1) : '') + '\n' +
+        'J = ' + f(v0, 3) + '   ' + (zg ? span('bad', '被裁剪：这个 token 本次不贡献梯度') : span('ok', '未裁剪：梯度 = A · r · s_a = ' + f(A * r0, 3) + ' · s_a'));
+    }
+    seg('clip-sign', function (v) { sign = +v; draw(); });
+    ['clip-lo', 'clip-hi', 'clip-r'].forEach(function (id) { $(id).addEventListener('input', draw); });
+    $('clip-dual').addEventListener('change', draw);
+    draw();
+  })();
+
+  /* ---------------- 实验 D：GRPO ---------------- */
+  (function () {
+    var svg = $('grpo-svg'); if (!svg) return;
+    var R = [1, 1, 1, 1, 0, 0, 0, 0];
+    var cells = $('grpo-cells');
+    R.forEach(function (_, i) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('aria-label', '回答 ' + (i + 1) + ' 的 reward');
+      b.addEventListener('click', function () { R[i] = 1 - R[i]; draw(); });
+      cells.appendChild(b);
+    });
+    document.querySelectorAll('#lab-grpo [data-preset]').forEach(function (b) {
+      b.addEventListener('click', function () { var n = +b.getAttribute('data-preset'); for (var i = 0; i < 8; i++) R[i] = i < n ? 1 : 0; draw(); });
+    });
+    $('grpo-std').addEventListener('change', draw);
+    function draw() {
+      var G = R.length, useStd = $('grpo-std').checked;
+      var btns = cells.querySelectorAll('button');
+      btns.forEach(function (b, i) { b.textContent = 'R=' + R[i]; b.className = R[i] ? 'on' : ''; b.setAttribute('aria-pressed', R[i] ? 'true' : 'false'); });
+      var mean = R.reduce(function (a, b) { return a + b; }, 0) / G;
+      var c = R.map(function (x) { return x - mean; });
+      var std = Math.sqrt(c.reduce(function (a, b) { return a + b * b; }, 0) / (G - 1));
+      var A = c.map(function (x) { return useStd ? x / (std + 1e-6) : x; });
+      clear(svg);
+      var y0 = 96, mx = Math.max(1, Math.max.apply(null, A.map(Math.abs))), sc = 64 / mx;
+      svg.appendChild(el('line', { x1: 30, y1: y0, x2: 600, y2: y0, stroke: 'currentColor', 'stroke-width': 1 }));
+      A.forEach(function (a, i) {
+        var cx = 62 + i * 70, h = a * sc;
+        svg.appendChild(el('rect', { x: cx - 18, y: h >= 0 ? y0 - h : y0, width: 36, height: Math.max(1, Math.abs(h)), rx: 3, 'class': a >= 0 ? 'svg-good' : 'svg-bad' }));
+        svg.appendChild(el('text', { x: cx, y: h >= 0 ? y0 - h - 6 : y0 - h + 15, 'text-anchor': 'middle', 'font-size': 11.5, 'class': 'svg-fg' }, (a >= 0 ? '+' : '') + a.toFixed(2)));
+        svg.appendChild(el('text', { x: cx, y: 194, 'text-anchor': 'middle', 'font-size': 11.5, 'class': 'svg-muted' }, 'y' + (i + 1)));
+      });
+      var allSame = R.every(function (x) { return x === R[0]; });
+      var note = allSame ? span('bad', '全组 reward 相同：A ≡ 0，这组没有学习信号（dynamic sampling 会丢掉它）')
+        : '组均值含自身：在 p_θ 下梯度期望被缩放为 (1 − 1/G) = ' + (1 - 1 / G).toFixed(3) + ' 倍';
+      $('grpo-out').innerHTML =
+        'R̄ = ' + mean.toFixed(3) + '    样本标准差（除以 G−1）σ = ' + std.toFixed(4) + (useStd ? '' : '   （未使用）') + '\n' +
+        span('acc', 'A = [' + A.map(function (x) { return f(x, 3); }).join(',') + ']') + '\n' + note;
+    }
+    draw();
+  })();
+
+  /* ---------------- 实验 E：TIS vs ICE-POP ---------------- */
+  (function () {
+    var svg = $('is-svg'); if (!svg) return;
+    function wT(r, U) { return Math.min(Math.max(r, 0), U); }
+    function wI(r, L, U) { return (r >= L && r <= U) ? r : 0; }
+    function draw() {
+      var s = +$('is-sig').value, L = +$('is-L').value, U = +$('is-U').value;
+      if (L >= U) L = Math.max(0, U - 0.1);
+      $('is-sigo').textContent = s.toFixed(2); $('is-Lo').textContent = L.toFixed(2); $('is-Uo').textContent = U.toFixed(1);
+      clear(svg);
+      var x0 = 50, x1 = 600, yt = 16, yb = 216, rmax = 4, wmax = 4;
+      function X(r) { return x0 + r / rmax * (x1 - x0); }
+      function Y(w) { return yb - w / wmax * (yb - yt); }
+      // ρ 的密度（对数正态）
+      var m = -s * s / 2, N = 2400, lo = m - 8 * s, hi = m + 8 * s, dx = (hi - lo) / N;
+      var ET = 0, EI = 0, Er = 0, fT = 0, fI = 0, dens = [], dmax = 0;
+      for (var i = 0; i <= N; i++) {
+        var x = lo + i * dx, pdf = Math.exp(-(x - m) * (x - m) / (2 * s * s)) / (Math.sqrt(2 * Math.PI) * s), r = Math.exp(x), wgt = pdf * dx;
+        Er += r * wgt; ET += wT(r, U) * wgt; EI += wI(r, L, U) * wgt;
+        if (r > U) fT += wgt;
+        if (r < L || r > U) fI += wgt;
+      }
+      for (i = 0; i <= 400; i++) {
+        var rr = i / 100 + 1e-4, pd = Math.exp(-(Math.log(rr) - m) * (Math.log(rr) - m) / (2 * s * s)) / (Math.sqrt(2 * Math.PI) * s * rr);
+        dens.push([rr, pd]); if (pd > dmax) dmax = pd;
+      }
+      var area = ['M' + X(0) + ',' + yb];
+      dens.forEach(function (d) { area.push('L' + X(d[0]).toFixed(1) + ',' + (yb - d[1] / dmax * 120).toFixed(1)); });
+      area.push('L' + X(4) + ',' + yb + 'Z');
+      svg.appendChild(el('path', { d: area.join(' '), 'class': 'svg-sunk' }));
+      svg.appendChild(el('line', { x1: x0, y1: yb, x2: x1, y2: yb, stroke: 'currentColor' }));
+      svg.appendChild(el('line', { x1: x0, y1: yt, x2: x0, y2: yb, stroke: 'currentColor' }));
+      [0, 1, 2, 3, 4].forEach(function (t) {
+        svg.appendChild(el('text', { x: X(t), y: yb + 15, 'text-anchor': 'middle', 'font-size': 11, 'class': 'svg-muted' }, String(t)));
+        svg.appendChild(el('text', { x: x0 - 8, y: Y(t) + 4, 'text-anchor': 'end', 'font-size': 11, 'class': 'svg-muted' }, String(t)));
+      });
+      svg.appendChild(el('text', { x: x1, y: yb + 30, 'text-anchor': 'end', 'font-size': 12, 'class': 'svg-fg' }, 'ρ = p₀ / q'));
+      svg.appendChild(el('line', { x1: X(0), y1: Y(0), x2: X(4), y2: Y(4), 'class': 'st-muted', 'stroke-dasharray': '6 4', 'stroke-width': 1.3 }));
+      var pT = [], pI = [];
+      for (i = 0; i <= 400; i++) { var q = i / 100; pT.push(X(q).toFixed(1) + ',' + Y(wT(q, U)).toFixed(1)); }
+      svg.appendChild(el('polyline', { points: pT.join(' '), fill: 'none', 'class': 'st-acc', 'stroke-width': 2.5 }));
+      // ICE-POP 分段（不连续，分三段画）
+      var segs = [[0, L, 0], [L, U, 1], [U, 4, 0]];
+      segs.forEach(function (sg) {
+        var a = sg[0], b = sg[1];
+        if (b <= a) return;
+        var y1 = sg[2] ? Y(a) : Y(0), y2 = sg[2] ? Y(b) : Y(0);
+        svg.appendChild(el('line', { x1: X(a), y1: y1, x2: X(b), y2: y2, 'class': 'st-bad', 'stroke-width': 2.5, 'stroke-dasharray': sg[2] ? '' : '2 3' }));
+      });
+      svg.appendChild(el('circle', { cx: X(L), cy: Y(L), r: 3.5, 'class': 'svg-bad' }));
+      svg.appendChild(el('circle', { cx: X(U), cy: Y(U), r: 3.5, 'class': 'svg-bad' }));
+      svg.appendChild(el('line', { x1: x0 + 10, y1: yt + 6, x2: x0 + 34, y2: yt + 6, 'class': 'st-acc', 'stroke-width': 2.5 }));
+      svg.appendChild(el('text', { x: x0 + 40, y: yt + 10, 'font-size': 12, 'class': 'svg-fg' }, 'TIS：clip(ρ, 0, U)'));
+      svg.appendChild(el('line', { x1: x0 + 170, y1: yt + 6, x2: x0 + 194, y2: yt + 6, 'class': 'st-bad', 'stroke-width': 2.5 }));
+      svg.appendChild(el('text', { x: x0 + 200, y: yt + 10, 'font-size': 12, 'class': 'svg-fg' }, 'ICE-POP：ρ·1[L ≤ ρ ≤ U]'));
+      svg.appendChild(el('rect', { x: x0 + 380, y: yt, width: 14, height: 12, 'class': 'svg-sunk' }));
+      svg.appendChild(el('text', { x: x0 + 400, y: yt + 10, 'font-size': 12, 'class': 'svg-fg' }, 'ρ 的分布'));
+      $('is-out').innerHTML =
+        'E_q[ρ]      = ' + Er.toFixed(4) + '   （精确目标，f ≡ 1 时应为 1）\n' +
+        span('acc', 'E_q[w_TIS]  = ' + ET.toFixed(4)) + '   被截断比例 P(ρ > U) = ' + (100 * fT).toFixed(2) + '%\n' +
+        span('bad', 'E_q[w_ICE]  = ' + EI.toFixed(4)) + '   被丢弃比例 P(ρ ∉ [L, U]) = ' + (100 * fI).toFixed(2) + '%\n' +
+        'ρ = 4   → TIS ' + wT(4, U).toFixed(2) + '，ICE-POP ' + wI(4, L, U).toFixed(2) + '；  ρ = 0.3 → TIS 0.30，ICE-POP ' + wI(0.3, L, U).toFixed(2);
+    }
+    ['is-sig', 'is-L', 'is-U'].forEach(function (id) { $(id).addEventListener('input', draw); });
+    draw();
+  })();
+
+  /* ---------------- 实验 F：Score Centering head residual ---------------- */
+  (function () {
+    var svg = $('sc-svg'); if (!svg) return;
+    var z = [2.2, 1.6, 1.1, 0.7, 0.2, -0.3, -0.9, -1.5];
+    var eps = [-0.8, 0.5, 0.9, -0.4, 0.7, -0.6, 0.3, 1.0];
+    var mode = 'none';
+    function w(r) {
+      if (mode === 'tis') return Math.min(Math.max(r, 0), 2);
+      if (mode === 'mis') return (r >= 0.5 && r <= 2) ? r : 0;
+      return 1;
+    }
+    function draw() {
+      var a = +$('sc-noise').value, k = +$('sc-k').value;
+      $('sc-noiseo').textContent = a.toFixed(2); $('sc-ko').textContent = String(k);
+      var V = z.length;
+      var p = softmax(z), q = softmax(z.map(function (v, i) { return v + a * eps[i]; }));
+      var order = q.map(function (_, i) { return i; }).sort(function (x, y) { return q[y] - q[x]; });
+      var H = order.slice(0, k), inH = {};
+      H.forEach(function (v) { inH[v] = true; });
+      var S = p.map(function (_, v) { return p.map(function (pj, j) { return (v === j ? 1 : 0) - pj; }); });
+      function comb(coef) { var out = new Array(V).fill(0); for (var v = 0; v < V; v++) for (var j = 0; j < V; j++) out[j] += coef[v] * S[v][j]; return out; }
+      var exact = comb(q.map(function (qv, v) { return qv * w(p[v] / qv); }));
+      var PH = 0, QH = 0; H.forEach(function (v) { PH += p[v]; QH += q[v]; });
+      var e6 = 1e-6, alpha = Math.max(1 - QH, e6) / Math.max(1 - PH, e6), aw = alpha * w(1 / alpha);
+      var resid = new Array(V).fill(0);
+      H.forEach(function (v) { resid[v] = q[v] * w(p[v] / q[v]) - aw * p[v]; });
+      var approx = comb(resid);
+      var diff = exact.map(function (x, i) { return x - approx[i]; });
+      clear(svg);
+      var base = 168, sc = 300;
+      svg.appendChild(el('line', { x1: 20, y1: base, x2: 600, y2: base, stroke: 'currentColor', 'stroke-width': 1 }));
+      order.forEach(function (v, idx) {
+        var cx = 55 + idx * 72;
+        var hp = p[v] * sc, hq = q[v] * sc, ha = alpha * p[v] * sc;
+        svg.appendChild(el('rect', { x: cx - 26, y: base - hp, width: 24, height: hp, rx: 2, 'class': 'svg-pt' }));
+        if (inH[v]) svg.appendChild(el('rect', { x: cx + 2, y: base - hq, width: 24, height: hq, rx: 2, 'class': 'svg-q' }));
+        else svg.appendChild(el('rect', { x: cx + 2, y: base - ha, width: 24, height: ha, rx: 2, fill: 'none', 'class': 'st-q', 'stroke-width': 1.5, 'stroke-dasharray': '3 2' }));
+        svg.appendChild(el('text', { x: cx, y: base + 16, 'text-anchor': 'middle', 'font-size': 11, 'class': 'svg-muted' }, 'v' + (v + 1)));
+        svg.appendChild(el('text', { x: cx, y: base + 30, 'text-anchor': 'middle', 'font-size': 10.5, 'class': inH[v] ? 'svg-q' : 'svg-faint' }, 'ρ=' + (p[v] / q[v]).toFixed(2)));
+      });
+      if (k < V) {
+        var sx = 55 + k * 72 - 36;
+        svg.appendChild(el('line', { x1: sx, y1: 24, x2: sx, y2: base + 4, 'class': 'st-muted', 'stroke-dasharray': '4 3' }));
+        svg.appendChild(el('text', { x: sx - 6, y: 34, 'text-anchor': 'end', 'font-size': 11.5, 'class': 'svg-fg' }, 'head H'));
+        svg.appendChild(el('text', { x: sx + 6, y: 34, 'font-size': 11.5, 'class': 'svg-muted' }, 'tail：q 未知，用 αp'));
+      }
+      svg.appendChild(el('rect', { x: 24, y: 6, width: 12, height: 10, rx: 2, 'class': 'svg-pt' }));
+      svg.appendChild(el('text', { x: 40, y: 15, 'font-size': 11.5, 'class': 'svg-fg' }, 'p（训练）'));
+      svg.appendChild(el('rect', { x: 110, y: 6, width: 12, height: 10, rx: 2, 'class': 'svg-q' }));
+      svg.appendChild(el('text', { x: 126, y: 15, 'font-size': 11.5, 'class': 'svg-fg' }, 'q（采样器，head 内）'));
+      var hn = norm(exact), an = norm(approx), dn = norm(diff);
+      $('sc-out').innerHTML =
+        'Q_H = ' + QH.toFixed(4) + '   P_H = ' + PH.toFixed(4) + '   α = (1−Q_H)/(1−P_H) = ' + (k < V ? alpha.toFixed(4) : '—（无 tail）') + '\n' +
+        span('q', '‖μ_w‖ 精确，需要整个词表的 q      = ' + hn.toFixed(5)) + '\n' +
+        span('acc', '‖μ̂_w‖ head residual，只用 k 个 token = ' + an.toFixed(5)) + '\n' +
+        '‖μ_w − μ̂_w‖ = ' + dn.toFixed(5) + (dn < 1e-6 ? '   ' + span('ok', '← 近似是精确的') : '') + '\n' +
+        'head residual 系数 q·f(p/q) − α·f(1/α)·p：' + H.map(function (v) { return 'v' + (v + 1) + ' ' + f(resid[v], 4); }).join('  ');
+    }
+    seg('sc-mode', function (v) { mode = v; draw(); });
+    ['sc-noise', 'sc-k'].forEach(function (id) { $(id).addEventListener('input', draw); });
+    draw();
+  })();
+
+  /* ---------------- 目录高亮 ---------------- */
+  (function () {
+    var links = document.querySelectorAll('nav.toc a');
+    if (!links.length || !('IntersectionObserver' in window)) return;
+    var map = {};
+    links.forEach(function (a) { map[a.getAttribute('href').slice(1)] = a; });
+    var current = null;
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting && map[e.target.id]) {
+          if (current) current.classList.remove('active');
+          current = map[e.target.id]; current.classList.add('active');
+        }
+      });
+    }, { rootMargin: '-20% 0px -70% 0px' });
+    Object.keys(map).forEach(function (id) { var t = document.getElementById(id); if (t) io.observe(t); });
+  })();
+})();
+</script>
