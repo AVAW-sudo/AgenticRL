@@ -59,7 +59,7 @@
   const sourceLabel = href => {
     if (href.startsWith('reader.html#doc-')) return '原文';
     if (href.startsWith('reader.html#')) return '导读';
-    const series = { 'llm-rl-slime': '精读 1', 'rl-infra-slime': '精读 2', 'agentic-rl-slime': '精读 3', 'env-sandbox-slime': '精读 4', 'nano-videogym': '精读 5' };
+    const series = { 'llm-rl-slime': 'LLM-RL', 'rl-infra-slime': 'RL Infra', 'agentic-rl-slime': 'Agentic RL', 'env-sandbox-slime': '环境与沙箱', 'nano-videogym': 'nano-videogym', 'infra-roadmap': '基础设施路线' };
     return series[href.split('.html')[0]] || '';
   };
   const chips = p => p.lines.map(id => {

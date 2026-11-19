@@ -1,0 +1,5 @@
+# 调研源文件一律按 LF 检出：读本构建会记录原文 sha256，并把 assets/ 里的图按原始字节内嵌；
+# Windows 的 autocrlf 转换会让检出与仓库不一致，测试误报“原文已变”。
+survey/** text=auto eol=lf
+# 图片与许可文件保持原字节，不做任何换行转换。
+survey/web/assets/** -text

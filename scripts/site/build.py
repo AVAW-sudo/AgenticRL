@@ -37,23 +37,30 @@ FONTS = ('<link rel="preconnect" href="https://fonts.googleapis.com">'
 THEME_INIT = ("<script>try{var t=localStorage.getItem('agenticrl-theme');"
               "if(t==='dark'||t==='light')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>")
 # Series order follows the articles' own "上一篇 / 前三篇" references.
+# The short names are the ones the roadmap uses in its source labels ("RL Infra §13").
 INFRA = [
-    ('llm-rl-slime.html', 'LLM 强化学习与训推一致性', 'LLM-RL 与训推一致'),
-    ('rl-infra-slime.html', 'RL Infra 结构与流水线', 'RL Infra 流水线'),
-    ('agentic-rl-slime.html', 'Agentic RL 算法与 Infra 基础', 'Agentic RL 差分'),
+    ('llm-rl-slime.html', 'LLM 强化学习与训推一致性', 'LLM-RL'),
+    ('rl-infra-slime.html', 'RL Infra 结构与流水线', 'RL Infra'),
+    ('agentic-rl-slime.html', 'Agentic RL 算法与 Infra 基础', 'Agentic RL'),
     ('env-sandbox-slime.html', 'Agentic RL 环境与沙箱', '环境与沙箱'),
     ('nano-videogym.html', 'nano-videogym 设计', 'nano-videogym'),
 ]
+# Companion reading notes outside the numbered series, published under an ASCII name.
+COMPANION = ('infra-roadmap.html', ROOT / 'survey' / '2026-11-12_Agentic_RL基础设施技术路线.html',
+             'Agentic RL 基础设施：技术路线与未决问题', '基础设施路线')
+COMPANION_LINKS = {
+    '2026-11-12_Agentic_RL基础设施技术路线.html': COMPANION[0],
+    '2026-11-12_Agentic_RL基础设施技术路线.md': COMPANION[0],
+    '2026-11-05_环境基础设施.md': 'reader.html#doc-env-infra',
+    'RL-Infra/rl-infra-slime.html': 'rl-infra-slime.html',
+    'RL-Infra/env-sandbox-slime.html': 'env-sandbox-slime.html',
+}
 # The deep dives link to each other through their earlier claude.ai artifact URLs.
 ARTIFACT_LINKS = {
     'https://claude.ai/artifact/8ZCArhWB3FHYs2KrD8tFBi': 'llm-rl-slime.html',
     'https://claude.ai/artifact/G6VjvmvrXzTh31ByJ3ftkv': 'rl-infra-slime.html',
     'https://claude.ai/artifact/9zcgFoSjzqTEqmGBAPwQQu': 'agentic-rl-slime.html',
     'https://claude.ai/artifact/2MXUot4USZDn3ntS8Fdmns': 'env-sandbox-slime.html',
-}
-INFRA_DESCRIPTION = {  # nano-videogym.html reuses the environment article's description
-    'nano-videogym.html': 'nano-videogym：VideoGym 的算法与本质、论文实现停在哪一层，以及一个系统完整的设计：'
-                          '数据契约、rollout 侧 harness、课程控制器、记忆服务、奖励与失败处理和 M0–M4 实施路线',
 }
 CARET = '<svg class="caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>'
 MOON = '<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" fill="currentColor"/></svg>'
@@ -84,13 +91,15 @@ def nav(active):
     chapter_links = ''.join(f'<a href="reader.html#{cid}"><span>{num}</span>{esc(title)}</a>' for cid, num, title in chapters())
     infra_links = ''.join(f'<a href="{name}"{current(name)}><span>{i}</span>{esc(title)}</a>'
                           for i, (name, title, _) in enumerate(INFRA, 1))
+    infra_links += ('<span class="nav-sep">配套阅读 · 11 月 12 日</span>'
+                    f'<a href="{COMPANION[0]}"{current(COMPANION[0])}><span>+</span>{esc(COMPANION[3])}：技术路线与未决问题</a>')
     doc_links = ['<span class="nav-sep" style="border:0;margin:0;padding-top:2px">环境专题 · 11 月 5 日</span>']
     for i, (doc_id, label, _) in enumerate(survey.DOCS):
         if i == 3:
             doc_links.append('<span class="nav-sep">原有调研 · 10 月 30 日</span>')
         doc_links.append(f'<a href="reader.html#doc-{doc_id}"><span>{i + 1:02d}</span>{esc(label)}</a>')
     doc_links.append('<a href="reader.html#library"><span>↗</span>原文与来源总览</a>')
-    infra_active = ' aria-current="page"' if active in {name for name, _, _ in INFRA} else ''
+    infra_active = ' aria-current="page"' if active in {name for name, _, _ in INFRA} | {COMPANION[0]} else ''
     return (
         '<header class="site-nav"><nav class="site-nav-inner" aria-label="站点导航">'
         f'<a class="nav-link" href="index.html"{current("index")}>首页</a>'
@@ -144,6 +153,16 @@ def build_reader():
     return text.replace('</body>', f'<script>{read(SRC / "site.js")}</script>\n</body>')
 
 
+def series_bar(active):
+    here = ' aria-current="page"'
+    series = ''.join(f'<li><a href="{n}"{here if n == active else ""}><b>{i}</b>{esc(s)}</a></li>'
+                     for i, (n, _, s) in enumerate(INFRA, 1))
+    companion = (f'<a class="series-extra" href="{COMPANION[0]}"{here if COMPANION[0] == active else ""}>'
+                 f'<b>+</b>{esc(COMPANION[3])}</a>')
+    return (f'<div class="series-bar"><span class="series-label">RL Infra 精读</span><ol>{series}</ol>'
+            f'<span class="series-label">配套</span>{companion}</div>')
+
+
 def build_infra(name, title, short):
     source = read(INFRA_DIR / name)
     for url, local in ARTIFACT_LINKS.items():
@@ -151,17 +170,31 @@ def build_infra(name, title, short):
     split = source.index('</style>') + len('</style>')
     head, body = source[:split], source[split:]
     head = re.sub(r'<title>.*?</title>\s*', '', head, count=1, flags=re.S)
-    description = INFRA_DESCRIPTION.get(name) or html.unescape(re.search(r'<meta name="description" content="([^"]*)"', head).group(1))
+    description = html.unescape(re.search(r'<meta name="description" content="([^"]*)"', head).group(1))
     head = re.sub(r'<meta name="description"[^>]*>\s*', '', head, count=1)
     head = re.sub(r'<link rel="stylesheet" href="https://fonts\.googleapis\.com[^>]*>\s*', '', head)
     head = re.sub(r'<link rel="preconnect"[^>]*>\s*', '', head)
-    here = ' aria-current="page"'
-    series = ''.join(f'<li><a href="{n}"{here if n == name else ""}><b>{i}</b>{esc(s)}</a></li>'
-                     for i, (n, _, s) in enumerate(INFRA, 1))
-    bar = f'<div class="series-bar"><span class="series-label">RL Infra 精读</span><ol>{series}</ol></div>'
     full_head = f'{FONTS}\n{head}\n{styles("site.css", "infra.css")}\n{THEME_INIT}'
-    full_body = f'{nav(name)}\n{bar}\n{body}\n<script>{read(SRC / "site.js")}</script>'
+    full_body = f'{nav(name)}\n{series_bar(name)}\n{body}\n<script>{read(SRC / "site.js")}</script>'
     return document(title, description, full_head, full_body)
+
+
+def build_companion():
+    """The roadmap reading notes ship as a complete document with their own sidebar and theme switch."""
+    name, path, title, _ = COMPANION
+    source = read(path)
+    for old, new in COMPANION_LINKS.items():
+        source = source.replace(f'href="{old}"', f'href="{new}"')
+    # Share the site's theme preference instead of the page's own storage key.
+    source = source.replace("'agentic-roadmap-theme'", "'agenticrl-theme'")
+    head_end, body_start = source.index('</head>'), re.search(r'<body[^>]*>', source)
+    if source.count('</body>') != 1 or not body_start:
+        raise ValueError(f'{path.name}: expected one <body> and one </body>')
+    extra_head = f'{FONTS}\n{styles("site.css", "roadmap.css")}\n{THEME_INIT}\n'
+    source = source[:head_end] + extra_head + source[head_end:]
+    body_start = re.search(r'<body[^>]*>', source)
+    source = (source[:body_start.end()] + f'\n{nav(name)}\n{series_bar(name)}\n' + source[body_start.end():])
+    return source.replace('</body>', f'<script>{read(SRC / "site.js")}</script>\n</body>')
 
 
 def check(pages):
@@ -178,8 +211,9 @@ def check(pages):
             elif anchor and anchor not in ids[target]:
                 problems.append(f'{name}: {target}#{anchor} not found')
     files = {'R': 'reader.html', 'L': 'llm-rl-slime.html', 'I': 'rl-infra-slime.html',
-             'A': 'agentic-rl-slime.html', 'E': 'env-sandbox-slime.html', 'V': 'nano-videogym.html'}
-    for letter, anchor in re.findall(r"\b([RLIAEV]) \+ '([\w-]+)'", data):
+             'A': 'agentic-rl-slime.html', 'E': 'env-sandbox-slime.html', 'V': 'nano-videogym.html',
+             'C': COMPANION[0]}
+    for letter, anchor in re.findall(r"\b([RLIAEVC]) \+ '([\w-]+)'", data):
         if anchor not in ids[files[letter]]:
             problems.append(f'map-data.js: {files[letter]}#{anchor} not found')
     for pre in re.findall(r"pre: \[([^\]]*)\]", data):
@@ -210,6 +244,7 @@ def main():
     pages = {'index.html': build_index(), 'map.html': build_map(), 'reader.html': build_reader()}
     for name, title, short in INFRA:
         pages[name] = build_infra(name, title, short)
+    pages[COMPANION[0]] = build_companion()
     points = check(pages)
     args.out.mkdir(parents=True, exist_ok=True)
     for name, text in pages.items():

@@ -3,7 +3,7 @@
 ENV ?= agenticrl
 PY ?= python
 
-.PHONY: env test
+.PHONY: env test site
 
 env:   ## 建本地 conda 环境（Python 3.11，和集群一致）并装本包；已存在就只更新本包
 	@conda env list | grep -qE '^$(ENV) ' || conda create -y -n $(ENV) python=3.11
@@ -12,3 +12,7 @@ env:   ## 建本地 conda 环境（Python 3.11，和集群一致）并装本包�
 
 test:  ## 单元测试（CPU 即可）
 	$(PY) -m pytest -q
+
+site:  ## 构建阅读站到 site/dist/（先重建离线读本）；发布方式见 site/README.md
+	$(PY) scripts/survey/build.py
+	$(PY) scripts/site/build.py

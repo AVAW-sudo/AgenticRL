@@ -1,0 +1,18 @@
+/* 基础设施路线阅读整理（survey/2026-11-12_*.html）的覆盖层：原页颜色变量指向共用设计变量，
+   侧栏和阅读进度条让出顶部导航的位置；原页的主题、打印和 Markdown 按钮由站点导航代替。 */
+:root:root:root{
+  --paper:var(--surface); --fg:var(--ink); --green:var(--ink); --soft:var(--hl-soft);
+  --code:var(--panel); --amber:var(--c-amber); --amberbg:var(--c-amber-soft); --sans:var(--serif);
+}
+html{scroll-padding-top:calc(var(--nav-h) + 24px)}
+body{background:var(--bg)}
+.toolbar{display:none}
+.reading-progress{top:calc(var(--nav-h) + env(safe-area-inset-top,0px));z-index:60}
+.reading-progress i{background:var(--hl-edge)}
+.sidebar{top:calc(var(--nav-h) + 8px);max-height:calc(100vh - var(--nav-h) - 24px)}
+.sidebar a{border-left-width:3px;color:var(--body)}
+.sidebar a:hover{background:var(--panel);color:var(--ink)}
+.sidebar a[aria-current="location"]{background:var(--hl-soft);color:var(--ink);border-color:var(--hl-edge);font-weight:650}
+.brand{color:var(--muted);font-family:var(--mono);font-weight:400}
+.hero h1,h2{font-weight:650}
+.hero{padding-top:24px}

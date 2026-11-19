@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = {'index.html', 'map.html', 'reader.html', 'llm-rl-slime.html', 'rl-infra-slime.html',
-         'agentic-rl-slime.html', 'env-sandbox-slime.html', 'nano-videogym.html'}
+         'agentic-rl-slime.html', 'env-sandbox-slime.html', 'nano-videogym.html', 'infra-roadmap.html'}
 
 
 def read(path):

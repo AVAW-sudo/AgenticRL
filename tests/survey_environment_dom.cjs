@@ -44,10 +44,15 @@ const visiblePage = () => {
   assert.equal(pages.length, 1, 'Navigation must display exactly one chapter or original document');
   return pages[0];
 };
+// Routing runs after the asynchronous hashchange and then scrolls in an animation
+// frame; a fixed delay alone races on slower machines.
+const frame = () => new Promise(resolve => window.requestAnimationFrame(() => resolve()));
 async function follow(link, pageId) {
   assert.ok(link, `Missing navigation link for ${pageId}`);
   link.click();
   await wait();
+  await frame();
+  await frame();
   assert.equal(visiblePage().id, pageId);
 }
 

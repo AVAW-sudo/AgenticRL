@@ -10,14 +10,15 @@
 |`map.html` 路线图|`site/src/map.html`、`map-data.js`（知识点数据）、`map.js`（阶段条、阅读顺序、按方向看、详情抽屉）|
 |`reader.html` 交互导读与调研原文|`survey/web/`，由 `scripts/survey/build.py` 的 `build()` 生成，加上站点字体和导航，去掉打印按钮|
 |`llm-rl-slime.html` 等五篇精读|`survey/RL-Infra/` 原文件，外面包一层文档结构，加站点导航、系列条和覆盖样式 `infra.css`；原文件不改|
+|`infra-roadmap.html` 配套阅读|`survey/2026-11-12_Agentic_RL基础设施技术路线.html`，保留它自己的侧栏和交互，加站点导航、系列条和覆盖样式 `roadmap.css`；改写指向 `.md` 和 `RL-Infra/` 的相对链接，主题偏好与站点共用|
 
 共用的颜色和字体在 `survey/web/tokens.css`，离线读本和站点都从这里取。`site.css` 是导航、首页、路线图、抽屉和系列条；`page.css` 只给首页和路线图用。
 
 ## 构建与发布
 
 ```bash
-python -m pip install -r scripts/survey/requirements.txt
-python scripts/site/build.py            # 输出到 site/dist/（.gitignore 里的 dist/）
+make env                                # dev 依赖已包含 markdown-it-py
+make site                               # 先重建离线读本，再输出站点到 site/dist/（.gitignore 里的 dist/）
 ```
 
 构建会检查：站内每个链接指向的页面和锚点都存在，路线图的前置、阅读顺序都指向已有知识点，首页和路线图写的知识点数和数据一致，精读之间不再链接旧的 claude.ai 地址。
@@ -28,9 +29,10 @@ python scripts/site/build.py            # 输出到 site/dist/（.gitignore 里�
 
 - 导读或原文：改 `survey/web/` 或 `survey/*.md`，先跑 `python scripts/survey/build.py` 更新离线读本，再构建站点。
 - 路线图：改 `site/src/map-data.js`。摘要只整理本站已有内容，不新增研究判断；数字要能在对应原文里找到。增删知识点后，首页和 `map.html` 里写的数量要一起改，构建会提醒。
-- 精读：原样替换 `survey/RL-Infra/` 下的文件即可。新增一篇时在 `scripts/site/build.py` 的 `INFRA` 里加一行；如果它链接到别的 claude.ai 地址，补进 `ARTIFACT_LINKS`。
+- 精读：原样替换 `survey/RL-Infra/` 下的文件即可。新增一篇时在 `scripts/site/build.py` 的 `INFRA` 里加一行；如果它链接到别的 claude.ai 地址，补进 `ARTIFACT_LINKS`。`INFRA` 里的短名与路线图出处标签（如“RL Infra §13”）保持一致。
+- 配套阅读：`COMPANION` 指定源文件与发布名，`COMPANION_LINKS` 列出要改写的相对链接；源文件里出现新的本地链接时，构建的链接检查会报出来。
 - 颜色：只改 `tokens.css` 里的变量，浅色、跟随系统的深色、手动深色三处一起改；`tests/test_site.py` 会检查三处的变量名一致、所有用到的变量都有定义。
 
 ## 验收
 
-`make test` 里的 `tests/test_site.py` 会构建一次站点（缺 markdown-it-py 时跳过）。浏览器里还要看：桌面与 390px 宽度、浅色与深色、导航下拉、路线图抽屉的打开 / 关闭 / 前后切换、从 `map.html#<知识点 id>` 直达、读本目录与搜索、精读的目录高亮和公式。
+`make test` 里的 `tests/test_site.py` 会构建一次站点（缺 markdown-it-py 时跳过）。无头 Chrome 的 `--screenshot --virtual-time-budget` 在加载网页字体的页面上，遇到锚点滚动会截出空白页，这是截图方式的问题；验收截图应按真实时间等待（例如通过 DevTools 协议导航后再截图）。浏览器里还要看：桌面与 390px 宽度、浅色与深色、导航下拉、路线图抽屉的打开 / 关闭 / 前后切换、从 `map.html#<知识点 id>` 直达、读本目录与搜索、精读的目录高亮和公式。
