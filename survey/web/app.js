@@ -42,7 +42,7 @@
   const closeMenu=()=>{document.getElementById('sidebar').classList.remove('open');document.getElementById('menu-toggle').setAttribute('aria-expanded','false');};
   document.querySelector('.skip-link').addEventListener('click',e=>{e.preventDefault();const heading=document.getElementById(current).querySelector('h1');focusContent(heading);heading?.scrollIntoView({block:'start'});});
   document.getElementById('menu-toggle').addEventListener('click',()=>{const sidebar=document.getElementById('sidebar');const open=sidebar.classList.toggle('open');document.getElementById('menu-toggle').setAttribute('aria-expanded',String(open));if(open)sidebar.querySelector('.nav-mode-button[aria-pressed="true"]').focus();});
-  document.getElementById('print-page').addEventListener('click',()=>window.print());
+  document.getElementById('print-page')?.addEventListener('click',()=>window.print());
   document.querySelectorAll('[data-figure-zoom]').forEach(button=>{
     button.addEventListener('click',()=>{
       const frame=document.getElementById(button.dataset.figureZoom);
@@ -65,7 +65,7 @@
       a.addEventListener('click',()=>{requestAnimationFrame(()=>{route();setTimeout(()=>{
         const paragraphs=[...document.querySelectorAll(`#doc-${d.id} .original-body p, #doc-${d.id} .original-body td, #doc-${d.id} .original-body li, #doc-${d.id} .original-body h2`)];
         const first=paragraphs.find(p=>p.textContent.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
-        if(first){first.scrollIntoView({block:'center',behavior:'instant'});if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches)first.animate([{background:'#f1d39c'},{background:'transparent'}],{duration:1500});}
+        if(first){first.scrollIntoView({block:'center',behavior:'instant'});if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches)first.animate([{background:getComputedStyle(document.documentElement).getPropertyValue('--hl-mark').trim()||'#ffeb94'},{background:'transparent'}],{duration:1500});}
       },60);});});results.append(a);});results.hidden=false;
   }
   search.addEventListener('input',renderSearch);search.addEventListener('focus',()=>{if(search.value.trim())renderSearch();});

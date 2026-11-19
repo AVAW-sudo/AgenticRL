@@ -63,7 +63,9 @@ make test
 |[survey/TASTE.md](survey/TASTE.md)|调研后的研究取舍：真正值得探索的问题，以及我推荐的名片项目（判断稿）|
 |[survey/2026-10-30_本质与演进.md](survey/2026-10-30_本质与演进.md)|将 harness、RL infra、记忆、规划与验证放回经典范式，判断现状与未来|
 |[survey/AgenticRL_交互阅读.html](survey/AgenticRL_交互阅读.html)|离线交互读本：九章导读、十一篇原文；新增环境设计与基础设施、奖励组差异、状态恢复和任务供给交互|
-|[survey/web/README.md](survey/web/README.md)、[scripts/survey/build.py](scripts/survey/build.py)|交互源文件、可重复构建与验收说明；不依赖训练环境|
+|[survey/web/README.md](survey/web/README.md)、[scripts/survey/build.py](scripts/survey/build.py)|交互源文件、可重复构建与验收说明；不依赖训练环境。配色和字体统一在 `survey/web/tokens.css`|
+|`survey/RL-Infra/`|RL Infra 精读五篇（LLM-RL 与训推一致、RL Infra 流水线、Agentic RL 差分、环境与沙箱、nano-videogym 设计），原样保留|
+|[site/README.md](site/README.md)、[scripts/site/build.py](scripts/site/build.py)|阅读站：首页、路线图（8 阶段 48 个知识点）、交互导读、RL Infra 精读、调研原文，统一导航和深浅色；构建到 `site/dist/`（不进 git），以 claude.ai 私有链接发布|
 |[.claude/skills/survey-report/SKILL.md](.claude/skills/survey-report/SKILL.md)|`/survey-report`：调研写作引导、返工反思与改前／改后实例；Codex 项目入口位于 `.agents/skills/survey-report`|
 |`.claude/skills/lark-agenticrl/`|维护飞书页面的 skill：页面地图、写法、改页面的流程、lark-cli 用法|
-|`tests/`|仓库结构守门测试；集群脚本在本机 bash 上的测试|
+|`tests/`|仓库结构守门测试；集群脚本在本机 bash 上的测试；交互读本和阅读站的构建检查|

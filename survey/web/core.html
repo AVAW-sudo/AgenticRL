@@ -96,12 +96,12 @@
 <figure class="figure core-cycle-figure" id="core-cycle-figure" aria-labelledby="core-cycle-caption">
 <svg class="diagram" viewBox="0 0 520 490" role="img" aria-labelledby="core-cycle-title core-cycle-desc">
 <title id="core-cycle-title">执行循环与学习循环的责任关系</title><desc id="core-cycle-desc">环境把观察交给 harness，由 harness 组织模型实际可见的输入；策略输出动作，再由 harness 执行工具。Harness 保存轨迹，verifier 检查环境结果，学习器结合轨迹和奖励更新策略。策略可以固定，执行循环仍能运行。</desc>
-<defs><marker id="core-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#447b68"/></marker></defs>
-<path d="M 305 112 L 208 190 M 118 185 V 112" fill="none" stroke="#447b68" stroke-width="2.5" marker-start="url(#core-arrow)" marker-end="url(#core-arrow)"/>
-<path d="M 208 225 H 305 M 395 265 V 360 M 208 400 H 305" fill="none" stroke="#447b68" stroke-width="2.5" marker-end="url(#core-arrow)"/>
-<path d="M 48 75 H 15 V 400 H 48 M 468 400 H 505 V 75 H 468" fill="none" stroke="#9b764d" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#core-arrow)"/>
-<g fill="#e6efe7" stroke="#b8cbbb"><rect x="48" y="38" width="160" height="74" rx="6"/><rect x="305" y="38" width="163" height="74" rx="6"/><rect x="48" y="185" width="160" height="80" rx="6"/><rect x="305" y="185" width="163" height="80" rx="6"/></g>
-<g fill="#f6e7d7" stroke="#d8c4a8"><rect x="48" y="360" width="160" height="80" rx="6"/><rect x="305" y="360" width="163" height="80" rx="6"/></g>
+<defs><marker id="core-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" style="fill:var(--ink)"/></marker></defs>
+<path d="M 305 112 L 208 190 M 118 185 V 112" fill="none" style="stroke:var(--ink)" stroke-width="2.5" marker-start="url(#core-arrow)" marker-end="url(#core-arrow)"/>
+<path d="M 208 225 H 305 M 395 265 V 360 M 208 400 H 305" fill="none" style="stroke:var(--ink)" stroke-width="2.5" marker-end="url(#core-arrow)"/>
+<path d="M 48 75 H 15 V 400 H 48 M 468 400 H 505 V 75 H 468" fill="none" style="stroke:var(--c-amber)" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#core-arrow)"/>
+<g style="fill:var(--panel);stroke:var(--line-strong)"><rect x="48" y="38" width="160" height="74" rx="6"/><rect x="305" y="38" width="163" height="74" rx="6"/><rect x="48" y="185" width="160" height="80" rx="6"/><rect x="305" y="185" width="163" height="80" rx="6"/></g>
+<g style="fill:var(--hl-soft);stroke:var(--hl-line)"><rect x="48" y="360" width="160" height="80" rx="6"/><rect x="305" y="360" width="163" height="80" rx="6"/></g>
 <g text-anchor="middle" font-size="20"><text x="128" y="68">环境</text><text x="128" y="96" font-size="17">页面与后台状态</text><text x="386" y="68">Policy</text><text x="386" y="96" font-size="17">根据观察选动作</text><text x="128" y="216">Harness</text><text x="128" y="246" font-size="17">执行工具并记录</text><text x="386" y="216">轨迹</text><text x="386" y="246" font-size="17">保存真实条件</text><text x="128" y="391">Verifier</text><text x="128" y="421" font-size="17">检查任务结果</text><text x="386" y="391">Learner</text><text x="386" y="421" font-size="17">依据经验更新</text></g>
 <g font-size="18"><text x="220" y="132">输入 ↗</text><text x="265" y="175">动作 ↙</text><text x="128" y="140">观察 ↓</text><text x="128" y="167">工具 ↑</text><text x="227" y="212">记录</text><text x="407" y="313">数据</text><text x="231" y="389">奖励</text><text x="43" y="304">检查真实结果</text><text x="260" y="473" text-anchor="middle">右侧虚线：新策略 → 以后行动</text></g>
 </svg>

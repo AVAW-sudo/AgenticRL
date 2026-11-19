@@ -1,0 +1,52 @@
+/* Agentic RL 读本的共用设计变量：交互读本、站点首页、路线图和 RL-Infra 精读都从这里取色和字体。
+   版式：白纸黑字、全站衬线；黄色只标“当前位置”和要点；七种方向色只区分类别和数据系列，不做装饰。
+   离线读本拿不到网络字体，所以每个字体栈都以系统衬线收尾。 */
+:root{
+  --bg:#ffffff; --surface:#ffffff; --panel:#f7f7f5; --sunk:#efeeeb;
+  --line:#e7e6e2; --line-strong:#cfcdc7;
+  --ink:#1f1f1c; --body:#34342f; --muted:#6b6a64; --faint:#9a9992;
+  --on-ink:#ffffff;
+  --hl:#ffe14d; --hl-soft:#fff7d1; --hl-line:#f0d36b; --hl-mark:#ffeb94; --hl-ink:#6f5200; --hl-edge:#e9a800;
+  --figure-bg:#ffffff;
+  --term-bg:#111112; --term-fg:#e7e7e4; --term-dim:#8c8c86; --term-line:#2a2a2c;
+  --c-teal:#0f8a7d; --c-teal-soft:#e4f4f1;
+  --c-green:#2f8a3e; --c-green-soft:#e7f3e6;
+  --c-orange:#cf5a1c; --c-orange-soft:#fcece2;
+  --c-red:#c4392e; --c-red-soft:#fbe9e6;
+  --c-violet:#6d44c8; --c-violet-soft:#efe9fb;
+  --c-amber:#a46800; --c-amber-soft:#faf0dc;
+  --c-blue:#2b62c9; --c-blue-soft:#e8effb;
+  --shadow:0 12px 30px rgba(20,20,10,.12);
+  --scrim:rgba(0,0,0,.18);
+  --serif:"Iowan Old Style","Source Serif 4",Charter,"Palatino Linotype",Palatino,Georgia,"Songti SC","Noto Serif SC","Source Han Serif SC","Noto Serif CJK SC",STSong,SimSun,serif;
+  --mono:"JetBrains Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#151517; --surface:#1b1b1e; --panel:#1f1f22; --sunk:#27272b; --line:#2f2f34; --line-strong:#47474d;
+    --ink:#ececee; --body:#cfcfd3; --muted:#909096; --faint:#6f6f75; --on-ink:#151517;
+    --hl:#ffd84a; --hl-soft:#2b2512; --hl-line:#6f5a1e; --hl-mark:#5a4a14; --hl-ink:#f2d36b; --hl-edge:#d9a420;
+    --term-bg:#0c0c0d; --term-fg:#e7e7e4; --term-dim:#86868a; --term-line:#2c2c30;
+    --figure-bg:#ffffff;
+    --c-teal:#3cc2ae; --c-teal-soft:#11302b; --c-green:#62bd70; --c-green-soft:#15301b;
+    --c-orange:#f08b4c; --c-orange-soft:#3a2416; --c-red:#f07a6d; --c-red-soft:#3a1d1a;
+    --c-violet:#aa8cf2; --c-violet-soft:#261f3d; --c-amber:#e3ac45; --c-amber-soft:#33280f;
+    --c-blue:#7aa7f5; --c-blue-soft:#172741;
+    --shadow:0 12px 30px rgba(0,0,0,.5); --scrim:rgba(0,0,0,.5);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#151517; --surface:#1b1b1e; --panel:#1f1f22; --sunk:#27272b; --line:#2f2f34; --line-strong:#47474d;
+  --ink:#ececee; --body:#cfcfd3; --muted:#909096; --faint:#6f6f75; --on-ink:#151517;
+  --hl:#ffd84a; --hl-soft:#2b2512; --hl-line:#6f5a1e; --hl-mark:#5a4a14; --hl-ink:#f2d36b; --hl-edge:#d9a420;
+    --term-bg:#0c0c0d; --term-fg:#e7e7e4; --term-dim:#86868a; --term-line:#2c2c30;
+  --figure-bg:#ffffff;
+  --c-teal:#3cc2ae; --c-teal-soft:#11302b; --c-green:#62bd70; --c-green-soft:#15301b;
+  --c-orange:#f08b4c; --c-orange-soft:#3a2416; --c-red:#f07a6d; --c-red-soft:#3a1d1a;
+  --c-violet:#aa8cf2; --c-violet-soft:#261f3d; --c-amber:#e3ac45; --c-amber-soft:#33280f;
+  --c-blue:#7aa7f5; --c-blue-soft:#172741;
+  --shadow:0 12px 30px rgba(0,0,0,.5); --scrim:rgba(0,0,0,.5);
+  color-scheme:dark;
+}

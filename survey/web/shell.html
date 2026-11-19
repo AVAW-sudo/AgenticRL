@@ -1,13 +1,16 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="Agentic RL 的交互式研究读本：环境设计与基础设施、执行与学习、观察与反馈，附十一篇完整调研与来源。">
 <title>Agentic RL · 从经历到学习</title>
 <style>@@CSS@@</style>
+@@HEAD@@
 </head>
 <body>
 <a class="skip-link" href="#main">跳到正文</a>
+@@SITENAV@@
+<div class="reader">
 <aside class="sidebar" id="sidebar">
   <a class="brand" href="#chapter-start"><span class="brand-mark" aria-hidden="true">a<span>→</span>r</span><span>Agentic RL<small>研究读本 · 2026.11</small></span></a>
   <div class="nav-mode" role="group" aria-label="选择要浏览的目录">
@@ -53,7 +56,7 @@
   <header class="topbar">
     <button id="menu-toggle" class="quiet menu-button" aria-expanded="false" aria-controls="sidebar" type="button">目录</button>
     <div id="breadcrumb">图解阅读 / 执行任务与训练模型</div>
-    <div class="top-tools"><label class="search-label"><span class="sr-only">搜索全部调研正文</span><input id="site-search" type="search" placeholder="搜索全部正文…" autocomplete="off" aria-controls="search-results"></label><button id="print-page" class="quiet" type="button">打印本章</button></div>
+    <div class="top-tools"><label class="search-label"><span class="sr-only">搜索全部调研正文</span><input id="site-search" type="search" placeholder="搜索全部正文…" autocomplete="off" aria-controls="search-results"></label>@@PRINT@@</div>
   </header>
   <div id="search-results" class="search-results" hidden aria-live="polite"></div>
   <main id="main">
@@ -69,7 +72,8 @@
     <footer>AgenticRL / 研究工作稿 <span>演示帮助理解，实验结果请查原文。</span><a href="#library">核查原文与出处 ↗</a></footer>
   </main>
 </div>
-<noscript><div class="noscript-note">JavaScript 未开启：交互不可用，以下原文与章节仍可阅读。</div><style>[data-page][hidden]{display:block!important}.sidebar,.topbar,.page-turn{display:none}.workspace{margin:0}</style></noscript>
+</div>
+<noscript><div class="noscript-note">JavaScript 未开启：交互不可用，以下原文与章节仍可阅读。</div><style>[data-page][hidden]{display:block!important}.sidebar,.topbar,.page-turn{display:none}.reader{display:block}</style></noscript>
 <script id="source-manifest" type="application/json">@@DATA@@</script>
 <script>window.SurveyModules = {}; window.SurveyMath = {}; @@SCRIPTS@@</script>
 <script>@@APP@@</script>

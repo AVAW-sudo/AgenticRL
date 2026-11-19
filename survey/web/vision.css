@@ -1,4 +1,4 @@
-#chapter-vision { --vis-ink: #173333; --vis-muted: #53696a; --vis-line: #cfddda; --vis-accent: #17665e; --vis-paper: #f4f8f6; --vis-warn: #8b4c17; --vis-bad: #9a3434; }
+#chapter-vision { --vis-ink: var(--ink); --vis-muted: var(--muted); --vis-line: var(--line-strong); --vis-accent: var(--ink); --vis-paper: var(--panel); --vis-warn: var(--c-amber); --vis-bad: var(--c-red); }
 #chapter-vision [hidden] { display: none !important; }
 #chapter-vision .vis-part { margin-block: 3.25rem; }
 #chapter-vision .vis-doc-links { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; margin-block: 1.25rem; }
@@ -8,39 +8,39 @@
 #chapter-vision .vis-lab figcaption { margin-bottom: 1.3rem; line-height: 1.8; }
 #chapter-vision .vis-controls, #chapter-vision .vis-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem 1rem; margin-block: 1rem; }
 #chapter-vision .vis-controls > label { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-#chapter-vision button, #chapter-vision select { font: inherit; font-size: .92rem; line-height: 1.5; min-height: 44px; max-width: 100%; border: 1px solid #a9bfba; border-radius: 8px; padding: .55rem .75rem; color: var(--vis-ink); background: #fff; }
+#chapter-vision button, #chapter-vision select { font: inherit; font-size: .92rem; line-height: 1.5; min-height: 44px; max-width: 100%; border: 1px solid var(--line-strong); border-radius: 8px; padding: .55rem .75rem; color: var(--vis-ink); background: var(--surface); }
 #chapter-vision select { min-width: 0; }
 #chapter-vision button { cursor: pointer; }
-#chapter-vision button:hover:not(:disabled) { border-color: var(--vis-accent); background: #e4f2ed; }
+#chapter-vision button:hover:not(:disabled) { border-color: var(--vis-accent); background: var(--panel); }
 #chapter-vision button:disabled { opacity: .5; cursor: not-allowed; }
-#chapter-vision :is(button, select, input, summary, a):focus-visible { outline: 3px solid #2a8b83; outline-offset: 3px; }
+#chapter-vision :is(button, select, input, summary, a):focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 #chapter-vision input[type="checkbox"] { width: 1.15rem; height: 1.15rem; flex: 0 0 auto; accent-color: var(--vis-accent); }
 #chapter-vision input[type="range"] { width: 100%; min-height: 30px; accent-color: var(--vis-accent); }
 #chapter-vision .vis-check { cursor: pointer; min-height: 44px; }
 #chapter-vision .vis-actions { padding: .9rem; border: 1px solid var(--vis-line); border-radius: 10px; }
 #chapter-vision .vis-actions legend { padding-inline: .3rem; font-size: .88rem; font-weight: 650; }
 #chapter-vision .vis-world-grid, #chapter-vision .vis-verifier-grid, #chapter-vision .vis-audit-grid, #chapter-vision .vis-score-grid, #chapter-vision .vis-range-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
-#chapter-vision .vis-world { padding: 1rem; border: 1px solid var(--vis-line); border-radius: 12px; background: #fff; min-width: 0; }
+#chapter-vision .vis-world { padding: 1rem; border: 1px solid var(--vis-line); border-radius: 12px; background: var(--surface); min-width: 0; }
 #chapter-vision .vis-world[data-active="true"] { border-color: var(--vis-accent); box-shadow: inset 0 0 0 1px var(--vis-accent); }
 #chapter-vision .vis-chip { display: inline-block; font-size: .72rem; font-weight: 600; padding: .15rem .45rem; border: 1px solid var(--vis-line); border-radius: 5px; color: var(--vis-muted); vertical-align: middle; }
-#chapter-vision .vis-phone { overflow: hidden; border: 2px solid #244c49; border-radius: 15px; background: #fff; margin-block: .8rem; box-shadow: 0 3px 0 #dbe5e0; }
-#chapter-vision .vis-phone-bar { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .7rem 1rem; background: #244c49; color: white; font-size: .82rem; }
+#chapter-vision .vis-phone { overflow: hidden; border: 2px solid var(--ink); border-radius: 15px; background: var(--surface); margin-block: .8rem; box-shadow: 0 3px 0 var(--line); }
+#chapter-vision .vis-phone-bar { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .7rem 1rem; background: var(--ink); color: var(--on-ink); font-size: .82rem; }
 #chapter-vision .vis-phone-content { padding: 1.1rem; }
-#chapter-vision .vis-phone-meta { font-size: .75rem; color: #657a78; margin: 0 0 1.2rem; }
+#chapter-vision .vis-phone-meta { font-size: .75rem; color: var(--muted); margin: 0 0 1.2rem; }
 #chapter-vision .vis-field-label { font-size: .8rem; font-weight: 650; margin: 0 0 .35rem; }
-#chapter-vision .vis-field { padding: .8rem; border: 1px solid #b6c8c2; border-radius: 6px; font-size: 1.15rem; font-weight: 650; letter-spacing: .02em; background: #fbfdfc; }
-#chapter-vision .vis-screen-footer { margin-top: 1.8rem; font-size: .74rem; color: #657a78; border-top: 1px solid #e2e9e5; padding-top: .6rem; }
+#chapter-vision .vis-field { padding: .8rem; border: 1px solid var(--line-strong); border-radius: 6px; font-size: 1.15rem; font-weight: 650; letter-spacing: .02em; background: var(--surface); }
+#chapter-vision .vis-screen-footer { margin-top: 1.8rem; font-size: .74rem; color: var(--muted); border-top: 1px solid var(--sunk); padding-top: .6rem; }
 #chapter-vision .vis-observation { border-top: 1px solid var(--vis-line); margin-top: .8rem; padding-top: .75rem; font-size: .84rem; }
 #chapter-vision .vis-observation h4 { margin: 0 0 .45rem; font-size: .86rem; }
 #chapter-vision .vis-observation ol { padding-left: 1.3rem; margin: .4rem 0; line-height: 1.65; }
 #chapter-vision .vis-observation p { margin: .4rem 0; }
-#chapter-vision .vis-status { border-left: 4px solid var(--vis-accent); border-radius: 0 8px 8px 0; background: #e4f1ec; padding: .9rem 1rem; margin-block: 1.15rem; font-size: .95rem; }
-#chapter-vision .vis-audit { border: 1px dashed #adbaaf; border-radius: 10px; background: #f7f4eb; padding: 1rem; }
-#chapter-vision .vis-audit-card { background: #fffcf5; border-radius: 8px; padding: .75rem; }
+#chapter-vision .vis-status { border-left: 4px solid var(--vis-accent); border-radius: 0 8px 8px 0; background: var(--panel); padding: .9rem 1rem; margin-block: 1.15rem; font-size: .95rem; }
+#chapter-vision .vis-audit { border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--c-amber-soft); padding: 1rem; }
+#chapter-vision .vis-audit-card { background: var(--surface); border-radius: 8px; padding: .75rem; }
 #chapter-vision .vis-facts { margin: 0; font-size: .88rem; }
-#chapter-vision .vis-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .2rem 1rem; padding: .5rem 0; border-bottom: 1px solid #e6e1d4; }
+#chapter-vision .vis-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .2rem 1rem; padding: .5rem 0; border-bottom: 1px solid var(--line); }
 #chapter-vision .vis-facts > div:last-child { border-bottom: 0; }
-#chapter-vision .vis-facts dt { color: #5f665e; }
+#chapter-vision .vis-facts dt { color: var(--muted); }
 #chapter-vision .vis-facts dd { margin: 0; font-weight: 650; }
 #chapter-vision .vis-hint, #chapter-vision .vis-limit { font-size: .84rem; color: var(--vis-muted); }
 #chapter-vision .vis-limit { border-top: 1px solid var(--vis-line); padding-top: 1rem; margin-bottom: 0; }
@@ -48,13 +48,13 @@
 #chapter-vision .vis-range-grid label { display: grid; gap: .45rem; font-size: .88rem; }
 #chapter-vision .vis-range-grid output { font-size: 1.35rem; font-weight: 700; color: var(--vis-accent); }
 #chapter-vision .vis-range-grid > p { grid-column: 1 / -1; margin: 0; }
-#chapter-vision .vis-comparison { background: white; border: 1px solid var(--vis-line); padding: 1rem; border-radius: 10px; }
+#chapter-vision .vis-comparison { background: var(--surface); border: 1px solid var(--vis-line); padding: 1rem; border-radius: 10px; }
 #chapter-vision .vis-rate { margin-block: .7rem 1.2rem; }
 #chapter-vision .vis-rate-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; align-items: baseline; }
 #chapter-vision .vis-rate-head strong { font-size: 1.6rem; }
-#chapter-vision .vis-rate-track { height: 16px; background: #e6eeeb; border-radius: 3px; margin-block: .4rem; overflow: hidden; }
-#chapter-vision .vis-rate-fill { height: 100%; background: #266d64; }
-#chapter-vision .vis-rate-b .vis-rate-fill { background: #6a778f; }
+#chapter-vision .vis-rate-track { height: 16px; background: var(--panel); border-radius: 3px; margin-block: .4rem; overflow: hidden; }
+#chapter-vision .vis-rate-fill { height: 100%; background: var(--c-teal); }
+#chapter-vision .vis-rate-b .vis-rate-fill { background: var(--c-blue); }
 #chapter-vision .vis-rate small { display: block; line-height: 1.7; color: var(--vis-muted); }
 #chapter-vision .vis-details { margin-top: 1rem; font-size: .88rem; }
 #chapter-vision .vis-details summary { cursor: pointer; padding-block: .6rem; font-weight: 650; }
@@ -64,31 +64,31 @@
 #chapter-vision .vis-table th, #chapter-vision .vis-table td { padding: .65rem .4rem; border-bottom: 1px solid var(--vis-line); text-align: left; }
 #chapter-vision .vis-checkers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; padding: .9rem; border: 1px solid var(--vis-line); border-radius: 10px; margin-block: 1.2rem; }
 #chapter-vision .vis-checkers legend { font-size: .95rem; font-weight: 700; padding-inline: .4rem; }
-#chapter-vision .vis-checker { display: flex; align-items: start; gap: .65rem; background: white; padding: .85rem; border: 1px solid var(--vis-line); border-radius: 8px; cursor: pointer; }
+#chapter-vision .vis-checker { display: flex; align-items: start; gap: .65rem; background: var(--surface); padding: .85rem; border: 1px solid var(--vis-line); border-radius: 8px; cursor: pointer; }
 #chapter-vision .vis-checker input { margin-top: .2rem; }
 #chapter-vision .vis-checker strong { font-size: .9rem; }
 #chapter-vision .vis-checker small { display: block; color: var(--vis-muted); line-height: 1.6; margin-block: .3rem; }
 #chapter-vision [data-vis-check-result] { font-size: .77rem; display: block; font-weight: 650; }
-#chapter-vision .vis-score { padding: 1.1rem; border-radius: 10px; border: 1px solid var(--vis-line); background: white; }
+#chapter-vision .vis-score { padding: 1.1rem; border-radius: 10px; border: 1px solid var(--vis-line); background: var(--surface); }
 #chapter-vision .vis-score > span { display: block; font-size: .8rem; color: var(--vis-muted); }
 #chapter-vision .vis-score > strong { display: block; font-size: 1.7rem; line-height: 1.3; margin-block: .4rem; }
 #chapter-vision .vis-score p { margin-bottom: 0; font-size: .82rem; }
-#chapter-vision .vis-score[data-tone="bad"] { border-color: #c9a8a2; background: #fff4f0; }
-#chapter-vision .vis-score[data-tone="good"] { border-color: #9fbeb1; background: #edf7f1; }
+#chapter-vision .vis-score[data-tone="bad"] { border-color: color-mix(in srgb,var(--c-red) 40%,var(--surface)); background: var(--c-red-soft); }
+#chapter-vision .vis-score[data-tone="good"] { border-color: color-mix(in srgb,var(--c-teal) 40%,var(--surface)); background: var(--c-teal-soft); }
 #chapter-vision .vis-trace { padding-left: 1.4rem; line-height: 1.75; }
 #chapter-vision .vis-trace li { margin-bottom: .5rem; }
 #chapter-vision .vis-closing { display: block; margin-block: 3rem; font-size: 1rem; color: inherit; }
-#chapter-vision .vis-adv-stage { margin-top: 1.2rem; padding: 1rem; border: 1px solid var(--vis-line); border-radius: 10px; background: #fff; min-width: 0; }
+#chapter-vision .vis-adv-stage { margin-top: 1.2rem; padding: 1rem; border: 1px solid var(--vis-line); border-radius: 10px; background: var(--surface); min-width: 0; }
 #chapter-vision .vis-adv-stage h4 { margin-top: 0; line-height: 1.6; }
-#chapter-vision .vis-adv-mixture { display: flex; width: 100%; height: 18px; overflow: hidden; border-radius: 4px; background: #e6eeeb; }
+#chapter-vision .vis-adv-mixture { display: flex; width: 100%; height: 18px; overflow: hidden; border-radius: 4px; background: var(--panel); }
 #chapter-vision .vis-adv-mixture > span { min-width: 0; }
-#chapter-vision .vis-adv-mix-a { background: #286d64; }
-#chapter-vision .vis-adv-mix-b { background: #6a778f; }
-#chapter-vision .vis-adv-mix-c { background: #b89964; }
+#chapter-vision .vis-adv-mix-a { background: var(--c-teal); }
+#chapter-vision .vis-adv-mix-b { background: var(--c-blue); }
+#chapter-vision .vis-adv-mix-c { background: var(--c-amber); }
 #chapter-vision .vis-adv-formula { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-#chapter-vision .vis-adv-axis { position: relative; height: 8px; margin: 1.75rem .5rem .9rem; background: #dfeae6; border-radius: 4px; }
-#chapter-vision .vis-adv-q-marker { position: absolute; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); border: 2px solid #fff; border-radius: 50%; background: #17665e; box-shadow: 0 0 0 1px #17665e; z-index: 1; }
-#chapter-vision .vis-adv-v-marker { position: absolute; top: -9px; width: 3px; height: 26px; transform: translateX(-50%); background: #8b4c17; z-index: 2; }
+#chapter-vision .vis-adv-axis { position: relative; height: 8px; margin: 1.75rem .5rem .9rem; background: var(--sunk); border-radius: 4px; }
+#chapter-vision .vis-adv-q-marker { position: absolute; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); border: 2px solid var(--surface); border-radius: 50%; background: var(--c-teal); box-shadow: 0 0 0 1px var(--c-teal); z-index: 1; }
+#chapter-vision .vis-adv-v-marker { position: absolute; top: -9px; width: 3px; height: 26px; transform: translateX(-50%); background: var(--c-amber); z-index: 2; }
 #chapter-vision .vis-adv-axis-scale { display: flex; justify-content: space-between; gap: .5rem; font-size: .8rem; color: var(--vis-muted); }
 #chapter-vision .vis-adv-results { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; margin: 1rem 0 0; }
 #chapter-vision .vis-adv-results > div { min-width: 0; padding: .8rem; background: var(--vis-paper); border: 1px solid var(--vis-line); border-radius: 8px; }

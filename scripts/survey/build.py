@@ -31,6 +31,8 @@ DOCS = [
     ('essence', '本质与演进', '2026-10-30_本质与演进.md'),
 ]
 MODULES = ['core', 'environment', 'systems', 'vision', 'research']
+# The offline reader keeps a print button; the hosted site cannot open the print dialog.
+PRINT_BUTTON = '<button id="print-page" class="quiet" type="button">打印本章</button>'
 # Each retained source diagram has a specific offline visual explanation.
 DIAGRAMS = {
     'essence': [('core-cycle-figure', '执行与学习图解')],
@@ -60,7 +62,7 @@ def math_html(match, display=False):
 
 
 def render_document(doc_id, label, filename):
-    source = (ROOT / 'survey' / filename).read_text()
+    source = read(ROOT / 'survey' / filename)
     text = re.sub(r'\\\[(.*?)\\\]', lambda m: math_html(m, True), source, flags=re.S)
     text = re.sub(r'\\\((.*?)\\\)', math_html, text)
     md = MarkdownIt('commonmark', {'html': True}).enable('table')
@@ -118,18 +120,24 @@ def render_document(doc_id, label, filename):
     return article, {'id': doc_id, 'label': label, 'filename': filename, 'sha256': digest}
 
 
-def build():
+def read(path):
+    return path.read_text(encoding='utf-8')
+
+
+def build(head='', sitenav='', print_button=PRINT_BUTTON):
+    """Assemble the reader. The hosted site passes its fonts, navigation and no print button."""
     rendered = [render_document(*d) for d in DOCS]
-    css = '\n'.join((WEB / (name + '.css')).read_text() for name in ['base', *MODULES] if (WEB / (name + '.css')).exists())
-    modules = '\n'.join((WEB / (name + '.html')).read_text() for name in MODULES)
-    scripts = '\n'.join((WEB / (name + '.js')).read_text() for name in MODULES)
+    css = '\n'.join(read(WEB / (name + '.css')) for name in ['tokens', 'base', *MODULES] if (WEB / (name + '.css')).exists())
+    modules = '\n'.join(read(WEB / (name + '.html')) for name in MODULES)
+    scripts = '\n'.join(read(WEB / (name + '.js')) for name in MODULES)
     data = json.dumps([x[1] for x in rendered], ensure_ascii=False).replace('<', r'\u003c')
-    template = (WEB / 'shell.html').read_text()
-    replacements = {'@@CSS@@': css, '@@MODULES@@': modules,
+    template = read(WEB / 'shell.html')
+    replacements = {'@@CSS@@': css, '@@HEAD@@': head, '@@SITENAV@@': sitenav, '@@PRINT@@': print_button,
+                    '@@MODULES@@': modules,
                     '@@DOCUMENTS@@': '\n'.join(x[0] for x in rendered),
                     '@@DATA@@': data, '@@SCRIPTS@@': scripts,
-                    '@@APP@@': (WEB / 'app.js').read_text(),
-                    '@@AREAL_LICENSE@@': html.escape((WEB / 'assets/AReaL-LICENSE.txt').read_text())}
+                    '@@APP@@': read(WEB / 'app.js'),
+                    '@@AREAL_LICENSE@@': html.escape(read(WEB / 'assets/AReaL-LICENSE.txt'))}
     for key, value in replacements.items():
         template = template.replace(key, value)
     if re.search(r'@@[A-Z]+@@', template):
@@ -143,11 +151,11 @@ def main():
     args = parser.parse_args()
     content = build()
     if args.check:
-        if not OUTPUT.exists() or OUTPUT.read_text() != content:
+        if not OUTPUT.exists() or read(OUTPUT) != content:
             raise SystemExit('HTML is stale. Run python scripts/survey/build.py')
         print(f'HTML matches all {len(DOCS)} documents and local modules.')
     else:
-        OUTPUT.write_text(content)
+        OUTPUT.write_text(content, encoding='utf-8', newline='\n')
         print(f'{OUTPUT.relative_to(ROOT)} ({len(content.encode()):,} bytes)')
 
 

@@ -1,0 +1,7 @@
+/* 首页和路线图的页面基础样式；读本和 RL-Infra 精读有自己的一套，不加载这份。 */
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--body);font-family:var(--serif);font-size:16px;line-height:1.85;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:inherit;text-underline-offset:4px;text-decoration-thickness:1px}
+:is(a,button,[tabindex]):focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:4px}
+[hidden]{display:none!important}
+img{max-width:100%}
