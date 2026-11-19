@@ -5,7 +5,7 @@
 (() => {
   const R = 'reader.html#', L = 'llm-rl-slime.html#', I = 'rl-infra-slime.html#',
         A = 'agentic-rl-slime.html#', E = 'env-sandbox-slime.html#', V = 'nano-videogym.html#',
-        C = 'infra-roadmap.html#';
+        C = 'infra-roadmap.html#', W = 'rollout.html#';
 
   const LINES = [
     { id: 'algo', name: '策略优化', color: 'var(--c-violet)', note: '从策略梯度到 GRPO 与它的修正' },
@@ -44,7 +44,7 @@
       s: '纯 REINFORCE 的方差很大：奖励都为正时，每个被采到的 token 都会被往上推。减去一个不依赖当前动作的 baseline，期望不变，方差下降。',
       w: 'Baseline 有两种用法：advantage 里相减的参考值，和实验里拿来对照的方法。两者都保留英语，含义由当前问题决定。',
       learn: ['为什么减去 b(h_t) 不改变期望', 'advantage 是“比参照好多少”', '两种 baseline 的区别'],
-      pre: ['pg'], links: [['Baseline 与方差 §4', L + 's4'], ['导读：Advantage · Baseline · Clipping', R + 'core-advantage']] },
+      pre: ['pg'], links: [['图解：组内平均作 baseline', W + 'group'], ['Baseline 与方差 §4', L + 's4'], ['导读：Advantage · Baseline · Clipping', R + 'core-advantage']] },
     { id: 'gae', n: 'Critic、TD 与 GAE', stage: 1, lines: ['algo'], meta: 'LLM-RL §5',
       s: 'Actor-Critic 用价值网络 V 近似价值函数。一步 TD 误差方差小，但完全依赖 V 是否准确；蒙特卡洛回报无偏但方差大；GAE 在两者之间连续插值。',
       w: 'PPO 的 advantage 来自 critic，GRPO 后来把 critic 换成组内比较。要知道这次替换省掉了什么、丢掉了什么，先要知道 critic 做了什么。',
@@ -59,7 +59,7 @@
       s: '一批样本只用一次太浪费。PPO 用冻结策略 p₀ 采样，构造带重要性比值的 surrogate，再把比值裁剪在 1±ε 附近，限制同一批数据上多次更新走得太远；KL 项约束策略离参考模型不要太远。',
       w: '今天的 GRPO 及其变体都沿用 PPO 的裁剪目标，区别主要在 advantage 从哪来、比值取什么粒度。',
       learn: ['surrogate 目标与比值 r_t(θ)', 'clip 为什么是局部悲观的估计', 'KL 放在奖励里还是放在 loss 里'],
-      pre: ['is', 'gae'], links: [['信任域、PPO-clip 与 KL §7', L + 's7']] },
+      pre: ['is', 'gae'], links: [['图解：PPO clip 逐 token 演示', W + 'clip'], ['信任域、PPO-clip 与 KL §7', L + 's7']] },
 
     /* ---------- 2 LLM 上的 RL ---------- */
     { id: 'token-mdp', n: '把生成写成 MDP', stage: 2, lines: ['algo'], meta: 'LLM-RL §8',
@@ -76,7 +76,7 @@
       s: '对同一个 prompt 采样 G 个回答，用组内均值和标准差标准化奖励，得到每个回答的 advantage，同一回答的所有 token 共用它。要训练的网络只剩策略本身。',
       w: '一组全对或全错时 advantage 为零，这一组没有学习信号。所以最难的题不一定给最多信号，任务难度要和模型能力匹配。',
       learn: ['组内标准化的公式', '全对 / 全错组为什么没有信号', '失去逐 token 信用分配的代价'],
-      pre: ['rlvr'], links: [['GRPO §12', L + 's12'], ['导读：GRPO 与二元奖励组', R + 'env-group-title']], lab: true },
+      pre: ['rlvr'], links: [['图解：组内 advantage', W + 'group'], ['GRPO §12', L + 's12'], ['导读：GRPO 与二元奖励组', R + 'env-group-title']], lab: true },
     { id: 'grpo-family', n: 'GRPO 同族变体', stage: 2, lines: ['algo'], meta: 'LLM-RL §13 · RL Infra §15',
       s: 'GSPO、CISPO、DAPO 等方法共享“组内 advantage + 重要性比值”的骨架，区别在比值取 token 级还是序列级、怎么裁剪、被裁剪的 token 是否保留梯度、要不要 critic。',
       w: '长序列、MoE 和异步场景下 token 级比值方差高，各家的分歧大多落在这几个选择上。读新论文时，先找它改了哪一项。',
@@ -93,7 +93,7 @@
       s: '实际运行模型和环境、产生记录的过程叫 rollout；留下的观察、动作和结果叫 trajectory；verifier 检查结果给出 reward，learner 再据此更新策略。',
       w: 'Rollout 产生经验，update 才改变模型参数。agent 可以一直执行任务而策略始终不变，所以“多跑 rollout”不等于已经在学习。',
       learn: ['执行循环与学习循环', '轨迹要保存哪些真实条件', '策略版本 π₀ → π₁ 的含义'],
-      pre: ['policy-harness'], links: [['导读：Rollout → Trajectory → Update', R + 'core-rollout'], ['动手：执行循环与学习循环', R + 'core-loop-title']], lab: true },
+      pre: ['policy-harness'], links: [['图解：一条轨迹怎样变成一次更新', W + 'trajectory'], ['导读：Rollout → Trajectory → Update', R + 'core-rollout'], ['动手：执行循环与学习循环', R + 'core-loop-title']], lab: true },
     { id: 'multiturn', n: '从一次生成到一个循环', stage: 3, lines: ['loop', 'algo'], meta: 'Agentic RL §1–2',
       s: '单轮 RLVR 的样本是 prompt 加一段回答。agentic 任务里，策略在一个循环中被调用多次，每次调用之间插入外部世界的输入，轨迹是 x, a₁, o₁, a₂, o₂, …, a_K。',
       w: '数学形式没变，求和的范围变了：环境项不依赖参数，策略梯度只跑策略 token。但轨迹长度、环境复杂度、奖励稀疏度和长尾都放大了一到两个数量级。',
@@ -103,7 +103,7 @@
       s: 'Action mask 标出哪些位置直接参与策略损失；behavior logprob 记录生成动作时的条件概率对数。环境返回的观测以 token 形式进入上下文，但 mask 为 0，不进梯度。',
       w: '被优化的 token 必须就是 rollout 时实际采样的 token，并带着它当时的 log q。重新分词、改写历史都会让这条记录失真。',
       learn: ['loss mask 的取值规则', '为什么要记录生成时的 log q', '前缀保留时哪些位置学习'],
-      pre: ['multiturn'], links: [['导读：Action mask & Logprob', R + 'core-action-mask'], ['token 的来源与 loss mask §3', A + 's3'], ['导读：Partial rollout / mask', R + 'sys-partial-title']] },
+      pre: ['multiturn'], links: [['图解：Loss mask 与 behavior log q', W + 'mask'], ['导读：Action mask & Logprob', R + 'core-action-mask'], ['token 的来源与 loss mask §3', A + 's3'], ['导读：Partial rollout / mask', R + 'sys-partial-title']] },
     { id: 'tito', n: 'Token 进、token 出', stage: 3, lines: ['loop', 'infra'], meta: 'Agentic RL §9',
       s: 'Agent 框架只认 Messages / Chat Completions / Responses 协议，训练只认 token。serving 边界上需要一层 adapter，把对话协议翻译回模型实际采样的 token 和概率。',
       w: '文本往返一次再分词，得到的 token 可能和采样时不同；adapter 做错了，训练优化的就不是模型真正做出的选择。',
@@ -209,12 +209,12 @@
       s: 'LLM 系统里实际有三个策略：推理引擎的行为分布 q、冻结的训练策略 p₀、正在更新的 p_θ。即使加载同一个 checkpoint，kernel、精度和累加顺序也不会逐位一致。',
       w: '两个比值各管一件事：ρ = p₀/q 处理引擎差异，r = p_θ/p₀ 处理更新步长。混在一起就说不清每项修正在修什么。MoE 的离散专家选择对微小差异尤其敏感。',
       learn: ['q、p₀、p_θ 分别从哪来', 'ρ 与 r 的分工', '差异为什么会在长序列上累积'],
-      pre: ['ppo', 'ray'], links: [['三个策略与训推不一致 §11', L + 's11'], ['导读：Train–inference mismatch', R + 'core-mismatch'], ['训推不一致 §14', I + 's14']] },
+      pre: ['ppo', 'ray'], links: [['图解：训推差异 ρ', W + 'mismatch'], ['三个策略与训推不一致 §11', L + 's11'], ['导读：Train–inference mismatch', R + 'core-mismatch'], ['训推不一致 §14', I + 's14']] },
     { id: 'tis', n: 'TIS 与 ICE-POP', stage: 6, lines: ['sync', 'algo'], meta: 'LLM-RL §14–15',
       s: 'TIS 把来自 q 的样本换算成 p₀ 下的期望，并把权重截断在上限以内；ICE-POP 改用区间 mask：区间内保留原始权重，区间外贡献为零。',
       w: '两者都在 loss 上事后补救：截断带来已知偏差，丢弃会损失学习信号。要知道每个开关修正的是哪一项误差、代价是什么。',
       learn: ['截断重要性采样', '区间 mask 的取舍', 'slime 里的 --use-tis 等开关'],
-      pre: ['mismatch', 'is'], links: [['TIS：截断重要性采样 §14', L + 's14'], ['ICE-POP：区间外直接丢弃 §15', L + 's15']] },
+      pre: ['mismatch', 'is'], links: [['图解：TIS 截断权重', W + 'mismatch'], ['TIS：截断重要性采样 §14', L + 's14'], ['ICE-POP：区间外直接丢弃 §15', L + 's15']] },
     { id: 'r3', n: 'R3 与 Score Centering', stage: 6, lines: ['sync', 'algo'], meta: 'LLM-RL §16–18',
       s: 'R3 记录 rollout 时 MoE 的路由结果，训练时重放，从源头消掉一类离散差异。Score Centering 把 score 的均值减回零，去掉一项与好坏无关的漂移。',
       w: '它们和 TIS、ICE-POP 可以叠加，但各有存储、计算或偏差的代价。LLM 强化学习一文的 §18 把所有机制放回同一张误差分解表里比较。',
@@ -246,7 +246,7 @@
       s: 'Credit assignment 研究回报该怎样影响前面的动作。GRPO 把回答级 advantage 广播给所有 token；多轮时，一条 20 轮的轨迹只有一个结果，前面兜圈子的动作也会拿到正向信号。',
       w: 'Advantage 衡量的是“比 baseline 好多少”，要先固定比较条件。给某一步写入一个分数只完成了训练接口，这个分数有没有比较对对象，需要另外检查。',
       learn: ['action-value Q 与 A = Q − V', '轨迹级、turn 级、token 级的粒度', '奖励塑形与过程奖励'],
-      pre: ['grpo', 'baseline', 'multiturn'], links: [['导读：Credit assignment', R + 'vis-credit-title'], ['advantage 的粒度与信用分配 §4', A + 's4'], ['稀疏奖励与信用分配 §16', I + 's16'], ['基础设施路线 · 奖励与信用', C + 's07']], lab: true },
+      pre: ['grpo', 'baseline', 'multiturn'], links: [['图解：同一个 A 广播到所有动作', W + 'broadcast'], ['导读：Credit assignment', R + 'vis-credit-title'], ['advantage 的粒度与信用分配 §4', A + 's4'], ['稀疏奖励与信用分配 §16', I + 's16'], ['基础设施路线 · 奖励与信用', C + 's07']], lab: true },
     { id: 'hacking', n: 'Reward hacking', stage: 7, lines: ['feedback', 'env'], meta: '环境与沙箱 §9 · RL Infra §17',
       s: 'RL 优化的是奖励，不是任务。只要评测器、沙箱或网络有一条通向高奖励的捷径，足够强的策略迟早会找到：从环境外拿到答案、利用沙箱漏洞、篡改评测上下文、伪造产物。',
       w: '奖励一旦被攻破，训练信号就被污染，模型会越来越擅长钻空子。防线要同时放在结构（隔离、隐藏测试）、系统（检测）和信号（审计）上。',

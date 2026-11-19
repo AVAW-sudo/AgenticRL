@@ -22,7 +22,7 @@
           </tbody>
         </table>
       </div>
-      <figcaption id="tape-caption"><b>示意轨迹</b>，沿用导读第一章的改名例子，概率是虚构的。policy 生成的 token 进入损失（mask 1），并记下生成时的 log q；环境返回只进上下文（mask 0）。走完这条轨迹，策略仍是 π₀；learner 用轨迹和 reward 更新之后才变成 π₁。</figcaption>
+      <figcaption id="tape-caption"><b>示意轨迹</b>，沿用导读第一章的改名例子，概率是虚构的。policy 生成的 token 进入损失（mask 1），并记下生成时的 log q；环境返回只进上下文（mask 0）。走完这条轨迹，策略仍是 π₀；learner 用轨迹和 reward 更新之后才变成 π₁。<a class="tape-more" href="rollout.html">这条轨迹怎样变成一次更新：九步图解 →</a></figcaption>
     </figure>
   </section>
 
@@ -46,7 +46,7 @@
         </ol>
       </li>
       <li class="step">
-        <span class="step-tag">Step 2 · 图解</span>
+        <span class="step-tag">Step 2 · 导读</span>
         <h3><a href="reader.html#chapter-start">交互导读</a></h3>
         <p>九章，从一次任务讲到研究方向。每章有可以动手的演示，教学设定和论文结果分开标注。</p>
         <ol>
@@ -95,6 +95,7 @@
     <h2 id="updates-title">最近更新</h2>
     <p class="sub">每篇调研保留写作时的日期；新的判断写进新文，不改写旧文的记录。</p>
     <ol class="updates">
+      <li><time datetime="2026-11-19">2026-11-19</time><p>新增<a href="rollout.html">图解</a>：沿着首页这条示意轨迹，九步算到 GRPO 损失，经过 loss mask、组内 advantage、训推差异和 PPO clip，每一格都能点开看算式。</p></li>
       <li><time datetime="2026-11-18">2026-11-18</time><p>全站换成统一的阅读样式，新增首页、<a href="map.html">路线图</a>和深色模式。</p></li>
       <li><time datetime="2026-11-12">2026-11-12</time><p><a href="llm-rl-slime.html">RL Infra 精读</a>五篇：训推一致、流水线、agentic 差分、环境与沙箱、nano-videogym 设计；另有一篇<a href="infra-roadmap.html">基础设施技术路线</a>的阅读整理，附九个未决问题。</p></li>
       <li><time datetime="2026-11-05">2026-11-05</time><p>环境专题三篇，接入导读第 <a href="reader.html#chapter-environments">02</a>、<a href="reader.html#chapter-env-infra">03</a> 章。</p></li>

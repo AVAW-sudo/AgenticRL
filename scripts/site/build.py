@@ -7,6 +7,7 @@ Pages:
   index.html   home page, written as a fragment (no <!doctype>/<head>/<body>) because it is the
                page a claude.ai artifact wraps in its own document skeleton
   map.html     roadmap (data in site/src/map-data.js)
+  rollout.html walkthrough: one trajectory turned into one update (math in site/src/rollout-math.js)
   reader.html  the interactive reader from survey/web, with site fonts and navigation
   *.html       the five RL-Infra deep dives from survey/RL-Infra, wrapped with the shared theme
 The source files under survey/ are read, never modified.
@@ -104,6 +105,7 @@ def nav(active):
         '<header class="site-nav"><nav class="site-nav-inner" aria-label="站点导航">'
         f'<a class="nav-link" href="index.html"{current("index")}>首页</a>'
         f'<a class="nav-link" href="map.html"{current("map")}>路线图</a>'
+        f'<a class="nav-link" href="rollout.html"{current("rollout")}>图解</a>'
         f'<div class="nav-item"><a class="nav-link" href="reader.html#chapter-start"{current("reader")}>交互导读{CARET}</a>'
         f'<div class="nav-menu"><span class="nav-menu-head">九章图解，沿着问题理解机制</span>{chapter_links}</div></div>'
         f'<div class="nav-item"><a class="nav-link" href="{INFRA[0][0]}"{infra_active}>RL Infra 精读{CARET}</a>'
@@ -143,6 +145,16 @@ def build_map():
             f'<script>{read(SRC / "site.js")}</script>')
     head = f'<meta name="claude:viewport-fit-sides" content="cover">\n{FONTS}\n{styles("page.css", "site.css")}\n{THEME_INIT}'
     return document('Agentic RL 路线图', '按学习顺序分成 8 个阶段、48 个知识点的 Agentic RL 路线图，每一项链接到导读、精读或原文。', head, body)
+
+
+def build_rollout():
+    body = (f'{nav("rollout")}\n{read(SRC / "rollout.html")}\n'
+            f'<script>{read(SRC / "rollout-math.js")}</script>\n<script>{read(SRC / "rollout.js")}</script>\n'
+            f'<script>{read(SRC / "site.js")}</script>')
+    head = (f'<meta name="claude:viewport-fit-sides" content="cover">\n{FONTS}\n'
+            f'{styles("page.css", "site.css", "rollout.css")}\n{THEME_INIT}')
+    return document('一条轨迹怎样变成一次更新', '九步图解：从一次 agent 尝试的交互记录算到 GRPO 损失，包括 loss mask、behavior log q、'
+                    '组内 advantage、训推差异 ρ 与 TIS、PPO clip；每一格都能点开看算式。', head, body)
 
 
 def build_reader():
@@ -212,8 +224,8 @@ def check(pages):
                 problems.append(f'{name}: {target}#{anchor} not found')
     files = {'R': 'reader.html', 'L': 'llm-rl-slime.html', 'I': 'rl-infra-slime.html',
              'A': 'agentic-rl-slime.html', 'E': 'env-sandbox-slime.html', 'V': 'nano-videogym.html',
-             'C': COMPANION[0]}
-    for letter, anchor in re.findall(r"\b([RLIAEVC]) \+ '([\w-]+)'", data):
+             'C': COMPANION[0], 'W': 'rollout.html'}
+    for letter, anchor in re.findall(r"\b([RLIAEVCW]) \+ '([\w-]+)'", data):
         if anchor not in ids[files[letter]]:
             problems.append(f'map-data.js: {files[letter]}#{anchor} not found')
     for pre in re.findall(r"pre: \[([^\]]*)\]", data):
@@ -241,7 +253,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--out', type=Path, default=DEFAULT_OUT, help='output directory (default: site/dist)')
     args = parser.parse_args()
-    pages = {'index.html': build_index(), 'map.html': build_map(), 'reader.html': build_reader()}
+    pages = {'index.html': build_index(), 'map.html': build_map(), 'rollout.html': build_rollout(),
+             'reader.html': build_reader()}
     for name, title, short in INFRA:
         pages[name] = build_infra(name, title, short)
     pages[COMPANION[0]] = build_companion()

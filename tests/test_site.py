@@ -12,7 +12,7 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = {'index.html', 'map.html', 'reader.html', 'llm-rl-slime.html', 'rl-infra-slime.html',
+PAGES = {'index.html', 'map.html', 'rollout.html', 'reader.html', 'llm-rl-slime.html', 'rl-infra-slime.html',
          'agentic-rl-slime.html', 'env-sandbox-slime.html', 'nano-videogym.html', 'infra-roadmap.html'}
 
 
@@ -39,7 +39,7 @@ def test_site_builds_pages_the_artifact_host_can_serve(tmp_path):
             assert src.startswith('https://cdnjs.cloudflare.com/ajax/libs/'), (name, src)
         for href in re.findall(r'<link rel="stylesheet" href="([^"]+)"', text):
             assert href.startswith('https://fonts.googleapis.com/'), (name, href)
-        if node and name in ('index.html', 'map.html'):
+        if node and name in ('index.html', 'map.html', 'rollout.html'):
             for i, script in enumerate(re.findall(r'<script>(.*?)</script>', text, flags=re.S)):
                 path = tmp_path / f'{name}-{i}.js'
                 path.write_text(script, encoding='utf-8')
@@ -67,3 +67,10 @@ def test_dark_themes_redefine_the_same_tokens():
     assert names[1] == names[2], 'the media-query and explicit dark themes must match'
     assert names[1] <= names[0], 'every dark token needs a light value first'
     assert names[0] - names[1] <= {'--serif', '--mono'}, f'tokens without a dark value: {names[0] - names[1]}'
+
+
+def test_walkthrough_math_matches_the_worked_examples():
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('node is not installed')
+    subprocess.run([node, str(ROOT / 'tests' / 'site_rollout.cjs')], check=True, capture_output=True)

@@ -1,0 +1,140 @@
+<header class="walk-head">
+  <div class="crumbs"><span>图解</span><span class="crumb-cur"><b>1</b>一条轨迹怎样变成一次更新</span></div>
+  <h1>一条轨迹，怎样变成一次参数更新</h1>
+  <p class="lead">沿用导读第一章的改名任务：agent 要把记录 042 的名称改成 report.txt。下面九步把这次尝试从交互记录一路算到损失函数：哪些 token 参与训练，advantage 从哪里来，概率比什么时候被裁剪。数字是示意值，公式与 slime 的实现一致。<strong>点表格里任一格，看它是怎么算出来的。</strong></p>
+</header>
+<div class="walk">
+  <nav class="walk-steps" aria-label="图解步骤">
+    <p class="walk-steps-title">一条轨迹 → 一次更新<small>共 9 步</small></p>
+    <ol>
+      <li><a href="#trajectory"><span>01</span>轨迹</a></li>
+      <li><a href="#mask"><span>02</span>Loss mask</a></li>
+      <li><a href="#logq"><span>03</span>Behavior log q</a></li>
+      <li><a href="#reward"><span>04</span>Reward</a></li>
+      <li><a href="#group"><span>05</span>组内 advantage</a></li>
+      <li><a href="#broadcast"><span>06</span>广播到 token</a></li>
+      <li><a href="#mismatch"><span>07</span>训推差异 ρ</a></li>
+      <li><a href="#clip"><span>08</span>PPO clip</a></li>
+      <li><a href="#loss"><span>09</span>损失与更新</a></li>
+    </ol>
+  </nav>
+  <main class="walk-main" id="walk-main">
+    <section class="walk-step" id="trajectory" aria-labelledby="trajectory-title">
+      <p class="walk-count">第 1 步 / 共 9 步</p>
+      <h2 id="trajectory-title">轨迹：一次尝试留下了什么</h2>
+      <p class="walk-formula">τ = (x, a₁, o₁, a₂, o₂, a₃) → R</p>
+      <p class="walk-shape">形状：1 段任务输入，3 次模型动作，2 次环境返回，1 个终局奖励</p>
+      <p>Policy 每次读完当前上下文，生成一段动作：先编辑名称，再点保存，最后宣布完成。Harness 把动作交给浏览器执行，再把页面变化写回上下文，这些写回的内容叫 observation。从开始到结束留下的有序记录，就是 trajectory。</p>
+      <p>训练器拿到的不是一段聊天文字，而是一串 token。下表是示意切分：真实分词会切得更细，这里把每次动作合并成几个 token，方便对照。颜色表示 token 由谁产生：灰色是模板与任务，蓝色是模型采样，琥珀色是环境返回。</p>
+      <div class="walk-panel" data-panel="trajectory"></div>
+      <p class="walk-explain" data-explain="trajectory" aria-live="polite">点任一格，看它从哪里来。</p>
+      <p class="walk-more">延伸阅读：<a href="reader.html#core-rollout">导读 · Rollout → Trajectory → Update</a> · <a href="agentic-rl-slime.html#s1">Agentic RL §1 从一次生成到一个循环</a></p>
+    </section>
+
+    <section class="walk-step" id="mask" aria-labelledby="mask-title">
+      <p class="walk-count">第 2 步 / 共 9 步</p>
+      <h2 id="mask-title">Loss mask：哪些位置参与梯度</h2>
+      <p class="walk-formula">m<sub>t</sub> = 1（模型采样的 token）；m<sub>t</sub> = 0（模板、截图、工具返回）</p>
+      <p class="walk-shape">形状：9 列中有 6 列 m = 1</p>
+      <p>轨迹的概率可以拆成两部分：模型选动作的概率，和环境给出返回的概率。环境那一项与模型参数无关，求导时消失，所以策略梯度只对模型自己采样的 token 求和。Loss mask 就是这件事在代码里的样子。</p>
+      <p>m = 0 不等于把内容删掉：后面的动作仍然读着这些返回，只是不在这些位置上计算损失。打开下面的开关，看把环境返回也算进损失会发生什么。</p>
+      <div class="walk-controls"><label><input type="checkbox" id="walk-mask-env"> 把环境返回也算进损失（错误做法）</label></div>
+      <div class="walk-panel" data-panel="mask"></div>
+      <p class="walk-explain" data-explain="mask" aria-live="polite">点任一格，看它为什么是 0 或 1。</p>
+      <p class="walk-more">延伸阅读：<a href="reader.html#core-action-mask">导读 · Action mask &amp; Logprob</a> · <a href="agentic-rl-slime.html#s3">Agentic RL §3 token 的来源与 loss mask</a> · <a href="reader.html#sys-partial-title">导读 · Partial rollout / mask</a></p>
+    </section>
+
+    <section class="walk-step" id="logq" aria-labelledby="logq-title">
+      <p class="walk-count">第 3 步 / 共 9 步</p>
+      <h2 id="logq-title">Behavior log q：生成时的概率要当场记下</h2>
+      <p class="walk-formula">log q(a<sub>t</sub> | h<sub>t</sub>)：推理引擎随 token 一起返回</p>
+      <p class="walk-shape">形状：6 个数；按动作求和为 −0.38、−0.12、−0.05</p>
+      <p>每生成一个 token，推理引擎都知道自己以多大概率选了它。这个数要在采样时记下，存进样本的 <code>rollout_log_probs</code>。之后模型参数会变、截图会过期，再算一遍得到的是另一个条件下的概率，不能当作当时的记录。</p>
+      <p>按动作把 log q 加起来，就是首页示意轨迹右列的三个数。对数相加等于概率相乘：编辑这次动作整体被生成的概率约为 e<sup>−0.38</sup> ≈ 0.68。</p>
+      <div class="walk-panel" data-panel="logq"></div>
+      <p class="walk-explain" data-explain="logq" aria-live="polite">点任一个 log q，看它记录的是什么。</p>
+      <p class="walk-more">延伸阅读：<a href="reader.html#core-action-mask">导读 · Behavior logprob</a> · <a href="llm-rl-slime.html#s11">LLM-RL §11 三个策略与训推不一致</a></p>
+    </section>
+
+    <section class="walk-step" id="reward" aria-labelledby="reward-title">
+      <p class="walk-count">第 4 步 / 共 9 步</p>
+      <h2 id="reward-title">Reward：verifier 检查了什么</h2>
+      <p class="walk-formula">R = 1 ⇔ 名称 = report.txt ∧ 责任人未变 ∧ 已写入后台</p>
+      <p class="walk-shape">形状：1 个标量，只属于整条轨迹</p>
+      <p>Verifier 读后台记录，不只看最后一张截图：名称已改、责任人仍是 Lin、记录确实保存。三项都通过，这条轨迹得 1 分。</p>
+      <p>这个分数评价的是整次尝试，没有说三个动作里哪一个更关键。接下来几步会看到它怎样分到 token 上。</p>
+      <div class="walk-panel" data-panel="reward"></div>
+      <p class="walk-explain" data-explain="reward" aria-live="polite">点任一项检查，看它防住了哪种错误。</p>
+      <p class="walk-more">延伸阅读：<a href="reader.html#vis-verifier-title">导读 · Verifier 与 reward</a> · <a href="agentic-rl-slime.html#s5">Agentic RL §5 奖励从哪里来</a></p>
+    </section>
+
+    <section class="walk-step" id="group" aria-labelledby="group-title">
+      <p class="walk-count">第 5 步 / 共 9 步</p>
+      <h2 id="group-title">组内比较：GRPO 的 advantage</h2>
+      <p class="walk-formula">A<sub>i</sub> = (R<sub>i</sub> − mean(R)) / (std(R) + ε)</p>
+      <p class="walk-shape">形状：同一任务 G = 4 次尝试 → 4 个 advantage</p>
+      <p>单看 R = 1，不知道这算好还是一般。GRPO 让同一个任务做几次，用组内平均作 baseline：高于平均的尝试得到正的 advantage，低于平均的得到负的。标准差取样本标准差（除以 G − 1），与 slime 一致。</p>
+      <p>点第 2—4 次尝试切换成败；第 1 次就是上面跟踪的那条，得分来自第 4 步。四次全对时，减去平均后每条都是 0，这一组不提供学习信号。关掉“除以标准差”就是 Dr.GRPO 的做法：只减平均。</p>
+      <div class="walk-controls"><label><input type="checkbox" id="walk-std" checked> 除以组内标准差</label></div>
+      <div class="walk-panel" data-panel="group"></div>
+      <p class="walk-explain" data-explain="group" aria-live="polite">点任一个 advantage，看它的算式。</p>
+      <p class="walk-more">延伸阅读：<a href="llm-rl-slime.html#s12">LLM-RL §12 GRPO</a> · <a href="reader.html#env-group-title">导读 · 最难的题会有最多学习信号吗</a> · <a href="reader.html#core-advantage">导读 · Advantage · Baseline</a></p>
+    </section>
+
+    <section class="walk-step" id="broadcast" aria-labelledby="broadcast-title">
+      <p class="walk-count">第 6 步 / 共 9 步</p>
+      <h2 id="broadcast-title">广播：同一条轨迹的动作共用一个 A</h2>
+      <p class="walk-formula">A<sub>t</sub> = A<sub>1</sub> · m<sub>t</sub></p>
+      <p class="walk-shape">形状：第 1 条轨迹的 6 个动作 token 都取 A₁</p>
+      <p>GRPO 把整条轨迹的 A<sub>i</sub> 复制到它每个参与训练的 token 上。编辑、保存、完成三次动作得到同样的鼓励。</p>
+      <p>多轮任务里这会出问题：如果前面绕了远路、最后才做对，绕路的动作也拿到正号。要分清不同 turn 的贡献，需要另外的信号，这正是 credit assignment 研究的事。</p>
+      <div class="walk-panel" data-panel="broadcast"></div>
+      <p class="walk-explain" data-explain="broadcast" aria-live="polite">点任一格，看这个 A 从哪里来。</p>
+      <p class="walk-more">延伸阅读：<a href="agentic-rl-slime.html#s4">Agentic RL §4 advantage 的粒度</a> · <a href="reader.html#vis-credit-title">导读 · Credit assignment</a></p>
+    </section>
+
+    <section class="walk-step" id="mismatch" aria-labelledby="mismatch-title">
+      <p class="walk-count">第 7 步 / 共 9 步</p>
+      <h2 id="mismatch-title">训推差异：ρ = p₀ / q</h2>
+      <p class="walk-formula">ρ<sub>t</sub> = exp(log p₀(a<sub>t</sub>|h<sub>t</sub>) − log q(a<sub>t</sub>|h<sub>t</sub>))，TIS 权重 w<sub>t</sub> = clip(ρ<sub>t</sub>, 0, 2)</p>
+      <p class="walk-shape">形状：6 个比值与 6 个截断权重</p>
+      <p>训练开始前，训练引擎用同一份权重把这些 token 的概率重算一遍，得到 log p₀。推理引擎和训练引擎的 kernel、数值精度、累加顺序不同，两边算出的数不会完全相等，ρ 衡量的就是这个差。</p>
+      <p>把差异倍数调大，模拟 FP8 推理或 MoE 路由翻转带来的较大偏差。TIS 不丢样本，只把 ρ 截断在 2 以内，作为权重乘到损失上；截断带来的偏差在精读里有准确的式子。</p>
+      <div class="walk-controls"><label for="walk-k">训推差异倍数 <output id="walk-k-out">×1</output></label><input type="range" id="walk-k" min="0" max="40" step="1" value="1"></div>
+      <div class="walk-panel" data-panel="mismatch"></div>
+      <p class="walk-explain" data-explain="mismatch" aria-live="polite">点任一个 ρ，看它怎样由两个对数概率算出。</p>
+      <p class="walk-more">延伸阅读：<a href="llm-rl-slime.html#s11">LLM-RL §11 差异从哪里来</a> · <a href="llm-rl-slime.html#s14">LLM-RL §14 TIS</a> · <a href="reader.html#core-mismatch">导读 · Train–inference mismatch</a></p>
+    </section>
+
+    <section class="walk-step" id="clip" aria-labelledby="clip-title">
+      <p class="walk-count">第 8 步 / 共 9 步</p>
+      <h2 id="clip-title">PPO clip：同一批数据上更新太远就停</h2>
+      <p class="walk-formula">r<sub>t</sub> = p<sub>θ</sub> / p₀，目标项 min(r<sub>t</sub>A, clip(r<sub>t</sub>, 0.8, 1.28) A)</p>
+      <p class="walk-shape">形状：6 个比值；越过边界的 token 不再贡献梯度</p>
+      <p>如果每批数据只做一次优化器更新，第一次计算时 p<sub>θ</sub> 就等于 p₀，r 恒为 1，裁剪不会触发。把同一批数据切成几个 minibatch，从第二个开始 p<sub>θ</sub> 已经变了，r 才离开 1。下限 0.8、上限 1.28 是 slime 的默认 ε₋ = 0.2 与 ε₊ = 0.28。</p>
+      <p>A &gt; 0 时，概率已经被推高到 1.28 倍以上的 token 不再贡献梯度；A &lt; 0 时，已经压低到 0.8 倍以下的 token 不再贡献。往不利方向走的 token 照常受罚。拖动更新幅度，或者切换 advantage 的符号看看。</p>
+      <div class="walk-controls">
+        <label for="walk-s">前一个 minibatch 的更新幅度 <output id="walk-s-out">×1.0</output></label><input type="range" id="walk-s" min="0" max="3" step="0.1" value="1">
+        <span class="walk-seg" role="group" aria-label="advantage 的符号"><button type="button" data-sign="pos" aria-pressed="true">A₁（这条成功的尝试）</button><button type="button" data-sign="neg" aria-pressed="false">换成 A &lt; 0 的情形</button></span>
+      </div>
+      <div class="walk-panel" data-panel="clip"></div>
+      <p class="walk-explain" data-explain="clip" aria-live="polite">点任一个目标项，看它是否被裁剪、为什么。</p>
+      <p class="walk-more">延伸阅读：<a href="llm-rl-slime.html#s7">LLM-RL §7 信任域、PPO-clip 与 KL</a> · <a href="llm-rl-slime.html#s13">LLM-RL §13 GRPO 同族变体</a></p>
+    </section>
+
+    <section class="walk-step" id="loss" aria-labelledby="loss-title">
+      <p class="walk-count">第 9 步 / 共 9 步</p>
+      <h2 id="loss-title">聚合成损失，再更新一次</h2>
+      <p class="walk-formula">L<sub>1</sub> = −(1/T<sub>1</sub>) Σ<sub>t</sub> w<sub>t</sub> · min(r<sub>t</sub>A, clip(r<sub>t</sub>)A)，L = (1/G) Σ<sub>i</sub> L<sub>i</sub></p>
+      <p class="walk-shape">形状：1 个标量；梯度只经过 m = 1 且没有被裁剪的 token</p>
+      <p>每个目标项取负号变成损失（优化器做的是最小化），先在这条轨迹的 6 个动作 token 上取平均，再对组内 4 条轨迹取平均。勾选 TIS 时，每一项再乘上第 7 步的截断权重。</p>
+      <p>反向传播以后，A 为正的轨迹里没有被裁剪的 token 概率上升，A 为负的下降，模型从 π₀ 变成 π₁。π₁ 是否真的更会完成任务，要回到独立的任务集合上检验，训练 reward 上涨不能替代这一步。</p>
+      <div class="walk-controls"><label><input type="checkbox" id="walk-tis"><span>每一项乘 TIS 权重 w<sub>t</sub></span></label></div>
+      <div class="walk-panel" data-panel="loss"></div>
+      <p class="walk-explain" data-explain="loss" aria-live="polite">点任一个损失项，看它的算式。</p>
+      <p class="walk-more">延伸阅读：<a href="llm-rl-slime.html#s12">LLM-RL §12 loss 怎么聚合</a> · <a href="reader.html#core-rollout">导读 · Rollout 产生经验，update 才改变参数</a></p>
+    </section>
+    <p class="walk-note">示意数值：token 切分、各个概率和偏差都是为讲解设定的，不是测量结果；公式与 slime main @ 05e3b01 的实现对应，完整推导见 <a href="llm-rl-slime.html">LLM 强化学习与训推一致性</a>。</p>
+  </main>
+</div>
+<footer class="site-foot">图解只演示一次更新的计算路径；它不评价任何算法的效果。</footer>
