@@ -37,6 +37,8 @@
     color-scheme:dark;
   }
 }
+/* 形状与颜色无关，三种主题共用：外层面板 12px，面板里的小块 8px，提示条的左侧细线 3px。 */
+:root{--r-panel:12px;--r-box:8px;--rail:3px}
 :root[data-theme="dark"]{
   --bg:#151517; --surface:#1b1b1e; --panel:#1f1f22; --sunk:#27272b; --line:#2f2f34; --line-strong:#47474d;
   --ink:#ececee; --body:#cfcfd3; --muted:#909096; --faint:#6f6f75; --on-ink:#151517;

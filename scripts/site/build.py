@@ -8,7 +8,8 @@ Pages:
                page a claude.ai artifact wraps in its own document skeleton
   map.html     roadmap (data in site/src/map-data.js)
   rollout.html walkthrough: one trajectory turned into one update (math in site/src/rollout-math.js)
-  reader.html  the interactive reader from survey/web, with site fonts and navigation
+  reader.html  the interactive reader from survey/web, with site fonts and navigation; its figures are
+               copied to assets/ and linked instead of embedded, so the page loads about 1 MB lighter
   *.html       the five RL-Infra deep dives from survey/RL-Infra, wrapped with the shared theme
 The source files under survey/ are read, never modified.
 """
@@ -16,7 +17,9 @@ from pathlib import Path
 import argparse
 import html
 import importlib.util
+import json
 import re
+import shutil
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,6 +71,12 @@ MOON = '<svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14
 SUN = ('<svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/>'
        '<path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8" '
        'stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>')
+SEARCH = ('<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.2" fill="none" stroke="currentColor" stroke-width="1.8"/>'
+          '<path d="m15.2 15.2 5.3 5.3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>')
+MENU = ('<svg class="i-menu" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" '
+        'stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>')
+CLOSE = ('<svg class="i-close" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" '
+         'stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>')
 
 
 def read(path):
@@ -102,7 +111,9 @@ def nav(active):
     doc_links.append('<a href="reader.html#library"><span>↗</span>原文与来源总览</a>')
     infra_active = ' aria-current="page"' if active in {name for name, _, _ in INFRA} | {COMPANION[0]} else ''
     return (
-        '<header class="site-nav"><nav class="site-nav-inner" aria-label="站点导航">'
+        '<header class="site-nav" id="site-nav"><div class="site-nav-bar">'
+        '<a class="nav-brand" href="index.html">Agentic RL 读本</a>'
+        '<nav class="site-nav-inner" id="site-nav-links" aria-label="站点导航">'
         f'<a class="nav-link" href="index.html"{current("index")}>首页</a>'
         f'<a class="nav-link" href="map.html"{current("map")}>路线图</a>'
         f'<a class="nav-link" href="rollout.html"{current("rollout")}>图解</a>'
@@ -112,8 +123,11 @@ def nav(active):
         f'<div class="nav-menu"><span class="nav-menu-head">五篇连读，结合 slime 源码</span>{infra_links}</div></div>'
         f'<div class="nav-item"><a class="nav-link" href="reader.html#library">调研原文{CARET}</a>'
         f'<div class="nav-menu">{"".join(doc_links)}</div></div>'
-        f'<button class="theme-toggle" id="theme-toggle" type="button" aria-label="切换深色模式">{MOON}{SUN}</button>'
-        '</nav></header>'
+        '</nav><div class="nav-tools">'
+        f'<button class="nav-tool search-toggle" id="search-toggle" type="button" aria-haspopup="dialog" aria-label="搜索全站（快捷键 /）" title="搜索全站（/）">{SEARCH}</button>'
+        f'<button class="nav-tool theme-toggle" id="theme-toggle" type="button" aria-label="切换深色模式">{MOON}{SUN}</button>'
+        f'<button class="nav-tool nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav-links" aria-label="打开站点导航">{MENU}{CLOSE}</button>'
+        '</div></div></header>'
     )
 
 
@@ -159,7 +173,7 @@ def build_rollout():
 
 def build_reader():
     head = f'{FONTS}\n{styles("site.css")}\n{THEME_INIT}'
-    text = survey.build(head=head, sitenav=nav('reader'), print_button='')
+    text = survey.build(head=head, sitenav=nav('reader'), print_button='', inline_assets=False)
     if text.count('</body>') != 1:
         raise ValueError('Reader shell must contain exactly one </body>')
     return text.replace('</body>', f'<script>{read(SRC / "site.js")}</script>\n</body>')
@@ -209,7 +223,85 @@ def build_companion():
     return source.replace('</body>', f'<script>{read(SRC / "site.js")}</script>\n</body>')
 
 
-def check(pages):
+TEX = {'pi': 'π', 'theta': 'θ', 'rho': 'ρ', 'epsilon': 'ε', 'varepsilon': 'ε', 'gamma': 'γ', 'tau': 'τ', 'sigma': 'σ',
+       'mu': 'μ', 'lambda': 'λ', 'delta': 'δ', 'Delta': 'Δ', 'alpha': 'α', 'beta': 'β', 'nabla': '∇', 'mid': '|',
+       'log': 'log', 'exp': 'exp', 'min': 'min', 'max': 'max', 'E': 'E', 'sum': 'Σ', 'cdot': '·', 'le': '≤', 'ge': '≥',
+       'approx': '≈', 'to': '→', 'neq': '≠', 'infty': '∞'}
+
+
+def detex(source):
+    text = re.sub(r'\\([a-zA-Z]+)', lambda m: TEX.get(m.group(1), ''), source)
+    return re.sub(r'[{}_^\\]', '', text)
+
+
+def plain(fragment, limit=None):
+    """Visible text of an HTML fragment: no tags, scripts, inline SVG or display math; inline TeX read aloud."""
+    fragment = re.sub(r'<(script|style|svg)\b.*?</\1>', ' ', fragment, flags=re.S)
+    fragment = re.sub(r'\$\$.*?\$\$', ' ', fragment, flags=re.S)
+    # Block boundaries become spaces; inline tags vanish so Chinese text is not split around <strong> or <a>.
+    fragment = re.sub(r'<(?:br|/?(?:p|li|ul|ol|h\d|div|td|th|tr|table|section|article|figure|figcaption|blockquote|pre|dt|dd))\b[^>]*>',
+                      ' ', fragment)
+    text = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', '', fragment))).strip()
+    text = re.sub(r'\$([^$]{1,120})\$', lambda m: detex(m.group(1)), text)
+    text = re.sub(r'\s+([，。；：、）])', r'\1', text)
+    return text[:limit] if limit else text
+
+
+def first_paragraph(fragment, limit=160):
+    para = re.search(r'<p>(.*?)</p>', fragment, flags=re.S)
+    return plain(para.group(1) if para else fragment, limit)
+
+
+def build_search(pages):
+    """Entries for the site search: [{t: title, p: where, u: url, x: snippet, w: rank bonus}]."""
+    entries = []
+
+    def add(title, where, url, snippet='', weight=0):
+        title = plain(re.sub(r'<[^>]+>', ' ', title))  # keep "§1" and a heading's sub-label apart
+        if title:
+            entries.append({'t': title, 'p': where, 'u': url, 'x': snippet, 'w': weight})
+
+    # Whole pages first, so a search for a page's name finds the page itself.
+    add('路线图', '页面', 'map.html', '8 个阶段、48 个知识点的阅读路线，每一项链接到导读、精读或原文。', 3)
+    add('一条轨迹怎样变成一次更新', '图解', 'rollout.html', 'loss mask、behavior log q、组内 advantage、训推差异 ρ 与 TIS、PPO clip 和损失，九步算完。', 3)
+    for name, title, short in INFRA:
+        add(title, f'RL Infra 精读 · {short}', name, plain(re.search(r'<meta name="description" content="([^"]*)"', pages[name]).group(1)), 3)
+    add(COMPANION[2], '配套阅读', COMPANION[0], '技术路线的阅读整理，附九个未决问题。', 3)
+
+    data = read(SRC / 'map-data.js')
+    stages = dict(re.findall(r"\{ id: (\d+), title: '([^']+)'", data))
+    for pid, name, stage, summary in re.findall(r"\{ id: '([\w-]+)', n: '([^']+)', stage: (\d+),.*?\bs: '([^']*)'", data, flags=re.S):
+        add(name, f'路线图 · {stage} {stages.get(stage, "")}'.strip(), f'map.html#{pid}', plain(summary, 160), 2)
+
+    walk = read(SRC / 'rollout.html')
+    for sid, body in re.findall(r'<section class="walk-step" id="([\w-]+)"[^>]*>(.*?)</section>', walk, flags=re.S):
+        add(re.search(r'<h2[^>]*>(.*?)</h2>', body, flags=re.S).group(1), '图解', f'rollout.html#{sid}', first_paragraph(body), 1)
+
+    # Reader: every heading with an id, labelled by the chapter or source document that contains it.
+    reader = pages['reader.html']
+    chapter_titles = {cid: f'导读 {num} · {title}' for cid, num, title in chapters()}
+    doc_titles = {f'doc-{doc_id}': f'原文 · {label}' for doc_id, label, _ in survey.DOCS}
+    starts = [(m.start(), m.group(1)) for m in re.finditer(r'<(?:section|article)\b[^>]*\bid="([\w-]+)"[^>]*\bdata-page\b', reader)]
+    heads = list(re.finditer(r'<h([1-3])\b[^>]*\bid="([\w-]+)"[^>]*>(.*?)</h\1>', reader, flags=re.S))
+    for i, m in enumerate(heads):
+        page = next((pid for pos, pid in reversed(starts) if pos < m.start()), None)
+        if not page:
+            continue
+        where = chapter_titles.get(page) or doc_titles.get(page) or '原文总览'
+        following = reader[m.end():heads[i + 1].start() if i + 1 < len(heads) else m.end() + 4000]
+        url = f'reader.html#{page if m.group(1) == "1" else m.group(2)}'
+        add(m.group(3), where, url, plain(following, 160), 1 if m.group(1) == '1' else 0)
+
+    for name, _, short in INFRA:
+        for sid, title, body in re.findall(r'<section class="chap" id="(s\d+)">\s*<h3>(.*?)</h3>(.*?)(?=<section class="chap"|$)',
+                                           pages[name], flags=re.S):
+            add(title, f'精读 · {short}', f'{name}#{sid}', first_paragraph(body))
+    for sid, title, body in re.findall(r'<section id="(s\d+)"[^>]*><h2 id="h\d+">(.*?)</h2>(.*?)</section>', pages[COMPANION[0]], flags=re.S):
+        add(title, COMPANION[3], f'{COMPANION[0]}#{sid}', first_paragraph(body))
+    return entries
+
+
+def check(pages, search=()):
     """Every internal link must land on a page and anchor that exist; roadmap counts must match its text."""
     ids = {name: set(re.findall(r'\bid="([^"]+)"', text)) for name, text in pages.items()}
     data = read(SRC / 'map-data.js')
@@ -240,6 +332,13 @@ def check(pages):
     for name in ('index.html', 'map.html'):
         if claimed not in pages[name]:
             problems.append(f'{name}: does not say "{claimed}"')
+    for entry in search:
+        target, _, anchor = entry['u'].partition('#')
+        if target not in pages or (anchor and anchor not in ids[target]):
+            problems.append(f'search-index.json: {entry["u"]} not found')
+    map_entries = sum(e['u'].startswith('map.html#') for e in search)
+    if search and map_entries != len(point_ids):
+        problems.append(f'search-index.json: {map_entries} roadmap points indexed, map-data.js has {len(point_ids)}')
     if re.search(r'@@[A-Z]+@@', ''.join(pages.values())):
         problems.append('unresolved template marker')
     if 'claude.ai/artifact/' in ''.join(pages.values()):
@@ -258,12 +357,20 @@ def main():
     for name, title, short in INFRA:
         pages[name] = build_infra(name, title, short)
     pages[COMPANION[0]] = build_companion()
-    points = check(pages)
+    search = build_search(pages)
+    points = check(pages, search)
+    figures = survey.linked_images(pages['reader.html'], WEB)
     args.out.mkdir(parents=True, exist_ok=True)
     for name, text in pages.items():
         (args.out / name).write_text(text, encoding='utf-8', newline='\n')
-    total = sum(len(t.encode()) for t in pages.values())
-    print(f'{len(pages)} pages, {points} roadmap points, {total:,} bytes -> {args.out}')
+    (args.out / 'search-index.json').write_text(json.dumps(search, ensure_ascii=False, separators=(',', ':')),
+                                                encoding='utf-8', newline='\n')
+    for relative, file in figures.items():
+        (args.out / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(file, args.out / relative)
+    total = sum(len(t.encode()) for t in pages.values()) + sum(f.stat().st_size for f in figures.values())
+    print(f'{len(pages)} pages, {len(figures)} figures, {points} roadmap points, {len(search)} search entries, '
+          f'{total:,} bytes -> {args.out}')
 
 
 if __name__ == '__main__':

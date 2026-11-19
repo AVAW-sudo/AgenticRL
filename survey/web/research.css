@@ -3,7 +3,7 @@
 .res-chapter-head { margin-bottom: 2.5rem; }
 .res-chapter-head .source-note { max-width: 82ch; }
 .res-thread { margin: 2.5rem 0 3.5rem; display: grid; gap: 1.25rem; }
-.res-thread-stage { position: relative; padding: 1.6rem 1.7rem 1.6rem 5rem; border: 1px solid var(--res-line); border-radius: 1rem; background: linear-gradient(105deg, var(--res-wash), transparent 45%); }
+.res-thread-stage { position: relative; padding: 1.6rem 1.7rem 1.6rem 5rem; border: 1px solid var(--res-line); border-radius: var(--r-panel); background: linear-gradient(105deg, var(--res-wash), transparent 45%); }
 .res-thread-stage h2 { margin-top: 0; font-size: 1.28rem; }
 .res-thread-stage p { max-width: 88ch; line-height: 1.85; }
 .res-step-number { position: absolute; top: 1.5rem; left: 1.5rem; color: var(--res-accent); font-size: 1.45rem; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -11,7 +11,7 @@
 .res-work-links button, .res-direction-card button, .res-flow-toolbar button { background: transparent; color: var(--res-ink); border: 1px solid var(--res-line); border-radius: .45rem; padding: .6rem .85rem; font: inherit; font-size: .9rem; line-height: 1.45; cursor: pointer; text-align: left; min-height: 44px; }
 .res-work-links button:hover, .res-direction-card button:hover, .res-flow-toolbar button:not(:disabled):hover { border-color: var(--res-accent); background: var(--res-wash); }
 .res-work-links button:focus-visible, .res-direction-card button:focus-visible, .res-flow-toolbar button:focus-visible, .res-timeline button:focus-visible, .res-flow-node:focus-visible, .res-choice:focus-visible { outline: 3px solid var(--c-amber); outline-offset: 3px; }
-.res-explorer, .res-decision { border: 1px solid var(--res-line); border-radius: 1.1rem; padding: 1.8rem; margin: 3rem 0; background: var(--surface); }
+.res-explorer, .res-decision { border: 1px solid var(--res-line); border-radius: var(--r-panel); padding: 1.8rem; margin: 3rem 0; background: var(--surface); }
 #res-work-explorer, #res-decision-lab, #res-flow-current { scroll-margin-top: 90px; }
 .res-explorer > h2, .res-decision > h2 { margin-top: .3rem; }
 .res-explorer .control { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 1.3rem 0; }
@@ -26,7 +26,7 @@
 .res-explorer .two-col { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 2rem; }
 .res-explorer h4 { font-size: 1.05rem; margin: 1rem 0 .5rem; }
 .res-explorer p { line-height: 1.85; }
-.res-explorer .figure { margin: 0; padding: 1.1rem; background: var(--res-wash); border-radius: .7rem; align-self: start; }
+.res-explorer .figure { margin: 0; padding: 1.1rem; background: var(--res-wash); border-radius: var(--r-box); align-self: start; }
 .res-bars { display: grid; gap: 1.05rem; margin: 1.5rem 0; }
 .res-bar-row { display: grid; grid-template-columns: minmax(6.5rem,1fr) minmax(4rem,1.5fr) auto; gap: .6rem; align-items: center; font-size: .82rem; }
 .res-bar-row strong { min-width: 3.3rem; text-align: right; font-variant-numeric: tabular-nums; }
@@ -52,12 +52,12 @@
 .res-timeline p { margin: .3rem 0; font-size: .9rem; line-height: 1.75; }
 .res-revision { color: var(--res-muted); padding-left: 1rem; position: relative; }
 .res-revision::before { content: ''; position: absolute; top: .55rem; left: .1rem; width: .42rem; height: .42rem; border: 1px solid var(--res-accent); border-radius: 50%; }
-.res-sources { border: 1px solid var(--res-line); border-radius: .6rem; padding: 1rem 1.3rem; margin: 2rem 0; font-size: .9rem; }
+.res-sources { border: 1px solid var(--res-line); border-radius: var(--r-box); padding: 1rem 1.3rem; margin: 2rem 0; font-size: .9rem; }
 .res-sources summary { cursor: pointer; font-weight: 650; min-height: 30px; }
 .res-sources li { margin: .7rem 0; line-height: 1.8; }
 .res-evidence-picker { border: 0; padding: 0; margin: 1.5rem 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .7rem; }
 .res-evidence-picker legend { font-size: .87rem; color: var(--res-muted); margin-bottom: .75rem; }
-.res-evidence-picker label { display: flex; align-items: flex-start; gap: .65rem; padding: 1rem; border: 1px solid var(--res-line); border-radius: .6rem; cursor: pointer; background: var(--surface); }
+.res-evidence-picker label { display: flex; align-items: flex-start; gap: .65rem; padding: 1rem; border: 1px solid var(--res-line); border-radius: var(--r-box); cursor: pointer; background: var(--surface); }
 .res-evidence-picker label:has(input:checked) { border-color: var(--res-accent); background: var(--res-wash); box-shadow: inset 0 0 0 1px var(--res-accent); }
 .res-evidence-picker input { margin-top: .3rem; accent-color: var(--res-accent); flex: 0 0 auto; width: 1rem; height: 1rem; }
 .res-evidence-picker span { font-size: .86rem; line-height: 1.7; }
@@ -73,7 +73,7 @@
 .res-control-box { padding: .9rem 1rem; margin: 1rem 0 1.4rem; background: var(--res-wash); border-left: 3px solid var(--res-accent); }
 .res-control-box strong { display: block; margin-bottom: .3rem; }
 .res-choices { display: grid; gap: .65rem; }
-.res-choice { display: block; text-align: left; width: 100%; border: 1px solid var(--res-line); background: var(--surface); color: var(--res-ink); padding: 1rem 1.1rem; border-radius: .5rem; font: inherit; cursor: pointer; line-height: 1.6; }
+.res-choice { display: block; text-align: left; width: 100%; border: 1px solid var(--res-line); background: var(--surface); color: var(--res-ink); padding: 1rem 1.1rem; border-radius: var(--r-box); font: inherit; cursor: pointer; line-height: 1.6; }
 .res-choice strong { display: block; font-size: .98rem; }
 .res-choice span { display: block; margin-top: .3rem; font-size: .84rem; color: var(--res-muted); }
 .res-choice:hover { border-color: var(--res-accent); background: var(--res-wash); }
@@ -105,7 +105,7 @@
   .res-thread-stage { padding: 1.2rem; }
   .res-step-number { position: static; display: block; margin-bottom: .7rem; }
   .res-thread-stage h2 { font-size: 1.18rem; }
-  .res-explorer, .res-decision { padding: 1.1rem; border-radius: .7rem; }
+  .res-explorer, .res-decision { padding: 1.1rem; }
   .res-evidence-picker { grid-template-columns: minmax(0,1fr); }
   .res-evidence-picker label { padding: .85rem; }
   .res-work-heading h3 { font-size: 1.35rem; }

@@ -65,7 +65,7 @@ make test
 |[survey/AgenticRL_交互阅读.html](survey/AgenticRL_交互阅读.html)|离线交互读本：九章导读、十一篇原文；新增环境设计与基础设施、奖励组差异、状态恢复和任务供给交互|
 |[survey/web/README.md](survey/web/README.md)、[scripts/survey/build.py](scripts/survey/build.py)|交互源文件、可重复构建与验收说明；不依赖训练环境。配色和字体统一在 `survey/web/tokens.css`|
 |`survey/RL-Infra/`|RL Infra 精读五篇（LLM-RL 与训推一致、RL Infra 流水线、Agentic RL 差分、环境与沙箱、nano-videogym 设计），站点只包装不改写|
-|[site/README.md](site/README.md)、[scripts/site/build.py](scripts/site/build.py)|阅读站：首页、路线图（8 阶段 48 个知识点）、图解（一条轨迹九步算到 GRPO 损失）、交互导读、RL Infra 精读（含基础设施路线配套阅读）、调研原文，统一导航和深浅色；`make site` 构建到 `site/dist/`（不进 git），以 claude.ai 私有链接发布|
+|[site/README.md](site/README.md)、[scripts/site/build.py](scripts/site/build.py)|阅读站：首页、路线图（8 阶段 48 个知识点）、图解（一条轨迹九步算到 GRPO 损失）、交互导读、RL Infra 精读（含基础设施路线配套阅读）、调研原文，统一导航、全站搜索和深浅色；`make site` 构建到 `site/dist/`（不进 git），以 claude.ai 私有链接发布|
 |`.gitattributes`|`survey/` 一律按 LF 检出、`assets/` 保持原字节，避免 Windows 检出让原文 sha256 和内嵌图片与仓库不一致|
 |[.claude/skills/survey-report/SKILL.md](.claude/skills/survey-report/SKILL.md)|`/survey-report`：调研写作引导、返工反思与改前／改后实例；Codex 项目入口位于 `.agents/skills/survey-report`|
 |`.claude/skills/lark-agenticrl/`|维护飞书页面的 skill：页面地图、写法、改页面的流程、lark-cli 用法|

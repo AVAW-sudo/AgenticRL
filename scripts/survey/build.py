@@ -12,7 +12,7 @@ import json
 import re
 
 from markdown_it import MarkdownIt
-from assets import inline_images
+from assets import inline_images, linked_images
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / 'survey' / 'web'
@@ -124,8 +124,9 @@ def read(path):
     return path.read_text(encoding='utf-8')
 
 
-def build(head='', sitenav='', print_button=PRINT_BUTTON):
-    """Assemble the reader. The hosted site passes its fonts, navigation and no print button."""
+def build(head='', sitenav='', print_button=PRINT_BUTTON, inline_assets=True):
+    """Assemble the reader. The hosted site passes its fonts, navigation and no print button, and keeps
+    figures as assets/ links (it publishes them as separate files) instead of embedding them."""
     rendered = [render_document(*d) for d in DOCS]
     css = '\n'.join(read(WEB / (name + '.css')) for name in ['tokens', 'base', *MODULES] if (WEB / (name + '.css')).exists())
     modules = '\n'.join(read(WEB / (name + '.html')) for name in MODULES)
@@ -142,6 +143,9 @@ def build(head='', sitenav='', print_button=PRINT_BUTTON):
         template = template.replace(key, value)
     if re.search(r'@@[A-Z]+@@', template):
         raise ValueError('Unresolved template marker')
+    if not inline_assets:
+        linked_images(template, WEB)  # still refuse missing or unreviewed figures
+        return template
     return inline_images(template, WEB)
 
 

@@ -4,6 +4,7 @@ The build needs markdown-it-py (scripts/survey/requirements.txt); without it the
 The build itself fails on broken internal links, unknown roadmap prerequisites and stale counts.
 """
 from pathlib import Path
+import json
 import re
 import shutil
 import subprocess
@@ -26,6 +27,13 @@ def test_site_builds_pages_the_artifact_host_can_serve(tmp_path):
                    check=True, capture_output=True)
     pages = {p.name: read(p) for p in tmp_path.glob('*.html')}
     assert set(pages) == PAGES
+    search = json.loads(read(tmp_path / 'search-index.json'))
+    assert len(search) > 300 and all({'t', 'p', 'u', 'x'} <= set(entry) for entry in search)
+    assert {entry['u'].partition('#')[0] for entry in search} <= PAGES - {'index.html'}
+    figures = re.findall(r'<img\b[^>]*\bsrc="(assets/[^"]+)"', pages['reader.html'])
+    assert figures and 'data:image/' not in pages['reader.html'], 'the hosted reader links its figures'
+    for relative in figures:
+        assert (tmp_path / relative).read_bytes() == (ROOT / 'survey' / 'web' / relative).read_bytes(), relative
     index = pages['index.html']
     assert not index.lstrip().lower().startswith('<!doctype'), 'the main page is wrapped by the host skeleton'
     assert '<title>' in index[:8192] and '<body' not in index

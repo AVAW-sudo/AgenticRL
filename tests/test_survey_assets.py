@@ -41,3 +41,14 @@ def test_non_image_file_cannot_be_embedded_as_a_figure(tmp_path):
     (tmp_path / 'assets/script.js').write_text('alert(1)')
     with pytest.raises(ValueError):
         load_assets().inline_images('<img src="assets/script.js">', tmp_path)
+
+
+def test_hosted_site_links_figures_but_still_validates_them(tmp_path):
+    figures = tmp_path / 'assets'
+    figures.mkdir()
+    (figures / 'figure.svg').write_text('<svg/>')
+    page = '<img src="assets/figure.svg" alt="Figure">'
+    assert load_assets().linked_images(page, tmp_path) == {'assets/figure.svg': (figures / 'figure.svg').resolve()}
+    for name in ['assets/missing.png', 'assets/../outside.png']:
+        with pytest.raises(ValueError):
+            load_assets().linked_images(f'<img src="{name}">', tmp_path)
