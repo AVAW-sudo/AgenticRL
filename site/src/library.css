@@ -1,0 +1,39 @@
+/* 资料库（library.html）：按章找（一章一张卡，左上角是章号，颜色跟课程的部分一致）和全部资料（按类型的总表）。
+   沿用 tokens.css 与 site.css 的颜色、字体和形状，不另起一套。 */
+.lib-head{max-width:1240px}
+.lib{max-width:1240px;margin:0 auto;padding:0 var(--site-gutter-r) 0 var(--site-gutter)}
+.lib h2{font-size:20px;font-weight:650;color:var(--ink);margin:44px 0 4px;scroll-margin-top:calc(var(--nav-h) + 16px)}
+.lib .sub{font-size:14px;color:var(--muted);margin:0 0 16px}
+.lib-jump{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:24px 0 0}
+.lib-jump>span{font-size:12px;color:var(--faint);margin:0 2px 0 8px}
+.lib-jump>span:first-child{margin-left:0}
+.lib-jump a{display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:3px 11px 3px 4px;border:1px solid var(--line);border-radius:999px;color:var(--ink);text-decoration:none;background:var(--surface)}
+.lib-jump a:hover{border-color:var(--ink)}
+.lib-jump a b,.lib-ch h3 b{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border-radius:50%;background:var(--lc);color:#fff;font:600 11px/1 var(--mono)}
+.lib-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.lib-ch{border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);padding:14px 14px 8px;scroll-margin-top:calc(var(--nav-h) + 16px)}
+.lib-ch:target{border-color:var(--hl-edge);box-shadow:0 0 0 3px var(--hl-soft)}
+.lib-ch h3{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:0 0 8px;font-size:16px;font-weight:650}
+.lib-ch h3 a{color:var(--ink);text-decoration:none}
+.lib-ch h3 a:hover{text-decoration:underline}
+.lib-ch h3 small{font-size:12.5px;font-weight:400;color:var(--muted)}
+.lib-ch ul{list-style:none;margin:0;padding:0}
+.lib-ch li a{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1px 10px;padding:7px 6px;border-top:1px solid var(--line);color:var(--ink);text-decoration:none}
+.lib-ch li a:hover{background:var(--panel)}
+.lib-ch .ty{grid-row:span 2;align-self:start;margin-top:2px;min-width:5.6em;text-align:center;font-size:11.5px;white-space:nowrap;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
+.lib-ch li b{font-size:14.5px;font-weight:620}
+.lib-ch li small{font-size:13px;color:var(--muted);line-height:1.6}
+.lib-type{margin-top:28px;scroll-margin-top:calc(var(--nav-h) + 16px)}
+.lib-type h3{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;font-size:16px;font-weight:650;color:var(--ink);margin:0 0 8px}
+.lib-type h3 small{font-size:13px;font-weight:400;color:var(--muted)}
+.lib-rows{list-style:none;margin:0;padding:0;border-top:1px solid var(--line-strong)}
+.lib-row{display:grid;grid-template-columns:minmax(0,17em) minmax(0,1fr) minmax(0,15em);gap:4px 20px;padding:12px 2px;border-bottom:1px solid var(--line)}
+.lib-t a{font-size:15px;font-weight:620;color:var(--ink);text-decoration:none}
+.lib-t a:hover{text-decoration:underline}
+.lib-t time{display:block;font:12px/1.6 var(--mono);color:var(--faint);white-space:nowrap}
+.lib-n p{margin:0;font-size:14px;color:var(--body);line-height:1.75}
+.lib-n .lib-sub{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px;font-size:13px}
+.lib-n .lib-sub a{color:var(--muted)}
+.lib-c{display:flex;flex-wrap:wrap;align-items:center;align-content:flex-start;gap:4px;font-size:12.5px;color:var(--faint)}
+.lib-c a{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 5px;border-radius:999px;background:var(--lc);color:#fff;font:600 11px/1 var(--mono);text-decoration:none}
+@media (max-width:860px){.lib-grid{grid-template-columns:minmax(0,1fr)}.lib-row{grid-template-columns:minmax(0,1fr)}.lib-c{margin-top:2px}}

@@ -1,0 +1,126 @@
+{
+  "_doc": "资料库清单。build.py 据此生成 library.html（按章找、全部资料）和每一章末尾的“延伸阅读”，两处来自同一份数据。items：站内每一份课程以外的资料，type 决定在“全部资料”里的分组，archived 表示存档。chapters：键是 course.json 里的 file，值是 [资料 id, 锚点（空串表示整篇）, 读哪一部分]。新增资料时在 items 里加一项，并至少挂到一章；构建会检查每一份资料都被某一章引用、每个锚点都存在。",
+  "types": [
+    { "id": "walk", "name": "图解", "note": "可以逐格操作的计算演示" },
+    { "id": "deep", "name": "RL Infra 精读", "note": "五篇连读，结合 slime 源码；编号是建议的阅读顺序" },
+    { "id": "companion", "name": "配套阅读", "note": "精读系列之外的整理" },
+    { "id": "survey", "name": "调研原文", "note": "写作时的一手记录，保留当时的日期与证据口径，新判断写进新文而不改旧文" },
+    { "id": "archive", "name": "早期导读（存档）", "note": "课程的前身，内容已并入课程" }
+  ],
+  "items": [
+    { "id": "rollout", "type": "walk", "title": "九步图解：一条轨迹怎样变成一次更新", "url": "rollout.html", "date": "2026-11-19",
+      "note": "沿一条示意轨迹从交互记录算到 GRPO 损失：loss mask、behavior log q、组内 advantage、训推差异 ρ 与 TIS、PPO clip，每一格都能点开看算式。" },
+    { "id": "llm-rl", "type": "deep", "n": 1, "title": "LLM 强化学习与训推一致性", "url": "llm-rl-slime.html", "date": "2026-11-12",
+      "note": "从策略梯度定理讲到 PPO、GRPO 及其同族变体，再到训推不一致的四种修正：TIS、ICE-POP、R3、Score Centering。" },
+    { "id": "rl-infra", "type": "deep", "n": 2, "title": "RL Infra 结构与流水线", "url": "rl-infra-slime.html", "date": "2026-11-12",
+      "note": "一轮 RL 的时间线与四个平面、两个引擎与六块积木，以及共卡与分离、异步、staleness、训推不一致等八个共性问题。" },
+    { "id": "agentic-rl", "type": "deep", "n": 3, "title": "Agentic RL 算法与 Infra 基础", "url": "agentic-rl-slime.html", "date": "2026-11-12",
+      "note": "从一次生成到一个循环，LLM RL 的五个默认假设各在哪里失效：token 的来源、advantage 广播、奖励、off-policy 的来源、采样约束。" },
+    { "id": "env-sandbox", "type": "deep", "n": 4, "title": "Agentic RL 环境与沙箱", "url": "env-sandbox-slime.html", "date": "2026-11-12",
+      "note": "环境四件套、隔离技术谱系、沙箱生命周期、规模阶梯和任务生产，以及七个问题：攻击环境、噪声、grader、harness 多样性等。" },
+    { "id": "videogym", "type": "deep", "n": 5, "title": "nano-videogym 设计", "url": "nano-videogym.html", "date": "2026-11-12",
+      "note": "VideoGym 的两层反馈环（GRPO 内环、EXP3 外环）与复合奖励，以及按 slime 落地一个 nano 版本的设计与实施路线。" },
+    { "id": "infra-roadmap", "type": "companion", "title": "Agentic RL 基础设施：技术路线与未决问题", "url": "infra-roadmap.html", "date": "2026-11-12",
+      "note": "把布局、异步、两种偏移、优化目标、奖励与环境放回同一张地图，附九个未决问题。" },
+    { "id": "doc-environments", "type": "survey", "title": "环境设计与扩展", "url": "reader.html#doc-environments", "date": "2026-11-05",
+      "note": "模型究竟从什么经历中学习：环境怎样产生训练经验，什么样的环境值得扩展。" },
+    { "id": "doc-env-infra", "type": "survey", "title": "环境基础设施", "url": "reader.html#doc-env-infra", "date": "2026-11-05",
+      "note": "环境的构建、启动、分配、恢复、评分衔接和清理，按一次 rollout 的生命周期展开。" },
+    { "id": "doc-env-evidence", "type": "survey", "title": "环境文献与代码索引", "url": "reader.html#doc-env-evidence", "date": "2026-11-05",
+      "note": "环境专题两篇的来源索引：检索路径、核查范围和没有被当成证据的材料。" },
+    { "id": "doc-landscape", "type": "survey", "title": "八个核心问题", "url": "reader.html#doc-landscape", "date": "2026-10-29",
+      "note": "技术版图：经验怎样产生、怎样成为可信的参数更新、奖励和环境为什么仍会让算法学错。" },
+    { "id": "doc-multimodal", "type": "survey", "title": "多模态难点与进展", "url": "reader.html#doc-multimodal", "date": "2026-10-29",
+      "note": "先分清模型看见了什么，再判断哪一步有用：截图不等于状态，同一次失败可能是几种不同的错误。" },
+    { "id": "doc-frameworks", "type": "survey", "title": "训练框架对比", "url": "reader.html#doc-frameworks", "date": "2026-10-29",
+      "note": "八个训练框架的逐项对比，从一次交互需要保存什么讲起。" },
+    { "id": "doc-projects", "type": "survey", "title": "开源项目代码调研", "url": "reader.html#doc-projects", "date": "2026-10-30",
+      "note": "一个 agent 怎样真正进入训练：读固定提交的源码，看交互记录怎样变成训练数据。" },
+    { "id": "doc-trends", "type": "survey", "title": "近期工作与趋势", "url": "reader.html#doc-trends", "date": "2026-10-30",
+      "note": "2026-07-30 至 10-30 的十项工作放回同一条研究过程，附来源账本。" },
+    { "id": "doc-essence", "type": "survey", "title": "本质与演进", "url": "reader.html#doc-essence", "date": "2026-10-30",
+      "note": "从操作系统、控制和统计看 agentic RL：旧理论帮助找出新系统必须满足的条件。" },
+    { "id": "doc-directions", "type": "survey", "title": "候选研究方向", "url": "reader.html#doc-directions", "date": "2026-10-29",
+      "note": "候选设计，尚未运行，不是结论：从“相似画面下的动作能不能放在一起比较”开始。" },
+    { "id": "doc-taste", "type": "survey", "title": "TASTE · 研究取舍", "url": "reader.html#doc-taste", "date": "2026-10-30",
+      "note": "读完论文与源码后的研究偏好：先找会改变判断的事实，再决定做什么方法。" },
+    { "id": "guide", "type": "archive", "archived": true, "title": "交互导读九章", "url": "reader.html#chapter-start", "date": "2026-10-30",
+      "note": "2026-10 写的九章导读，是这门课程的前身。内容已经并入课程，这里存档保留，里面的交互演示仍可打开。" }
+  ],
+  "chapters": {
+    "learn-rl.html": [
+      ["llm-rl", "s3", "§3 策略梯度定理，含 softmax score 的交互实验"],
+      ["llm-rl", "s5", "§5 GAE 与 slime 的分块实现"],
+      ["llm-rl", "s7", "§7 信任域、PPO-clip 与 KL 估计器"]
+    ],
+    "learn-llm-rl.html": [
+      ["rollout", "group", "第 5 步 组内比较：GRPO 的 advantage"],
+      ["llm-rl", "s12", "§12 GRPO 与 slime 源码"],
+      ["llm-rl", "s13", "§13 GRPO 的同族变体"],
+      ["infra-roadmap", "s06", "06 策略优化：看比值、梯度和 baseline"]
+    ],
+    "learn-agent.html": [
+      ["rollout", "trajectory", "从第 1 步开始：一次尝试留下了什么、loss mask、behavior log q"],
+      ["agentic-rl", "s1", "§1–2 从一次生成到一个循环、哪些尺度变了"],
+      ["agentic-rl", "s3", "§3 token 的来源与 loss mask"],
+      ["agentic-rl", "s7", "§7 预算、分支与采样约束"],
+      ["agentic-rl", "s9", "§9 协议适配：token 进、token 出"]
+    ],
+    "learn-env.html": [
+      ["env-sandbox", "", "全篇：四件套、隔离、生命周期、规模、任务生产与七个问题"],
+      ["doc-environments", "", "环境怎样产生训练经验、哪些环境值得扩展"],
+      ["doc-env-infra", "", "一次 rollout 的完整生命周期、重试与恢复"],
+      ["doc-env-evidence", "", "环境专题的文献与代码出处"]
+    ],
+    "learn-system.html": [
+      ["rl-infra", "s1", "§1–§10 两个引擎和六块积木"],
+      ["rl-infra", "s11", "§11–§18 八个共性问题"],
+      ["infra-roadmap", "s03", "03 共卡与分离：决定资源放在哪里"],
+      ["doc-frameworks", "", "八个框架的逐项对比"]
+    ],
+    "learn-async.html": [
+      ["rl-infra", "s12", "§12–14 异步、staleness、训推不一致"],
+      ["llm-rl", "s11", "§11 三个策略，以及训推为什么不一致"],
+      ["llm-rl", "s14", "§14–18 TIS、ICE-POP、R3、Score Centering 的源码"],
+      ["agentic-rl", "s6", "§6 off-policy 的新来源、§10 长尾与并发预算"],
+      ["rollout", "mismatch", "第 7 步 训推差异：ρ = p₀ / q"],
+      ["infra-roadmap", "s04", "04–05 异步与 partial rollout、staleness 与 mismatch"]
+    ],
+    "learn-reward.html": [
+      ["agentic-rl", "s5", "§5 奖励从哪里来"],
+      ["env-sandbox", "s9", "§9–11 agent 攻击环境、环境噪声、grader 作为服务"],
+      ["rl-infra", "s17", "§17 Reward Hacking"],
+      ["doc-multimodal", "", "截图不等于状态：观测与评分"]
+    ],
+    "learn-credit.html": [
+      ["agentic-rl", "s4", "§4 advantage 可以整条广播吗：粒度与信用分配"],
+      ["rl-infra", "s16", "§16 稀疏奖励与信用分配的四条路线"],
+      ["rollout", "broadcast", "第 6 步 广播：同一条轨迹的动作共用一个 A"],
+      ["infra-roadmap", "s07", "07 奖励与信用分配：得分正确还不够"],
+      ["doc-projects", "", "各条路线的开源实现"]
+    ],
+    "learn-research.html": [
+      ["doc-trends", "", "十项近期工作与来源账本"],
+      ["doc-essence", "", "新名字背后的经典问题，完整讨论与出处"],
+      ["doc-landscape", "", "八个核心问题：本站最早的技术版图"],
+      ["infra-roadmap", "s10", "10 九个未决问题，该怎样继续判断"],
+      ["videogym", "s1", "§1–4 VideoGym：两层反馈环与复合奖励"],
+      ["doc-directions", "", "本站的候选方向，待验证，不是结论"],
+      ["doc-taste", "", "研究取舍，同样是待验证的偏好"]
+    ],
+    "scene-dreamina.html": [
+      ["videogym", "s2", "§2 两层反馈环、§4 复合奖励会被怎么绕"],
+      ["doc-multimodal", "", "多模态 agent RL 的难点与进展"],
+      ["agentic-rl", "s4", "§4 粒度与信用分配"],
+      ["llm-rl", "s13", "§13 GRPO 的同族变体：DAPO、GSPO 等"],
+      ["rl-infra", "s12", "§12 同步与异步、partial rollout 与长尾"]
+    ],
+    "scene-cua.html": [
+      ["env-sandbox", "s2", "§2–4 隔离技术、沙箱生命周期、规模阶梯"],
+      ["doc-env-infra", "", "环境的启动、恢复与重试"],
+      ["doc-multimodal", "", "截图不等于状态：一次“点击保存”里混着几种问题"],
+      ["env-sandbox", "s10", "§10–11 环境噪声与 grader 作为服务"],
+      ["agentic-rl", "s4", "§4 粒度与信用分配"]
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "_doc": "课程清单。build.py 据此生成顶栏“课程 / 场景”菜单、章节左栏大纲、上一章 / 下一章、首页线路图和搜索索引。加一章：在对应 part 里加一项，再写 src 指向的源文件（章节：learn/<name>.html，可选同名 .js；场景：scenes/<name>/ 目录）。源文件不存在时这一章会被跳过并给出提示，测试要求清单里每一章都已写好。",
+  "_doc": "课程清单。build.py 据此生成顶栏“原理 / 场景”两个菜单（kind 为 chapter 的进原理，scene 的进场景）、章节左栏大纲、上一章 / 下一章、首页线路图、路线图的阶段（一章一个阶段）和搜索索引。章号按清单顺序连续编号，所以原理章放在场景章前面。加一章：在对应 part 里加一项，再写 src 指向的源文件（章节：learn/<name>.html，可选同名 .js；场景：scenes/<name>/ 目录），并在 library.json 的 chapters 里给它列延伸阅读。源文件不存在时这一章会被跳过并给出提示，测试要求清单里每一章都已写好。",
   "parts": [
     {
       "id": "base", "name": "基础", "sub": "从零到 GRPO", "color": "var(--c-violet)", "hex": "#6d44c8",
@@ -30,16 +30,16 @@
       ]
     },
     {
+      "id": "research", "name": "研究", "sub": "怎样读一项新工作", "color": "var(--c-green)", "hex": "#2f8a3e",
+      "chapters": [
+        { "kind": "chapter", "file": "learn-research.html", "src": "learn/research", "title": "研究判断", "sub": "改了哪一步、分数说明什么" }
+      ]
+    },
+    {
       "id": "scenes", "name": "场景", "sub": "把零件装进真实产品", "color": "var(--c-teal)", "hex": "#0f8a7d",
       "chapters": [
         { "kind": "scene", "file": "scene-dreamina.html", "src": "scenes/dreamina", "title": "即梦：创作 Agent", "sub": "没有标准答案的 50 轮创作", "standalone": "dreamina_agent.html" },
         { "kind": "scene", "file": "scene-cua.html", "src": "scenes/cua", "title": "CUA：操作电脑的 Agent", "sub": "截图、点击与验证脚本", "standalone": "cua_agent.html" }
-      ]
-    },
-    {
-      "id": "research", "name": "研究", "sub": "怎样读一项新工作", "color": "var(--c-green)", "hex": "#2f8a3e",
-      "chapters": [
-        { "kind": "chapter", "file": "learn-research.html", "src": "learn/research", "title": "研究判断", "sub": "改了哪一步、分数说明什么" }
       ]
     }
   ]

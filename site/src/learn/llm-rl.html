@@ -163,5 +163,4 @@
 <details><summary>4. clip-higher 为什么能缓解熵坍缩？</summary><div><p>PPO 的上界按比值裁剪，低概率 token 即使带来成功，概率也只能涨一个很小的绝对量；高概率 token 则几乎不受限制。分布因此越来越集中。把上界单独放宽，给低概率但有用的 token 更多上涨空间，熵下降得慢一些。</p></div></details>
 <details><summary>5. 某个 agent 任务上，SFT 模型 pass@16 只有 2%。直接上 GRPO（G = 8）会怎样？</summary><div><p>绝大多数组全错，advantage 全为零，训练几乎没有信号，算力被浪费在生成上。应该先提高“偶尔做对”的概率：更好的 SFT 数据、拆成更简单的子任务、改进 harness，或者加大 G 并只保留有信号的组。</p></div></details>
 </div>
-<p class="deeper">想读得更深：<a href="llm-rl-slime.html#s12">LLM-RL 精读 §12 GRPO 与 slime 源码</a>、<a href="llm-rl-slime.html#s13">§13 同族变体</a>、<a href="infra-roadmap.html#s06">基础设施路线：优化目标的分歧</a>；路线图里的 <a href="map.html#grpo">GRPO：组内比较</a>、<a href="map.html#grpo-family">GRPO 同族变体</a>。</p>
 </section>

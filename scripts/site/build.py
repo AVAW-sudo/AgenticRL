@@ -1,16 +1,25 @@
-"""Build the Agentic RL reading site into site/dist/.
+"""Build the Great RL reading site into site/dist/.
 
-Usage: python scripts/site/build.py [--out DIR]
+Usage: python scripts/site/build.py [--out DIR] [--standalone DIR]
 Needs the same build-only requirements as scripts/survey/build.py (markdown-it-py).
 
+The top bar is 首页 · 原理 · 场景 · 路线图 · 资料库. 原理 and 场景 are the course (site/src/course.json):
+chapters numbered in list order, the principle chapters first, then the two scenes. The roadmap and the
+library are both indexes into that one course.
+
 Pages:
-  index.html   home page, written as a fragment (no <!doctype>/<head>/<body>) because it is the
-               page a claude.ai artifact wraps in its own document skeleton
-  map.html     roadmap (data in site/src/map-data.js)
-  rollout.html walkthrough: one trajectory turned into one update (math in site/src/rollout-math.js)
-  reader.html  the interactive reader from survey/web, with site fonts and navigation; its figures are
-               copied to assets/ and linked instead of embedded, so the page loads about 1 MB lighter
-  *.html       the five RL-Infra deep dives from survey/RL-Infra, wrapped with the shared theme
+  index.html     home page, written as a fragment (no <!doctype>/<head>/<body>) because it is the
+                 page a claude.ai artifact wraps in its own document skeleton
+  learn-*.html   principle chapters (site/src/learn/), each ending in further reading from library.json
+  scene-*.html   scene chapters (site/src/scenes/), same further reading
+  map.html       roadmap: one stage per chapter; points in site/src/map-data.js name their chapter and
+                 section, and the build injects each chapter's section titles and lab anchors
+  library.html   everything outside the course (site/src/library.json), by chapter and by type
+  rollout.html   walkthrough: one trajectory turned into one update (math in site/src/rollout-math.js)
+  reader.html    the survey documents and the archived early guide from survey/web, with site fonts and
+                 navigation; its figures are copied to assets/ and linked instead of embedded
+  *.html         the five RL-Infra deep dives from survey/RL-Infra and the infra roadmap, wrapped with the
+                 shared theme
 The source files under survey/ are read, never modified.
 """
 from pathlib import Path
@@ -117,58 +126,66 @@ def course():
 
 COURSE_PARTS, COURSE = course()
 COURSE_FILES = {ch['file'] for ch in COURSE}
+COURSE_BY_KEY = {Path(ch['src']).name: ch for ch in COURSE}  # 'rl', 'llm-rl', …, 'dreamina', 'cua': the ch field in map-data.js
+# Everything outside the course: listed per chapter and by type on library.html, and as each chapter's 延伸阅读.
+LIBRARY = json.loads(read(SRC / 'library.json'))
+LIBRARY_ITEMS = {item['id']: item for item in LIBRARY['items']}
+LIBRARY_TYPES = {t['id']: t for t in LIBRARY['types']}
+LIBRARY_PAGES = {'library.html', 'reader', 'rollout', COMPANION[0]} | {name for name, _, _ in INFRA}
+
+
+def map_points():
+    """(id, name, chapter key, course section) for every roadmap point, in map-data.js order."""
+    return re.findall(r"\{ id: '([\w-]+)', n: '([^']+)', ch: '([\w-]+)', sec: '([\w-]*)'", read(SRC / 'map-data.js'))
+
+
+def map_route():
+    """Point ids of the roadmap's short list ("时间不够，先掌握这些"), in order."""
+    block = re.search(r'const ROUTE = \[(.*?)\];', read(SRC / 'map-data.js'), flags=re.S).group(1)
+    return re.findall(r"'([\w-]+)'", block)
 # Figures inside course chapters and scene pages keep a sans face, so label widths stay what the drawings were checked with.
 BOOK_FONTS = ('<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700'
               '&amp;family=Noto+Sans+SC:wght@400;500;700&amp;display=swap">')
 
 
 def nav(active):
+    """Top bar: 首页 · 原理 · 场景 · 路线图 · 资料库. 原理 and 场景 list the course; everything outside the course
+    (walkthrough, deep dives, companion, reader) lives in 资料库, so those pages light up 资料库."""
     def current(name):
         return ' aria-current="page"' if name == active else ''
-    course_links = []
+
+    def link(ch):
+        return (f'<a href="{ch["file"]}"{current(ch["file"])}><span>{ch["n"]}</span>{esc(ch["title"])}'
+                f'<small>{esc(ch["sub"])}</small></a>')
+    principle_links = []
     for part in COURSE_PARTS:
-        if not part['chapters'] or part['id'] == 'scenes':
+        chs = [ch for ch in part['chapters'] if ch['kind'] == 'chapter']
+        if not chs:
             continue
-        sep = '<span class="nav-sep nav-sep-first">' if not course_links else '<span class="nav-sep">'
-        course_links.append(f'{sep}{esc(part["name"])} · {esc(part["sub"])}</span>')
-        course_links += [f'<a href="{ch["file"]}"{current(ch["file"])}><span>{ch["n"]}</span>{esc(ch["title"])}'
-                         f'<small>{esc(ch["sub"])}</small></a>' for ch in part['chapters']]
-    scene_links = ''.join(f'<a href="{ch["file"]}"{current(ch["file"])}><span>{ch["n"]}</span>{esc(ch["title"])}'
-                          f'<small>{esc(ch["sub"])}</small></a>' for ch in COURSE if ch['kind'] == 'scene')
-    chapter_links = ''.join(f'<a href="reader.html#{cid}"><span>{num}</span>{esc(title)}</a>' for cid, num, title in chapters())
-    infra_links = ''.join(f'<a href="{name}"{current(name)}><span>{i}</span>{esc(title)}</a>'
-                          for i, (name, title, _) in enumerate(INFRA, 1))
-    infra_links += ('<span class="nav-sep">配套阅读 · 11 月 12 日</span>'
-                    f'<a href="{COMPANION[0]}"{current(COMPANION[0])}><span>+</span>{esc(COMPANION[3])}：技术路线与未决问题</a>')
-    doc_links = [f'<a href="rollout.html"{current("rollout")}><span>⌁</span>九步图解：一条轨迹怎样变成一次更新</a>',
-                 '<span class="nav-sep">交互导读 · 九章（2026-10）</span>', chapter_links,
-                 '<span class="nav-sep">环境专题 · 11 月 5 日</span>']
-    for i, (doc_id, label, _) in enumerate(survey.DOCS):
-        if i == 3:
-            doc_links.append('<span class="nav-sep">原有调研 · 10 月 30 日</span>')
-        doc_links.append(f'<a href="reader.html#doc-{doc_id}"><span>{i + 1:02d}</span>{esc(label)}</a>')
-    doc_links.append('<a href="reader.html#library"><span>↗</span>原文与来源总览</a>')
+        sep = '<span class="nav-sep nav-sep-first">' if not principle_links else '<span class="nav-sep">'
+        principle_links.append(f'{sep}{esc(part["name"])} · {esc(part["sub"])}</span>')
+        principle_links += [link(ch) for ch in chs]
+    principles = [ch for ch in COURSE if ch['kind'] == 'chapter']
+    scenes = [ch for ch in COURSE if ch['kind'] == 'scene']
     here = ' aria-current="page"'
-    infra_active = here if active in {name for name, _, _ in INFRA} | {COMPANION[0]} else ''
-    course_active = here if active in COURSE_FILES and not active.startswith('scene-') else ''
-    scene_active = here if active.startswith('scene-') else ''
-    docs_active = here if active in ('reader', 'rollout') else ''
-    first = next((ch['file'] for ch in COURSE if ch['kind'] == 'chapter'), 'index.html')
-    first_scene = next((ch['file'] for ch in COURSE if ch['kind'] == 'scene'), 'index.html')
+    principle_active = here if active in {ch['file'] for ch in principles} else ''
+    scene_active = here if active in {ch['file'] for ch in scenes} else ''
+    library_active = here if active in LIBRARY_PAGES else ''
+    first = principles[0]['file'] if principles else 'index.html'
+    first_scene = scenes[0]['file'] if scenes else 'index.html'
+    span = f'第 {principles[0]["n"]}–{principles[-1]["n"]} 章' if principles else ''
+    scene_span = f'第 {scenes[0]["n"]}–{scenes[-1]["n"]} 章' if scenes else ''
     return (
         '<header class="site-nav" id="site-nav"><div class="site-nav-bar">'
         '<a class="nav-brand" href="index.html">Great RL</a>'
         '<nav class="site-nav-inner" id="site-nav-links" aria-label="站点导航">'
         f'<a class="nav-link" href="index.html"{current("index")}>首页</a>'
-        f'<div class="nav-item"><a class="nav-link" href="{first}"{course_active}>课程{CARET}</a>'
-        f'<div class="nav-menu nav-menu-wide"><span class="nav-menu-head">从零读起，一章回答一个问题</span>{"".join(course_links)}</div></div>'
+        f'<div class="nav-item"><a class="nav-link" href="{first}"{principle_active}>原理{CARET}</a>'
+        f'<div class="nav-menu nav-menu-wide"><span class="nav-menu-head">{span}：从零读起，一章回答一个问题</span>{"".join(principle_links)}</div></div>'
         f'<div class="nav-item"><a class="nav-link" href="{first_scene}"{scene_active}>场景{CARET}</a>'
-        f'<div class="nav-menu nav-menu-wide"><span class="nav-menu-head">把前面的零件装进真实产品</span>{scene_links}</div></div>'
+        f'<div class="nav-menu nav-menu-wide"><span class="nav-menu-head">{scene_span}：把原理装进真实产品</span>{"".join(link(ch) for ch in scenes)}</div></div>'
         f'<a class="nav-link" href="map.html"{current("map")}>路线图</a>'
-        f'<div class="nav-item"><a class="nav-link" href="{INFRA[0][0]}"{infra_active}>深读{CARET}</a>'
-        f'<div class="nav-menu"><span class="nav-menu-head">RL Infra 精读：五篇连读，结合 slime 源码</span>{infra_links}</div></div>'
-        f'<div class="nav-item"><a class="nav-link" href="reader.html#chapter-start"{docs_active}>资料{CARET}</a>'
-        f'<div class="nav-menu"><span class="nav-menu-head">图解、早期导读与调研原文</span>{"".join(doc_links)}</div></div>'
+        f'<a class="nav-link" href="library.html"{library_active}>资料库</a>'
         '</nav><div class="nav-tools">'
         f'<button class="nav-tool search-toggle" id="search-toggle" type="button" aria-haspopup="dialog" aria-label="搜索全站（快捷键 /）" title="搜索全站（/）">{SEARCH}</button>'
         f'<button class="nav-tool theme-toggle" id="theme-toggle" type="button" aria-label="切换深色模式">{MOON}{SUN}</button>'
@@ -195,7 +212,7 @@ PART_NOTES = {
     'system': '生成和训练是两个引擎。它们怎样分 GPU、怎样同步，以及等不及最慢的轨迹时付出什么代价。',
     'feedback': '分数从哪里来、会错在哪里、会被怎样钻空子；一条长轨迹只有一个分数时，功过怎样分到每一步。',
     'scenes': '同一套零件，在没有标准答案的创作和步步要点准的电脑操作里，会长成两种完全不同的方案。',
-    'research': '近期工作各自改了哪一步，新名字背后是哪些经典问题，以及我们押注什么、怎样用首实验验证。',
+    'research': '拿到一项新工作，先找它改了哪一步，再问分数的提高支持哪一种进步、新名字背后是哪个经典问题。',
 }
 
 
@@ -215,26 +232,67 @@ def build_index():
     first = next((ch['file'] for ch in COURSE if ch['kind'] == 'chapter'), 'map.html')
     scene = next((ch['file'] for ch in COURSE if ch['kind'] == 'scene'), 'map.html')
     body = (read(SRC / 'index.html').replace('@@FIRST@@', first).replace('@@SCENE@@', scene)
-            .replace('@@COUNT@@', str(len(COURSE))).replace('@@LEGEND@@', legend).replace('@@PARTS@@', ''.join(cards)))
+            .replace('@@COUNT@@', str(len(COURSE))).replace('@@POINTS@@', str(len(map_points()))).replace('@@LEGEND@@', legend).replace('@@PARTS@@', ''.join(cards)))
     data = f'const STATIONS = {json.dumps(stations, ensure_ascii=False)};\nconst INTER = {json.dumps(inter)};\n'
     return ('<title>Great RL</title>\n'
             '<meta name="claude:viewport-fit-sides" content="cover">\n'
             '<meta name="description" content="Great RL：从零读起的 Agentic RL 课程，从策略梯度讲到环境、训练系统、奖励与信用分配，'
-            '再把零件装进即梦和 CUA 两个场景；附路线图、RL Infra 精读与调研原文。">\n'
+            '再把零件装进即梦和 CUA 两个场景；附按章整理的路线图和资料库。">\n'
             '<meta name="claude:search" content="Great RL，一本从零读起的 Agentic RL 课程读本：首页是一张课程线路图，十一章从强化学习基础、LLM 上的 RL、'
-            'Agent 轨迹与环境、训练系统与异步，讲到奖励、信用分配和两个产品场景。每章有定义块、机制图、可操作的小实验、暴论和自测。类似图解教科书或交互学习笔记。">\n'
+            'Agent 轨迹与环境、训练系统与异步，讲到奖励、信用分配、研究判断和两个产品场景。每章有定义块、机制图、可操作的小实验、暴论和自测，章末列出延伸阅读。类似图解教科书或交互学习笔记。">\n'
             f'{FONTS}\n{BOOK_FONTS}\n{styles("site.css", "book.css", "home.css")}\n{THEME_INIT}\n'
             f'{nav("index")}\n{body}\n'
             f'<script>\n{{\n{read(SRC / "book-lib.js")}\n{data}{read(SRC / "home.js")}\n}}\n</script>\n'
             f'<script>{read(SRC / "site.js")}</script>\n')
 
 
-def build_map():
-    body = (f'{nav("map")}\n{read(SRC / "map.html")}\n'
+def anchors(page):
+    """Anchor id -> (title, has a hands-on lab) for a built course page. Marks are sections with an id (titled by
+    their first h2) and h2/h3 headings with an id; a mark's block runs to the next mark of the same or higher level."""
+    marks = []
+    for m in re.finditer(r'<section\b[^>]*\bid="([\w-]+)"[^>]*>', page):
+        h2 = re.compile(r'<h2\b[^>]*>(.*?)</h2>', re.S).search(page, m.end())
+        if h2:
+            marks.append((m.start(), 2, m.group(1), h2.group(1)))
+    for m in re.finditer(r'<(h[23])\b[^>]*\bid="([\w-]+)"[^>]*>(.*?)</\1>', page, flags=re.S):
+        marks.append((m.start(), int(m.group(1)[1]), m.group(2), m.group(3)))
+    marks.sort()
+    found = {}
+    for i, (pos, level, aid, title) in enumerate(marks):
+        end = next((p for p, lv, _, _ in marks[i + 1:] if lv <= level), len(page))
+        block = page[pos:end]
+        found.setdefault(aid, (plain(title), 'class="fig lab' in block or 'class="lab"' in block))
+    return found
+
+
+def course_stages(pages):
+    """One roadmap stage per chapter, with the titles of the sections the roadmap points link to."""
+    used = {}
+    for _, _, key, sec in map_points():
+        used.setdefault(key, set()).add(sec)
+    stages = []
+    for ch in COURSE:
+        key = Path(ch['src']).name
+        found = anchors(pages[ch['file']])
+        secs = {s: found[s][0] for s in sorted(used.get(key, ())) if s in found}
+        labs = sorted(s for s in secs if found[s][1])
+        short, _, rest = ch['title'].partition('：')
+        stages.append({'n': ch['n'], 'key': key, 'file': ch['file'], 'title': ch['title'], 'short': short,
+                       'sub': rest or ch['sub'], 'kind': ch['kind'], 'color': ch['part']['color'], 'secs': secs, 'labs': labs})
+    return stages
+
+
+def build_map(pages):
+    data = f'window.COURSE_STAGES = {json.dumps(course_stages(pages), ensure_ascii=False)};'
+    count = len(map_points())
+    text = (read(SRC / 'map.html').replace('@@POINTS@@', str(count)).replace('@@COUNT@@', str(len(COURSE)))
+            .replace('@@ROUTE@@', str(len(map_route()))))
+    body = (f'{nav("map")}\n{text}\n<script>{data}</script>\n'
             f'<script>{read(SRC / "map-data.js")}</script>\n<script>{read(SRC / "map.js")}</script>\n'
             f'<script>{read(SRC / "site.js")}</script>')
     head = f'<meta name="claude:viewport-fit-sides" content="cover">\n{FONTS}\n{styles("page.css", "site.css")}\n{THEME_INIT}'
-    return document('Agentic RL 路线图', '按学习顺序分成 8 个阶段、48 个知识点的 Agentic RL 路线图，每一项链接到导读、精读或原文。', head, body)
+    return document('Agentic RL 路线图', f'按课程的 {len(COURSE)} 章排列的 {count} 个知识点：每一项写清是什么、为什么重要、先学什么，'
+                    '先链到课程里讲它的那一节，再给精读和原文。', head, body)
 
 
 def build_rollout():
@@ -267,10 +325,33 @@ def outline(active):
 
 
 def crumb(ch):
-    kind = '场景' if ch['kind'] == 'scene' else '章'
-    return (f'<div class="crumb"><a href="index.html#course">课程</a><span>/</span>'
-            f'<span class="cn" style="--lc:{ch["part"]["color"]}"><i></i>{esc(ch["part"]["name"])} · {esc(ch["part"]["sub"])}</span>'
-            f'<span>/</span><span>第 {ch["n"]} {kind}</span></div>')
+    """原理 / 基础 · 从零到 GRPO / 第 1 章; a scene's part is the 场景 section itself, so it is not repeated."""
+    part = (f'<span class="cn" style="--lc:{ch["part"]["color"]}"><i></i>{esc(ch["part"]["name"])} · {esc(ch["part"]["sub"])}</span>'
+            '<span>/</span>') if ch['kind'] == 'chapter' else ''
+    return (f'<div class="crumb"><a href="index.html#course">{"原理" if ch["kind"] == "chapter" else "场景"}</a><span>/</span>'
+            f'{part}<span>第 {ch["n"]} 章</span></div>')
+
+
+def further(ch):
+    """延伸阅读 at the end of a course page, from library.json, plus this chapter's points on the roadmap."""
+    rows = []
+    for item_id, anchor, what in LIBRARY['chapters'].get(ch['file'], []):
+        item = LIBRARY_ITEMS[item_id]
+        url = item['url'] if not anchor else f'{item["url"].split("#")[0]}#{anchor}'
+        kind = LIBRARY_TYPES[item['type']]['name'].replace('RL Infra ', '')
+        if item.get('n'):
+            kind += f' {item["n"]}'
+        rows.append(f'<li><a href="{url}"><span class="ty">{esc(kind)}</span><b>{esc(item["title"])}</b>'
+                    f'<small>{esc(what)}</small></a></li>')
+    key = Path(ch['src']).name
+    points = [(pid, name) for pid, name, k, _ in map_points() if k == key]
+    chips = ''.join(f'<a href="map.html#{pid}">{esc(name)}</a>' for pid, name in points)
+    return ('<aside class="further" aria-label="延伸阅读"><p class="fh">延伸阅读</p>'
+            '<p class="fs">这一章讲到这里为止。源码、出处和更完整的论证在下面这些地方，按列出的顺序读；'
+            f'全部资料按章排在<a href="library.html#ch-{ch["n"]}">资料库</a>里。</p>'
+            f'<ul class="fl">{"".join(rows)}</ul>'
+            + (f'<p class="fh2">路线图上的本章知识点 · {len(points)}</p><div class="fp">{chips}</div>' if points else '')
+            + '</aside>')
 
 
 def pager(ch):
@@ -313,7 +394,7 @@ def build_chapter(ch):
               f'<div class="cno" aria-hidden="true">{ch["n"]}</div>{crumb(ch)}{inner}</div></header>\n'
               '<nav class="pnav" id="pnav" aria-label="本章分节"></nav>')
     body = (f'<div class="layout">{outline(ch["file"])}\n<article id="doc" style="--lc:{color}">\n{sections}\n'
-            f'{pager(ch)}\n</article></div>\n<a class="up" href="#top">↑ 回到顶部</a>')
+            f'{further(ch)}\n{pager(ch)}\n</article></div>\n<a class="up" href="#top">↑ 回到顶部</a>')
     lede = re.search(r'<p class="thesis">(.*?)</p>', inner, flags=re.S)
     description = plain(lede.group(1), 300) if lede else ch['sub']
     return book_page(ch, header, body, read(script) if script.exists() else '', description)
@@ -336,7 +417,7 @@ def build_scene(ch):
             raise ValueError(f'{ch["src"]}: expected one {marker}')
     text = text.replace('<nav class="toc" id="toc" aria-label="目录"></nav>', outline(ch['file']))
     text = text.replace('<div class="hero-in">', f'<div class="hero-in">{crumb(ch)}')
-    text = text.replace('</article>', f'{pager(ch)}\n</article>')
+    text = text.replace('</article>', f'{further(ch)}\n{pager(ch)}\n</article>')
     # The standalone page links to its sister artifact; inside the site both scenes are one click apart.
     scripts = re.sub(r'sister:\s*\[[^\]]*\]', 'sister: null', '\n'.join(read(f) for f in js))
     thesis = re.search(r'<p class="thesis">(.*?)</p>', text, flags=re.S)
@@ -360,7 +441,17 @@ def build_reader():
     brand = '<span>Agentic RL<small>研究读本 · 2026.11</small></span>'
     if text.count(brand) != 1:
         raise ValueError('Reader shell brand changed; update build_reader')
-    text = text.replace(brand, '<span>Great RL<small>交互导读 · 2026.11</small></span>')
+    text = text.replace(brand, '<span>Great RL<small>早期导读与调研原文</small></span>')
+    # The guide chapters are the course's predecessor: kept as an archive, with the way back to the course on every page.
+    first = next((ch['file'] for ch in COURSE if ch['kind'] == 'chapter'), 'index.html')
+    for old, new in (('<main id="main">',
+                      '<main id="main"><p class="archive-note"><b>存档</b>这里是 2026-10 的九章交互导读和十一篇调研原文。'
+                      f'导读的内容已经并入课程，建议从<a href="{first}">第 1 章</a>读起；原文是写作时的一手记录，保留当时的日期。'
+                      '全部资料按章排在<a href="library.html">资料库</a>里。</p>'),
+                     ('data-nav-mode="guides">交互导读</button>', 'data-nav-mode="guides">导读（存档）</button>')):
+        if text.count(old) != 1:
+            raise ValueError(f'Reader shell changed; update build_reader ({old})')
+        text = text.replace(old, new)
     if text.count('</body>') != 1:
         raise ValueError('Reader shell must contain exactly one </body>')
     return text.replace('</body>', f'<script>{read(SRC / "site.js")}</script>\n</body>')
@@ -410,6 +501,67 @@ def build_companion():
     return source.replace('</body>', f'<script>{read(SRC / "site.js")}</script>\n</body>')
 
 
+def build_library():
+    """资料库: what to read after each chapter (one card per chapter), then every item by type with the chapters that use it."""
+    used_by = {}
+    for ch in COURSE:
+        for item_id, _, _ in LIBRARY['chapters'].get(ch['file'], []):
+            used_by.setdefault(item_id, [])
+            if ch not in used_by[item_id]:
+                used_by[item_id].append(ch)
+
+    def kind(item):
+        name = LIBRARY_TYPES[item['type']]['name'].replace('RL Infra ', '').replace('（存档）', '')
+        return f'{name} {item["n"]}' if item.get('n') else name
+
+    jump = []
+    for label, kind_name in (('原理', 'chapter'), ('场景', 'scene')):
+        chs = [ch for ch in COURSE if ch['kind'] == kind_name]
+        jump.append(f'<span>{label}</span>' + ''.join(
+            f'<a href="#ch-{ch["n"]}" style="--lc:{ch["part"]["color"]}"><b>{ch["n"]}</b>{esc(ch["title"])}</a>' for ch in chs))
+    cards = []
+    for ch in COURSE:
+        rows = []
+        for item_id, anchor, what in LIBRARY['chapters'].get(ch['file'], []):
+            item = LIBRARY_ITEMS[item_id]
+            url = item['url'] if not anchor else f'{item["url"].split("#")[0]}#{anchor}'
+            rows.append(f'<li><a href="{url}"><span class="ty">{esc(kind(item))}</span><b>{esc(item["title"])}</b>'
+                        f'<small>{esc(what)}</small></a></li>')
+        cards.append(f'<section class="lib-ch" id="ch-{ch["n"]}" style="--lc:{ch["part"]["color"]}">'
+                     f'<h3><b>{ch["n"]}</b><a href="{ch["file"]}">{esc(ch["title"])}</a><small>{esc(ch["sub"])}</small></h3>'
+                     f'<ul>{"".join(rows)}</ul></section>')
+    groups = []
+    for t in LIBRARY['types']:
+        items = [i for i in LIBRARY['items'] if i['type'] == t['id']]
+        rows = []
+        for item in items:
+            chips = ''.join(f'<a href="#ch-{c["n"]}" style="--lc:{c["part"]["color"]}">{c["n"]}</a>' for c in used_by.get(item['id'], []))
+            extra = ''
+            if item['id'] == 'guide':
+                extra = '<p class="lib-sub">' + ''.join(f'<a href="reader.html#{cid}">{num} {esc(title)}</a>'
+                                                        for cid, num, title in chapters()) + '</p>'
+            rows.append(f'<li class="lib-row"><div class="lib-t"><a href="{item["url"]}">{esc(item["title"])}</a>'
+                        f'<time>{esc(item["date"])}</time></div><div class="lib-n"><p>{esc(item["note"])}</p>{extra}</div>'
+                        f'<div class="lib-c">{"<span>见第</span>" + chips + "<span>章</span>" if chips else ""}</div></li>')
+        groups.append(f'<div class="lib-type" id="type-{t["id"]}"><h3>{esc(t["name"])}<small>{len(items)} 份 · {esc(t["note"])}</small></h3>'
+                      f'<ul class="lib-rows">{"".join(rows)}</ul></div>')
+    counts = {t['id']: sum(i['type'] == t['id'] for i in LIBRARY['items']) for t in LIBRARY['types']}
+    lead = (f'课程以外的全部材料：{counts["walk"]} 篇图解、{counts["deep"]} 篇 RL Infra 精读、{counts["companion"]} 篇配套阅读、'
+            f'{counts["survey"]} 篇调研原文，以及存档的早期导读。先按章找：每一章下面是读完它之后最值得接着读的部分，'
+            '和那一章末尾的“延伸阅读”是同一份清单；再往下是按类型排的总表，每一份都标出它对应哪几章。')
+    body = (f'{nav("library.html")}\n<header class="site-head lib-head"><h1>资料库</h1><p class="lead">{lead}</p></header>\n'
+            f'<div class="lib"><nav class="lib-jump" aria-label="按章跳转">{"".join(jump)}</nav>\n'
+            f'<h2 id="by-chapter">按章找</h2><p class="sub">一份资料可以出现在几章下面；“§”指资料里的小节。</p>'
+            f'<div class="lib-grid">{"".join(cards)}</div>\n'
+            f'<h2 id="all">全部资料</h2><p class="sub">调研原文保留写作时的日期和证据口径；新的判断写进新文，不改写旧文。</p>'
+            f'{"".join(groups)}</div>\n<footer class="site-foot">Great RL 研究工作稿。资料里的论文结果与数字以原文为准。</footer>\n'
+            f'<script>{read(SRC / "site.js")}</script>')
+    head = (f'<meta name="claude:viewport-fit-sides" content="cover">\n{FONTS}\n'
+            f'{styles("page.css", "site.css", "library.css")}\n{THEME_INIT}')
+    return document('资料库 · Great RL', '课程以外的全部材料：九步图解、RL Infra 精读五篇、基础设施路线、十一篇调研原文和存档的早期导读，'
+                    '按课程的章归位，每一份写明日期和对应的章。', head, body)
+
+
 TEX = {'pi': 'π', 'theta': 'θ', 'rho': 'ρ', 'epsilon': 'ε', 'varepsilon': 'ε', 'gamma': 'γ', 'tau': 'τ', 'sigma': 'σ',
        'mu': 'μ', 'lambda': 'λ', 'delta': 'δ', 'Delta': 'Δ', 'alpha': 'α', 'beta': 'β', 'nabla': '∇', 'mid': '|',
        'log': 'log', 'exp': 'exp', 'min': 'min', 'max': 'max', 'E': 'E', 'sum': 'Σ', 'cdot': '·', 'le': '≤', 'ge': '≥',
@@ -450,7 +602,7 @@ def build_search(pages):
 
     # Whole pages first, so a search for a page's name finds the page itself.
     for ch in COURSE:
-        where = f'课程 · 第 {ch["n"]} 章' if ch['kind'] == 'chapter' else f'场景 · 第 {ch["n"]} 章'
+        where = f'原理 · 第 {ch["n"]} 章' if ch['kind'] == 'chapter' else f'场景 · 第 {ch["n"]} 章'
         add(ch['title'], where, ch['file'], ch['sub'], 4)
         text = pages[ch['file']]
         heads = list(re.finditer(r'<(h[23])\b([^>]*)>(.*?)</\1>', text, flags=re.S))
@@ -465,16 +617,17 @@ def build_search(pages):
                 continue
             following = text[m.end():heads[i + 1].start() if i + 1 < len(heads) else m.end() + 4000]
             add(m.group(3), f'{ch["title"]}', f'{ch["file"]}#{anchor}', plain(following, 160), 2 if m.group(1) == 'h2' else 1)
-    add('路线图', '页面', 'map.html', '8 个阶段、48 个知识点的阅读路线，每一项链接到导读、精读或原文。', 3)
+    add('路线图', '页面', 'map.html', f'按课程 {len(COURSE)} 章排列的 {len(map_points())} 个知识点，每一项先链到课程里讲它的那一节，再给精读和原文。', 3)
+    add('资料库', '页面', 'library.html', '课程以外的全部材料：图解、RL Infra 精读、配套阅读、调研原文和存档的早期导读，按章归位。', 3)
     add('一条轨迹怎样变成一次更新', '图解', 'rollout.html', 'loss mask、behavior log q、组内 advantage、训推差异 ρ 与 TIS、PPO clip 和损失，九步算完。', 3)
     for name, title, short in INFRA:
         add(title, f'RL Infra 精读 · {short}', name, plain(re.search(r'<meta name="description" content="([^"]*)"', pages[name]).group(1)), 3)
     add(COMPANION[2], '配套阅读', COMPANION[0], '技术路线的阅读整理，附九个未决问题。', 3)
 
     data = read(SRC / 'map-data.js')
-    stages = dict(re.findall(r"\{ id: (\d+), title: '([^']+)'", data))
-    for pid, name, stage, summary in re.findall(r"\{ id: '([\w-]+)', n: '([^']+)', stage: (\d+),.*?\bs: '([^']*)'", data, flags=re.S):
-        add(name, f'路线图 · {stage} {stages.get(stage, "")}'.strip(), f'map.html#{pid}', plain(summary, 160), 2)
+    for pid, name, key, summary in re.findall(r"\{ id: '([\w-]+)', n: '([^']+)', ch: '([\w-]+)',.*?\bs: '([^']*)'", data, flags=re.S):
+        ch = COURSE_BY_KEY[key]
+        add(name, f'路线图 · 第 {ch["n"]} 章 {ch["title"]}', f'map.html#{pid}', plain(summary, 160), 2)
 
     walk = read(SRC / 'rollout.html')
     for sid, body in re.findall(r'<section class="walk-step" id="([\w-]+)"[^>]*>(.*?)</section>', walk, flags=re.S):
@@ -482,7 +635,7 @@ def build_search(pages):
 
     # Reader: every heading with an id, labelled by the chapter or source document that contains it.
     reader = pages['reader.html']
-    chapter_titles = {cid: f'导读 {num} · {title}' for cid, num, title in chapters()}
+    chapter_titles = {cid: f'早期导读（存档）{num} · {title}' for cid, num, title in chapters()}
     doc_titles = {f'doc-{doc_id}': f'原文 · {label}' for doc_id, label, _ in survey.DOCS}
     starts = [(m.start(), m.group(1)) for m in re.finditer(r'<(?:section|article)\b[^>]*\bid="([\w-]+)"[^>]*\bdata-page\b', reader)]
     heads = list(re.finditer(r'<h([1-3])\b[^>]*\bid="([\w-]+)"[^>]*>(.*?)</h\1>', reader, flags=re.S))
@@ -527,10 +680,31 @@ def check(pages, search=()):
         for ref in re.findall(r"'([\w-]+)'", pre):
             if ref not in point_ids:
                 problems.append(f'map-data.js: unknown prerequisite {ref}')
-    route = re.search(r'const ROUTE = \[(.*?)\];', data, flags=re.S).group(1)
-    problems += [f'map-data.js: unknown route stop {r}' for r in re.findall(r"'([\w-]+)'", route) if r not in point_ids]
+    problems += [f'map-data.js: unknown route stop {r}' for r in map_route() if r not in point_ids]
+    # The short list is drawn from the principle chapters only (map.html says so).
+    kinds = {pid: COURSE_BY_KEY[key]['kind'] for pid, _, key, _ in map_points() if key in COURSE_BY_KEY}
+    problems += [f'map-data.js: route stop {r} is in a scene chapter' for r in map_route() if kinds.get(r, 'chapter') != 'chapter']
     if len(point_ids) != len(set(point_ids)):
         problems.append('map-data.js: duplicate point ids')
+    # Roadmap stages are the course chapters: every point names a chapter, and its section exists in that chapter.
+    for pid, _, key, sec in map_points():
+        ch = COURSE_BY_KEY.get(key)
+        if not ch:
+            problems.append(f'map-data.js: {pid} names unknown chapter {key}')
+        elif sec and sec not in ids[ch['file']]:
+            problems.append(f'map-data.js: {pid} links to {ch["file"]}#{sec}, not found')
+    # The library covers every page outside the course, and every item is read after at least one chapter.
+    listed = {item['url'].split('#')[0] for item in LIBRARY['items']}
+    outside = {'rollout.html', 'reader.html', COMPANION[0]} | {name for name, _, _ in INFRA}
+    problems += [f'library.json: {page} is not listed' for page in sorted(outside - listed)]
+    problems += [f'library.json: 原文 {doc_id} is not listed' for doc_id, _, _ in survey.DOCS
+                 if f'reader.html#doc-{doc_id}' not in {item['url'] for item in LIBRARY['items']}]
+    cited = {item_id for rows in LIBRARY['chapters'].values() for item_id, _, _ in rows}
+    problems += [f'library.json: {i} is not read after any chapter' for i in LIBRARY_ITEMS
+                 if i not in cited and not LIBRARY_ITEMS[i].get('archived')]
+    problems += [f'library.json: unknown item {i}' for i in sorted(cited - set(LIBRARY_ITEMS))]
+    problems += [f'library.json: unknown chapter {f}' for f in LIBRARY['chapters'] if f not in COURSE_FILES]
+    problems += [f'library.json: no further reading for {ch["file"]}' for ch in COURSE if not LIBRARY['chapters'].get(ch['file'])]
     claimed = f'{len(point_ids)} 个知识点'
     for name in ('index.html', 'map.html'):
         if claimed not in pages[name]:
@@ -563,10 +737,11 @@ def main():
             if ch['kind'] == 'scene' and ch.get('standalone'):
                 (args.standalone / ch['standalone']).write_text(build_standalone(ch), encoding='utf-8', newline='\n')
                 print(f'standalone {ch["standalone"]} -> {args.standalone}')
-    pages = {'index.html': build_index(), 'map.html': build_map(), 'rollout.html': build_rollout(),
-             'reader.html': build_reader()}
+    pages = {'index.html': build_index(), 'rollout.html': build_rollout(), 'reader.html': build_reader(),
+             'library.html': build_library()}
     for ch in COURSE:
         pages[ch['file']] = build_chapter(ch) if ch['kind'] == 'chapter' else build_scene(ch)
+    pages['map.html'] = build_map(pages)  # its stages carry section titles read from the built course pages
     for name, title, short in INFRA:
         pages[name] = build_infra(name, title, short)
     pages[COMPANION[0]] = build_companion()

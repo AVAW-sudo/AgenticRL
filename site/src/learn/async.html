@@ -186,5 +186,4 @@
 <details><summary>4. 一个 token 的 log q = −3.0，log p₀ = −1.5。TIS（U = 2）和 ICE-POP（[0.5, 2]）各给它多大权重？</summary><div><p>ρ = e<sup>1.5</sup> ≈ 4.48。TIS 截到 2；ICE-POP 超出区间，给 0。</p></div></details>
 <details><summary>5. 一个 dense 模型，训练后期 reward 突然坍塌，|log p − log q| 有尖峰。R3 能帮上忙吗？</summary><div><p>不能，R3 只处理 MoE 的专家选择差异。dense 模型的尖峰更可能来自精度、kernel 或采样参数（比如 top-p 没在训练端对齐）；先排查这些，再考虑 TIS 或 ICE-POP 压住离群 token。</p></div></details>
 </div>
-<p class="deeper">想读得更深：<a href="rl-infra-slime.html#s12">RL Infra 精读 §12–14</a>（异步、staleness、训推不一致）、<a href="llm-rl-slime.html#s11">LLM-RL 精读 §11、§14–18</a>（三个策略与各项修正的源码）、<a href="agentic-rl-slime.html#s6">Agentic RL 精读 §6、§10</a>；<a href="rollout.html#mismatch">九步图解第 7 步：训推差异</a>；路线图里的 <a href="map.html#staleness">Staleness</a>、<a href="map.html#mismatch">三个策略与训推不一致</a>、<a href="map.html#tis">TIS 与 ICE-POP</a>。</p>
 </section>

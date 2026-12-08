@@ -8,7 +8,7 @@
 
   <section class="h-map" id="course" aria-labelledby="course-title">
     <h2 id="course-title">课程地图：@@COUNT@@ 站，从策略梯度一路走到真实产品</h2>
-    <p class="sub">前八章各讲一个零件，每一章都假设你只读过它前面的章节。两个场景章把零件装起来，看它们在真实约束下怎样互相牵制；最后一章讲怎样读一项新工作：它改了哪一步，分数的提高说明了什么。点任意一站直接进入。</p>
+    <p class="sub">前八章各讲一个零件，每一章都假设你只读过它前面的章节；第 9 章讲怎样读一项新工作：它改了哪一步，分数的提高说明了什么。这九章是原理。最后两章是场景，把零件装进即梦和 CUA，看它们在真实约束下怎样互相牵制。点任意一站直接进入。</p>
     <figure class="metro" aria-label="课程线路图"><div class="mbox" id="cmetro"></div><div class="legend">@@LEGEND@@</div></figure>
     <ol class="h-parts">@@PARTS@@</ol>
   </section>
@@ -26,11 +26,13 @@
   </section>
 
   <section class="h-sec" aria-labelledby="ways-title">
-    <h2 id="ways-title">三种读法</h2>
+    <h2 id="ways-title">从哪里读起</h2>
+    <p class="sub">顶栏的四项对应四种用法：原理和场景是课程本身，路线图和资料库都按课程的章来组织。</p>
     <div class="h-ways">
-      <a class="h-way" href="@@FIRST@@"><b>从头读课程</b><span>第一次接触 agentic RL，或者想把零散的名词串起来。按顺序读，每章开头写着先修哪几章、读完应该能回答什么。</span><i>第 1 章：强化学习从零 →</i></a>
-      <a class="h-way" href="@@SCENE@@"><b>直接看场景</b><span>已经熟悉 PPO、GRPO，想知道放进具体产品时怎样选型、哪里会出问题。两个场景都配有完整的推演和面试问答。</span><i>即梦与 CUA →</i></a>
-      <a class="h-way" href="map.html"><b>按问题查</b><span>路线图把内容拆成 8 个阶段、48 个知识点，每一项写清是什么、为什么重要、先学什么；RL Infra 精读和调研原文保留源码细节与出处。</span><i>路线图 →</i></a>
+      <a class="h-way" href="@@FIRST@@"><b>原理：从头读</b><span>第一次接触 agentic RL，或者想把零散的名词串起来。第 1–9 章按顺序读，每章开头写着先修哪几章、读完应该能回答什么。</span><i>第 1 章：强化学习从零 →</i></a>
+      <a class="h-way" href="@@SCENE@@"><b>场景：看零件怎样装起来</b><span>已经熟悉 PPO、GRPO，想知道放进具体产品时怎样选型、哪里会出问题。第 10、11 章各有完整的推演和面试问答。</span><i>即梦与 CUA →</i></a>
+      <a class="h-way" href="map.html"><b>路线图：按知识点查</b><span>把 @@COUNT@@ 章拆成 @@POINTS@@ 个知识点，每一项写清是什么、为什么重要、先学什么，并链到课程里讲它的那一节。适合复习和查漏。</span><i>路线图 →</i></a>
+      <a class="h-way" href="library.html"><b>资料库：读完一章之后</b><span>九步图解、RL Infra 精读和调研原文，按章归位，每一份写明日期和对应的章。每章末尾的“延伸阅读”也来自这里。</span><i>资料库 →</i></a>
     </div>
   </section>
 
@@ -38,7 +40,7 @@
     <h2 id="updates-title">最近更新</h2>
     <p class="sub">每篇调研保留写作时的日期；新的判断写进新文，不改写旧文的记录。</p>
     <ol class="updates">
-      <li><time datetime="2026-12-08">2026-12-08</time><p>改成课程结构：从零讲起的九章正文，每章有动手小实验、暴论和自测；新增<a href="scene-dreamina.html">即梦</a>和 <a href="scene-cua.html">CUA</a> 两个场景章。早期的九章导读和调研原文移到“资料”。</p></li>
+      <li><time datetime="2026-12-08">2026-12-08</time><p>改成课程结构：九章原理和<a href="scene-dreamina.html">即梦</a>、<a href="scene-cua.html">CUA</a> 两个场景章，每章有动手小实验、暴论和自测，章末列出延伸阅读。顶栏改为原理、场景、路线图、资料库：<a href="map.html">路线图</a>按章重建并补上场景的知识点；精读、图解和调研原文按章收进<a href="library.html">资料库</a>，早期的九章导读存档。</p></li>
       <li><time datetime="2026-11-19">2026-11-19</time><p>新增<a href="rollout.html">九步图解</a>：沿着一条示意轨迹算到 GRPO 损失，经过 loss mask、组内 advantage、训推差异和 PPO clip，每一格都能点开看算式。</p></li>
       <li><time datetime="2026-11-18">2026-11-18</time><p>全站换成统一的阅读样式，新增首页、<a href="map.html">路线图</a>和深色模式。</p></li>
       <li><time datetime="2026-11-12">2026-11-12</time><p><a href="llm-rl-slime.html">RL Infra 精读</a>五篇：训推一致、流水线、agentic 差分、环境与沙箱、nano-videogym 设计；另有一篇<a href="infra-roadmap.html">基础设施技术路线</a>的阅读整理，附九个未决问题。</p></li>

@@ -132,7 +132,7 @@
 <p class="lede">开源框架很多：slime、verl、OpenRLHF、AReaL、ROLL、rLLM……选之前先知道它们共享什么、差在哪里。</p>
 <p>底座正在收敛：Megatron-LM 或 FSDP 做训练，vLLM 或 SGLang 做推理，Ray 编排。各家真正自研的，是上面那层编排：怎么接 agent、怎么调度异步、怎么同步权重、怎么恢复。所以比较框架时，与其比“支持哪些算法”（算法大多是几十行 loss 的差别），不如比三件更难的事：<strong>记录</strong>（能不能逐 token 保存采样时的 token、log q、版本号，TITO 有没有做对）、<strong>重算</strong>（训练端重算概率时，条件是否和采样时一致）、<strong>恢复</strong>（崩溃、抢占之后，未完成的轨迹和沙箱能不能接上）。</p>
 <blockquote class="take why"><p>RL 框架的核心竞争力不是算法列表，是“保证训练器看到的就是当时发生的”。</p><cite>算法层的创新最终都落在 loss 的几行代码里，换框架很容易移植；而记录、重算、恢复这三件事渗透在框架的每一层，出错时不报错，只会让训练莫名其妙地不稳定。第 3 章的 TITO、本章的 Sample 字段、第 6 章的版本号，都是同一个保证的不同侧面。</cite></blockquote>
-<p class="src">八个框架的逐项对比见<a href="reader.html#doc-frameworks">原文：训练框架对比</a>，导读版见<a href="reader.html#chapter-frameworks">导读：训练框架与代码</a>。</p>
+<p class="src">八个框架的逐项对比见<a href="reader.html#doc-frameworks">原文：训练框架对比</a>。</p>
 </section>
 
 <section class="part" id="sys-recap">
@@ -152,5 +152,4 @@
 <details><summary>4. 一个 agent 任务，每轮生成要 10 分钟，其中最后 6 分钟只有 5% 的轨迹在跑。训练要 3 分钟。你会选哪种布局？</summary><div><p>分离加异步（或者至少 partial rollout）。同步时每轮有 6 分钟几乎空转；异步让新轨迹填进空出来的位置，生成池保持忙碌，训练池每凑够一批就训。代价是要控制样本的陈旧度（第 6 章）。</p></div></details>
 <details><summary>5. 用了 FP8 rollout 后，训练日志里 |log p − log q| 的均值从 0.002 升到 0.02，偶尔有尖峰。该怎么想？</summary><div><p>FP8 量化让生成分布和训练分布的差异变大了，尖峰说明有少数 token 差得很多。这是第 6 章修正手段（TIS、ICE-POP，MoE 还要看 R3）该上场的信号；先确认尖峰集中在哪些 token、是否和 MoE 路由有关。</p></div></details>
 </div>
-<p class="deeper">想读得更深：<a href="rl-infra-slime.html#s1">RL Infra 精读</a>（§1–§10 是两个引擎和六块积木，§11–§18 是八个共性问题）、<a href="infra-roadmap.html">基础设施路线</a>；路线图里的 <a href="map.html#planes">一轮 RL 与四个平面</a>、<a href="map.html#engines">训练引擎与推理引擎</a>、<a href="map.html#placement">训推布局</a>。</p>
 </section>

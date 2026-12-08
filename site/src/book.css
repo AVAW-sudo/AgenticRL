@@ -108,7 +108,7 @@ pre code{background:none;border:0;padding:0;font-size:inherit;overflow-wrap:norm
 
 /* ---------- 正文 ---------- */
 article{max-width:820px;width:100%;margin-inline:auto;padding-block:24px 96px;counter-reset:fig}
-@media(min-width:1200px){article{max-width:1000px;margin-inline:0}#doc .part>*{max-width:var(--measure);margin-left:auto;margin-right:auto}#doc .part>:is(.fig,.tw,.grid2,.grid3,.code,.next,.pager,.pipe){max-width:none}#doc>.pager{max-width:none}}
+@media(min-width:1200px){article{max-width:1000px;margin-inline:0}#doc .part>*{max-width:var(--measure);margin-left:auto;margin-right:auto}#doc .part>:is(.fig,.tw,.grid2,.grid3,.code,.next,.pager,.pipe){max-width:none}#doc>.pager,#doc>.further{max-width:none}}
 .kick{font:600 13px/1.5 var(--sans);letter-spacing:.04em;color:var(--ink2);margin:0 0 8px;display:flex;align-items:center;gap:10px}
 .kick::before{content:"";width:26px;height:6px;border-radius:3px;background:var(--lc)}
 .next{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:44px;padding:14px 18px;border:1px solid var(--line);border-left:5px solid var(--lc);border-radius:10px;text-decoration:none;color:var(--ink);font-size:15px;line-height:1.6}
@@ -280,8 +280,20 @@ summary{cursor:pointer;font-weight:700;padding:8px 0;min-height:40px;color:var(-
 .pager .nx{text-align:right}
 .pager .nx b{justify-content:flex-end}
 .pager .solo{grid-column:1/-1}
-.deeper{font-size:15px;color:var(--ink2);border-top:1px solid var(--line);margin-top:28px;padding-top:14px}
-.deeper a{margin-right:4px}
+/* 延伸阅读：由 build.py 从 library.json 生成，放在每一章最后、翻页之前；资料库的“按章找”是同一份清单。 */
+.further{margin:48px 0 0;padding:18px 20px 16px;border:1px solid var(--line);border-radius:var(--r-panel);background:var(--paper)}
+.further .fh{margin:0;font-size:17px;font-weight:700;color:var(--ink)}
+.further .fs{margin:4px 0 10px;font-size:14px;color:var(--ink2);line-height:1.75}
+.further .fl{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.further .fl a{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1px 10px;padding:9px 6px;border-bottom:1px solid var(--line);text-decoration:none;color:var(--ink)}
+.further .fl a:hover{background:var(--soft)}
+.further .ty{grid-row:span 2;align-self:start;margin-top:2px;min-width:5.6em;text-align:center;font-size:11.5px;white-space:nowrap;color:var(--ink2);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
+.further .fl b{font-size:15px;font-weight:650}
+.further .fl small{font-size:13.5px;color:var(--ink2);line-height:1.6}
+.further .fh2{margin:14px 0 6px;font-size:13px;color:var(--ink2)}
+.further .fp{display:flex;flex-wrap:wrap;gap:6px}
+.further .fp a{font-size:13px;padding:2px 10px;border:1px solid var(--line);border-radius:999px;text-decoration:none;color:var(--ink);background:var(--surface)}
+.further .fp a:hover{border-color:var(--ink)}
 
 .up{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);text-decoration:none;font:14px/1 var(--sans);padding:10px 14px;border-radius:999px;box-shadow:var(--shadow);z-index:40}
 @media(min-width:1200px){.up{display:none}}

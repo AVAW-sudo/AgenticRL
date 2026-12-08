@@ -104,7 +104,7 @@
     list.hidden = !hits.length;
     input.setAttribute('aria-expanded', String(hits.length > 0));
     select(hits.length ? 0 : -1);
-    status.textContent = !terms.length ? '可以搜知识点、导读章节、原文小节、精读的每一节。↑↓ 选择，Enter 打开，Esc 关闭。'
+    status.textContent = !terms.length ? '可以搜课程的每一节、路线图知识点、精读和原文的小节。↑↓ 选择，Enter 打开，Esc 关闭。'
       : hits.length ? (hits.length >= LIMIT ? `显示前 ${LIMIT} 条，加一个词可以缩小范围。` : `${hits.length} 条结果`)
       : '没有找到。换个说法，或者试试英文术语（例如 GRPO、staleness、loss mask）。';
   };

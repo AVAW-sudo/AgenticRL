@@ -220,5 +220,4 @@
 <details><summary>4. 40 轮的会话，每轮新增 1500 个观测 token，开头 3000 个 token。不复用前缀时，第 40 轮这一个请求要 prefill 多少 token？</summary><div><p>如果把每轮模型的输出也算进历史（假设每轮输出 300 个 token），第 40 轮的输入是 3000 + 39 × (300 + 1500) = 73,200 个 token；复用前缀时只需要 prefill 新增的约 1500 个。四十轮累计下来，差距是一个数量级以上。</p></div></details>
 <details><summary>5. 一批轨迹里有 15% 因为沙箱启动慢而超时。把它们记 0 分，会让模型学到什么？</summary><div><p>学不到任何关于任务的东西，反而会引入噪声：被惩罚的是“恰好分到慢沙箱”的轨迹，它们的动作和失败无关。应该把这类样本标记为失败并从 loss 中剔除，同时去修沙箱。</p></div></details>
 </div>
-<p class="deeper">想读得更深：<a href="agentic-rl-slime.html#s1">Agentic RL 精读 §1–2</a>（形式化与尺度）、<a href="agentic-rl-slime.html#s3">§3 token 的来源与 loss mask</a>、<a href="agentic-rl-slime.html#s7">§7 预算与分支</a>、<a href="agentic-rl-slime.html#s9">§9 协议适配</a>；<a href="rollout.html#trajectory">九步图解</a>；路线图里的 <a href="map.html#policy-harness">Policy 与 Harness</a>、<a href="map.html#loss-mask">Action mask 与 logprob</a>、<a href="map.html#tito">Token 进、token 出</a>。</p>
 </section>

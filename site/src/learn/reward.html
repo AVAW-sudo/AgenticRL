@@ -39,7 +39,7 @@
 <div class="def"><span class="t">State 与 observation</span>
 <p><strong>State</strong>（状态）是决定接下来会发生什么的全部相关情况，包括草稿和后台已经存下的内容。<strong>Observation</strong>（观测）是实际交给模型的信息：可能只有截图，也可能加上操作历史或查询结果。这就是第 3 章说的 POMDP：环境有状态，模型只看到一部分。</p></div>
 <p>验证器通常能看到 state（它可以直接查数据库），模型只看到 observation。如果只给模型当前截图，它根本没有依据判断自己处在“已保存”还是“未保存”。假设它看见标题对了就结束任务：在第一个环境里失败，在第二个环境里成功。训练记录里，这两条轨迹的观测和动作完全相同，奖励却一个 0、一个 1。<strong>对模型来说，这个奖励差异就是纯噪声</strong>：它无法从自己看到的东西里学到“该做什么不同的事”。</p>
-<p>修法不是让验证器少看，而是让模型能看到它需要的东西：把操作历史放进上下文（“我点过保存”），或者给它一个查询后台的工具。导读里有这个例子的交互版：<a href="reader.html#vis-observation-title">Observation 与 state：截图相同，状态未必相同</a>。</p>
+<p>修法不是让验证器少看，而是让模型能看到它需要的东西：把操作历史放进上下文（“我点过保存”），或者给它一个查询后台的工具。早期导读（存档）里有这个例子的交互版：<a href="reader.html#vis-observation-title">Observation 与 state：截图相同，状态未必相同</a>。</p>
 <blockquote class="take"><p>审计者知道的东西，不等于模型知道的东西；奖励要基于后者能区分的差别，才教得会。</p><cite>验证器看 state 是对的，那是判断任务是否真的完成的唯一办法。问题出在 observation 不足以区分奖励不同的情况时：同样的输入、同样的动作，奖励时高时低，策略梯度只能把这种差异当随机性平均掉。这也给比较方法提了一个要求：两种 RL 方法比成功率之前，先确认它们给模型的信息和工具权限一样多，否则提高成功率的可能只是“看得更多”。</cite></blockquote>
 </section>
 
@@ -77,7 +77,7 @@
 <p>工程上的做法有几层：失败就剔除（slime 用 <code>Status.FAILED</code> 和 <code>remove_sample</code> 把整条样本从 loss 里拿掉）；区分失败类型（超时、崩溃、工具错误和“答错”用不同的状态）；任务入库前在原始镜像上多跑几次，结果不稳定的剔除；节点异常时重试到健康的节点，而不是让请求超时变成负样本。</p>
 <div class="def"><span class="t">Idempotency<small>幂等</small></span>
 <p>一个操作执行多次和执行一次的效果相同。“把标题设成周五评审”是幂等的；“发一条通知”不是，重试一次就多发一条。超时以后能不能直接重试，取决于这个操作是不是幂等的：没收到结果，不等于没有执行。</p></div>
-<p>这一点在 agent 任务里格外重要：工具调用超时了，harness 自动重试，可能让“发邮件”“扣库存”执行两次，环境状态和模型以为的不一样，后面的奖励也就不可信了。导读的 <a href="reader.html#core-idempotency">Idempotency</a> 一节有可以动手的例子。</p>
+<p>这一点在 agent 任务里格外重要：工具调用超时了，harness 自动重试，可能让“发邮件”“扣库存”执行两次，环境状态和模型以为的不一样，后面的奖励也就不可信了。早期导读（存档）的 <a href="reader.html#core-idempotency">Idempotency</a> 一节有可以动手的例子。</p>
 </section>
 
 <section class="part" id="rw-hack">
@@ -134,5 +134,4 @@
 <details><summary>4. 给每一轮“格式正确的工具调用”加 0.05 分，最多 40 轮，正确完成任务得 1 分。最坏情况下会怎样？</summary><div><p>40 轮格式正确的调用就有 2 分，超过完成任务的 1 分。最优策略变成“把预算用满、反复调工具”，完成任务反而次要。要么改成势函数形式，要么让过程分的总上限远小于结果分并监控两者的走势。</p></div></details>
 <details><summary>5. 两个 RL 方法在同一 benchmark 上比较，方法 B 给模型多开了一个“查询后台状态”的工具，成功率高 8 个点。能说 B 的训练方法更好吗？</summary><div><p>不能。B 的模型得到了更多信息，成功率的提高可能来自 observation 变多，而不是训练方法本身。要比较方法，双方的信息和工具权限必须一致。</p></div></details>
 </div>
-<p class="deeper">想读得更深：<a href="agentic-rl-slime.html#s5">Agentic RL 精读 §5</a>（奖励从哪里来）、<a href="env-sandbox-slime.html#s9">环境与沙箱精读 §9–11</a>（攻击、噪声、grader）、<a href="reader.html#chapter-vision">导读：从 observation 到 reward</a>；路线图里的 <a href="map.html#verifier">Verifier 与 reward</a>、<a href="map.html#noise">环境噪声与超时</a>、<a href="map.html#hacking">Reward hacking</a>。</p>
 </section>

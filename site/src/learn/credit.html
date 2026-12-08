@@ -45,7 +45,7 @@
 <tr><td>缺必填字段</td><td>40%</td><td>20%</td></tr>
 <tr><td>混在一起（核对时 20% 齐全，直接保存时 80% 齐全）</td><td>50%</td><td>68%</td></tr>
 </tbody></table></div>
-<p class="src">设定数字，不是实验结果。例子来自<a href="reader.html#chapter-vision">导读：从 observation 到 reward</a>，那里可以拖动比例、切换后续策略。</p>
+<p class="src">设定数字，不是实验结果。例子来自<a href="reader.html#chapter-vision">早期导读（存档）：从 observation 到 reward</a>，那里可以拖动比例、切换后续策略。</p>
 <p>每一种起点下都是核对更好，混在一起却是直接保存更好。这是统计学里的辛普森悖论，在信用分配里它的含义很直接：<strong>advantage 衡量的是“比 baseline 好多少”，先要固定比较条件，这个数才有意义。</strong>给某一步写入一个分数只完成了训练接口，这个分数有没有比较对对象，需要另外检查。</p>
 </section>
 
@@ -101,5 +101,4 @@
 <details><summary>4. 加了一个过程奖励模型后，训练曲线上过程分稳定上涨，最终成功率先涨后跌。你会怎么想？</summary><div><p>策略在优化过程分本身，而过程分和任务完成之间出现了偏离：过程奖励模型有盲区，或者被策略找到了取巧方式。降低过程分的权重、加大结果分的比重，并抽查高过程分、低结果分的轨迹，看模型在做什么。</p></div></details>
 <details><summary>5. 为什么说 critic 方法“把比较条件交给了网络”？</summary><div><p>critic 估计的 V(s) 就是 baseline：它决定了一个动作和“什么平均水平”比。网络根据它看到的输入学这个值，学得好时条件很精确；学错了（比如没能区分观测相同的不同状态，或者冷启动时还不准），advantage 就带上了偏差，而且这种偏差不容易从训练曲线上看出来。</p></div></details>
 </div>
-<p class="deeper">想读得更深：<a href="agentic-rl-slime.html#s4">Agentic RL 精读 §4</a>（粒度与信用分配）、<a href="rl-infra-slime.html#s16">RL Infra 精读 §16</a>、<a href="reader.html#chapter-vision">导读：从 observation 到 reward</a>、<a href="reader.html#chapter-directions">导读：Credit 候选与首实验</a>；路线图里的 <a href="map.html#credit">Credit assignment</a>、<a href="map.html#observation">Observation 与 state</a>。</p>
 </section>

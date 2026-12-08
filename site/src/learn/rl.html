@@ -224,5 +224,4 @@
 <details><summary>4. 为什么不直接用整条回答的重要性权重 Π ρ<sub>t</sub> 来修正旧样本？</summary><div><p>连乘的方差随长度指数增长：哪怕每个 token 只差一点，几千个 token 乘下来，少数样本的权重会大到主导整个 batch。所以实践中只用 token 级比值，接受“不修正前缀分布”带来的偏差。</p></div></details>
 <details><summary>5. 配置里写了 eps_clip = 0.2，但日志里 clipfrac 一直是 0。哪里可能出了问题？</summary><div><p>多半不是问题：如果每个 rollout 只做一次优化器更新，并且分母用的是训练端重算的旧概率，r 恒等于 1，clip 本来就不会触发。想让 clip 起作用，需要同一批数据做多个 minibatch 更新，或者用推理引擎的概率作分母。</p></div></details>
 </div>
-<p class="deeper">想读得更深：<a href="llm-rl-slime.html#s3">LLM-RL 精读 §3 策略梯度</a>（含 softmax score 的交互实验）、<a href="llm-rl-slime.html#s5">§5 GAE 与 slime 的分块实现</a>、<a href="llm-rl-slime.html#s7">§7 PPO-clip 与 KL 估计器</a>；路线图里的 <a href="map.html#pg">策略梯度定理</a>、<a href="map.html#ppo">PPO：clip 与 KL</a>。</p>
 </section>

@@ -21,7 +21,7 @@ def read(path):
 
 
 COURSE = [entry for part in json.loads(read(SRC / 'course.json'))['parts'] for entry in part['chapters']]
-PAGES = {'index.html', 'map.html', 'rollout.html', 'reader.html', 'llm-rl-slime.html', 'rl-infra-slime.html',
+PAGES = {'index.html', 'map.html', 'library.html', 'rollout.html', 'reader.html', 'llm-rl-slime.html', 'rl-infra-slime.html',
          'agentic-rl-slime.html', 'env-sandbox-slime.html', 'nano-videogym.html', 'infra-roadmap.html'}
 PAGES |= {entry['file'] for entry in COURSE}
 
