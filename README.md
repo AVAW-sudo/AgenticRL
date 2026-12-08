@@ -1,6 +1,6 @@
-# AgenticRL
+# Great RL
 
-多模态 agent 的 RL：算法、infra 和环境。具体方向还在定，定下来以后更新这里和飞书的 AgenticRL OnePage。
+多模态 agent 的 RL：算法、infra 和环境。项目名是 Great RL（原名 AgenticRL）；仓库目录、集群路径、文件名和飞书页面里的 AgenticRL 暂时保持原样。具体方向还在定，定下来以后更新这里和飞书的 AgenticRL OnePage。
 
 这个仓库先把 AutoCredit 磨合出来的工作方式搬了过来，分工如下：
 
