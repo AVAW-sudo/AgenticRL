@@ -157,7 +157,7 @@ def nav(active):
     first_scene = next((ch['file'] for ch in COURSE if ch['kind'] == 'scene'), 'index.html')
     return (
         '<header class="site-nav" id="site-nav"><div class="site-nav-bar">'
-        '<a class="nav-brand" href="index.html">Agentic RL 读本</a>'
+        '<a class="nav-brand" href="index.html">Great RL</a>'
         '<nav class="site-nav-inner" id="site-nav-links" aria-label="站点导航">'
         f'<a class="nav-link" href="index.html"{current("index")}>首页</a>'
         f'<div class="nav-item"><a class="nav-link" href="{first}"{course_active}>课程{CARET}</a>'
@@ -217,11 +217,11 @@ def build_index():
     body = (read(SRC / 'index.html').replace('@@FIRST@@', first).replace('@@SCENE@@', scene)
             .replace('@@COUNT@@', str(len(COURSE))).replace('@@LEGEND@@', legend).replace('@@PARTS@@', ''.join(cards)))
     data = f'const STATIONS = {json.dumps(stations, ensure_ascii=False)};\nconst INTER = {json.dumps(inter)};\n'
-    return ('<title>Agentic RL 读本</title>\n'
+    return ('<title>Great RL</title>\n'
             '<meta name="claude:viewport-fit-sides" content="cover">\n'
-            '<meta name="description" content="Agentic RL 的课程式读本：从策略梯度讲到环境、训练系统、奖励与信用分配，'
+            '<meta name="description" content="Great RL：从零读起的 Agentic RL 课程，从策略梯度讲到环境、训练系统、奖励与信用分配，'
             '再把零件装进即梦和 CUA 两个场景；附路线图、RL Infra 精读与调研原文。">\n'
-            '<meta name="claude:search" content="一本从零读起的 Agentic RL 课程读本：首页是一张课程线路图，十一章从强化学习基础、LLM 上的 RL、'
+            '<meta name="claude:search" content="Great RL，一本从零读起的 Agentic RL 课程读本：首页是一张课程线路图，十一章从强化学习基础、LLM 上的 RL、'
             'Agent 轨迹与环境、训练系统与异步，讲到奖励、信用分配和两个产品场景。每章有定义块、机制图、可操作的小实验、暴论和自测。类似图解教科书或交互学习笔记。">\n'
             f'{FONTS}\n{BOOK_FONTS}\n{styles("site.css", "book.css", "home.css")}\n{THEME_INIT}\n'
             f'{nav("index")}\n{body}\n'
@@ -297,7 +297,7 @@ def book_page(ch, header, body, scripts, description):
             f'<script>\n{{\n{read(SRC / "book-lib.js")}\n{scripts}\n{read(SRC / "book.js")}\n}}\n</script>\n'
             f'<script>{read(SRC / "site.js")}</script>')
     title = f'{ch["title"]}：{ch["sub"]}' if ch['kind'] == 'chapter' else ch['title']
-    return document(f'{title} · Agentic RL 读本', description, head, page)
+    return document(f'{title} · Great RL', description, head, page)
 
 
 def build_chapter(ch):
@@ -356,6 +356,11 @@ def build_standalone(ch):
 def build_reader():
     head = f'{FONTS}\n{styles("site.css")}\n{THEME_INIT}'
     text = survey.build(head=head, sitenav=nav('reader'), print_button='', inline_assets=False)
+    # Inside the site the reader is one of its parts; the offline reader keeps its own name.
+    brand = '<span>Agentic RL<small>研究读本 · 2026.11</small></span>'
+    if text.count(brand) != 1:
+        raise ValueError('Reader shell brand changed; update build_reader')
+    text = text.replace(brand, '<span>Great RL<small>交互导读 · 2026.11</small></span>')
     if text.count('</body>') != 1:
         raise ValueError('Reader shell must contain exactly one </body>')
     return text.replace('</body>', f'<script>{read(SRC / "site.js")}</script>\n</body>')
