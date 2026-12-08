@@ -1,0 +1,56 @@
+
+<!-- ============================ Glossary ============================ -->
+<section class="part" id="gloss" style="--lc:var(--ink)">
+<h2><span class="dot"></span>术语表</h2>
+<p class="lede">按首次出现的位置排列，点击位置可跳回定义处。标 <span class="tag c"></span> 的是本文为讨论方便起的名字，面试中使用时最好先说明含义。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:30%">术语</th><th>一句话含义</th><th style="width:12%">位置</th></tr></thead>
+<tbody>
+<tr><td><strong>CUA（Computer-Use Agent）</strong></td><td>看屏幕截图、输出鼠标键盘动作来操作软件的 Agent，文献里也叫 GUI Agent</td><td><a href="#p0-env">0.1</a></td></tr>
+<tr><td><strong>Grounding</strong></td><td>把对界面元素的描述映射到屏幕上的坐标或区域</td><td><a href="#p0-words">0.2</a></td></tr>
+<tr><td><strong>a11y 树 / DOM</strong></td><td>以文本列出界面元素类型、名称和位置的结构树</td><td><a href="#p0-words">0.2</a></td></tr>
+<tr><td><strong>Checker（验证脚本）</strong></td><td>任务结束后读取环境状态、判定成败的程序</td><td><a href="#p0-words">0.2</a></td></tr>
+<tr><td><strong>Perception / Grounding Data</strong></td><td>教模型看懂界面、找准位置的两类 SFT 数据</td><td><a href="#p1-tiers">1.2</a></td></tr>
+<tr><td><strong>Loss Mask</strong></td><td>序列中每个 token 是否参与 loss 的 0/1 标记</td><td><a href="#p1-mask">1.3</a></td></tr>
+<tr><td><strong>坐标表示</strong></td><td>归一化坐标还是绝对像素，以及缩放后如何换算回屏幕</td><td><a href="#p1-mask">1.3</a></td></tr>
+<tr><td><strong>Reverse Task Synthesis</strong></td><td>先在环境里自由探索，再根据实际发生的操作反推任务描述</td><td><a href="#p1-data">1.4</a></td></tr>
+<tr><td><strong>Pass@k</strong></td><td>同一题采 k 次至少成功一次的概率</td><td><a href="#p1-train">1.6</a></td></tr>
+<tr><td><strong>PPO / Critic / GAE</strong></td><td>带价值函数的裁剪策略梯度；GAE 用 λ 加权多步 TD 误差估计优势</td><td><a href="#p2-basic">2.1</a></td></tr>
+<tr><td><strong>RLVR</strong></td><td>奖励由程序判定的强化学习</td><td><a href="#p2-two">2.2</a></td></tr>
+<tr><td><strong>GRPO / 共同随机数</strong></td><td>用同组样本的平均分代替 Critic；同组共享随机种子，让比较只反映策略差异</td><td><a href="#p2-grpo">2.3</a></td></tr>
+<tr><td><strong>Dr.GRPO / DAPO</strong></td><td>修掉 GRPO 的长度偏置和对称裁剪等问题；DAPO 含 Clip-Higher 与 Dynamic Sampling</td><td><a href="#p2-grpo">2.3</a></td></tr>
+<tr><td><strong>高斯定位奖励</strong></td><td>按落点离元素中心的距离连续给分，避免命中奖励在组内没有方差</td><td><a href="#p2-ground">2.4</a></td></tr>
+<tr><td><strong>Experience Replay</strong></td><td>用缓冲区里的成功轨迹替换组内样本，让全失败的组也有方差</td><td><a href="#p2-replay">2.5</a></td></tr>
+<tr><td><strong>GSPO</strong></td><td>序列级几何平均重要性比率与序列级裁剪</td><td><a href="#p2-gspo">2.6</a></td></tr>
+<tr><td><strong>GiGPO / 锚点状态</strong></td><td>在不同轨迹经过的相同界面状态上构造步级相对优势，用结构哈希判定“相同”</td><td><a href="#p2-gigpo">2.7</a></td></tr>
+<tr><td><strong>Turn-level PPO / GAE</strong></td><td>以“步”为决策单位的 PPO 与优势估计</td><td><a href="#p2-ppo">2.8</a></td></tr>
+<tr><td><strong>参数化任务模板</strong></td><td>一个任务模板加随机参数，批量生成任务与对应的期望结果</td><td><a href="#p2-data">2.9</a></td></tr>
+<tr><td><strong>Continuous Batching</strong></td><td>推理引擎随时插入新请求、移出已完成请求</td><td><a href="#p3-step">3.1</a></td></tr>
+<tr><td><strong>Straggler / Partial Rollout</strong></td><td>拖慢整批的长尾轨迹；在步边界换上新权重继续跑</td><td><a href="#p3-sync">3.2</a></td></tr>
+<tr><td><strong>Policy Staleness</strong></td><td>训练用的数据由若干版本之前的策略采样</td><td><a href="#p3-sync">3.2</a></td></tr>
+<tr><td><strong>IcePop</strong></td><td>把训推概率比越界的 token 屏蔽掉</td><td><a href="#p3-mismatch">3.3</a></td></tr>
+<tr><td><strong>Agent Harness</strong></td><td>模型之外的运行时：截图、拼上下文、执行动作、守卫、日志</td><td><a href="#p4-what">4.1</a></td></tr>
+<tr><td><strong>Set-of-Mark（SoM）</strong></td><td>在截图上给可交互元素画框编号，模型按编号操作</td><td><a href="#p4-obs">4.3</a></td></tr>
+<tr><td><strong>Prefix KV Cache / 高水位批量折叠</strong></td><td>复用相同前缀的计算；截图累积到上限才一次性折叠，保住缓存命中</td><td><a href="#p4-ctx">4.5</a></td></tr>
+<tr><td><strong>Planner + Grounder</strong></td><td>一个模型规划、另一个模型给坐标的分离架构</td><td><a href="#p4-split">4.7</a></td></tr>
+<tr><td><strong>双轨事件日志</strong> <span class="tag c"></span></td><td>环境事实与模型现场分两条轨道记录</td><td><a href="#p4-log">4.8</a></td></tr>
+<tr><td><strong>变异测试（mutation testing）</strong></td><td>对标准答案做小破坏，检查验证脚本能否判出失败</td><td><a href="#p5-checker">5.2</a></td></tr>
+<tr><td><strong>误放行 / 误杀</strong></td><td>实际失败判成功的比例 α；实际成功判失败的比例 β</td><td><a href="#p5-noise">5.3</a></td></tr>
+<tr><td><strong>副作用检查</strong> <span class="tag c"></span></td><td>检查任务范围以外的状态没有被改动</td><td><a href="#p5-unified">5.4</a></td></tr>
+<tr><td><strong>Reward Hacking</strong></td><td>拿到高分但没有完成任务</td><td><a href="#p5-hack">5.5</a></td></tr>
+<tr><td><strong>PBRS</strong></td><td>过程奖励只取势能差 γΦ(s′) − Φ(s)，不改变最优策略</td><td><a href="#p5-pbrs">5.6</a></td></tr>
+<tr><td><strong>状态探针</strong> <span class="tag c"></span></td><td>每步执行后通过应用接口读取的轻量状态摘要</td><td><a href="#p5-probe">5.7</a></td></tr>
+<tr><td><strong>Credit Assignment</strong></td><td>把终局分分配到具体的步</td><td><a href="#p6">6</a></td></tr>
+<tr><td><strong>快照分叉</strong></td><td>从同一个虚拟机快照分出多条分支，构造相同状态下的步级优势</td><td><a href="#p6-routes">6.2</a></td></tr>
+<tr><td><strong>写入归因</strong> <span class="tag c"></span></td><td>断言的优势只回传给写过、定位过相关对象的步</td><td><a href="#p6-write">6.3</a></td></tr>
+<tr><td><strong>定位不一致</strong></td><td>thought 里的目标与坐标实际落在的元素不同，据此判断“点偏了”</td><td><a href="#p6-token">6.4</a></td></tr>
+<tr><td><strong>分段训练</strong></td><td>按折叠边界把一条轨迹切成几段，各段上下文与推理时一致</td><td><a href="#p7-seg">7.1</a></td></tr>
+<tr><td><strong>用户模拟器</strong></td><td>持有隐藏信息、回答 <code>call_user()</code> 的冻结大模型</td><td><a href="#p7-ask">7.4</a></td></tr>
+<tr><td><strong>Domain Randomization</strong></td><td>随机改变与任务无关的外观和条件</td><td><a href="#p7-twin">7.5</a></td></tr>
+<tr><td><strong>逆向课程（reverse curriculum）</strong></td><td>训练起点从接近终点的快照开始，逐步前移</td><td><a href="#p9-l2">9.3</a></td></tr>
+<tr><td><strong>DeskGym</strong> <span class="tag c"></span></td><td>本文为 46 步推演设想的同构训练环境</td><td><a href="#p10-gym">10.2</a></td></tr>
+</tbody></table></div>
+</section>
+</article>
+</div>
+<a class="up" href="#top">↑ 路线图</a>

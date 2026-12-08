@@ -1,0 +1,156 @@
+
+<!-- ============================ 7 Harness-aware RL ============================ -->
+<section class="part" id="p7" style="--lc:#e6261f">
+<h2><span class="dot"></span>7. Harness-aware RL：折叠、子会话、Skill 和 Hook 怎么训</h2>
+<p class="lede">第 4 部分的 Harness 让一条轨迹不再是“首尾相连的一串 token”：中间会被折叠，会分出子会话，会动态加载 Skill，会被 Hook 拦截。教科书里的 RL 默认轨迹是一条干净的线性序列。这一部分逐个处理这四种偏离，最后给出一个两阶段的训练配方。</p>
+
+<h3 id="p7-seg">7.1 视觉折叠打断了序列：按折叠边界切段</h3>
+<p>设一条 7 轮轨迹在第 5 轮之前触发了高水位折叠：T1–T3 的三张高分图被压成三句文字摘要，模型基于<strong>折叠后的</strong>上下文 s<sub>5</sub><sup>folded</sup> 生成了 a<sub>5</sub>。如果按常规框架把 T1–T7 拼成一条<strong>未折叠</strong>的完整序列送进 Trainer：</p>
+<ul>
+<li>推理时模型看到的是摘要；训练时模型看到的是原图。</li>
+<li>两者的条件分布不同，即使权重和算子完全一致，比率 π<sub>train</sub>(a<sub>5</sub> | s<sub>5</sub><sup>unfolded</sup>) / π<sub>infer</sub>(a<sub>5</sub> | s<sub>5</sub><sup>folded</sup>) 也没有意义，梯度直接失真。</li>
+<li>这种错误不会报错，只会表现为“离线评估涨分，上线后在真实折叠上下文里表现变差”。</li>
+</ul>
+<p>解法是读取双轨日志里的轨道 B（模型实际看到的上下文，4.8），在<strong>每一次上下文突变（折叠或强制截断）的边界切开</strong>，拆成多个独立的训练段（segment）。本文称之为分段策略梯度 <span class="tag c"></span>（segmented RL）：</p>
+<figure class="fig">
+<div class="fig-h">一条在 T5 之前折叠过的轨迹，切成两段进入 Trainer</div>
+<div style="font-size:14px;font-weight:700;margin:8px 0 2px">Segment A：与 T1–T4 推理时看到的上下文完全一致</div>
+<div class="strip"><span style="flex:2">冻结前缀</span><span class="l1">T1</span><span>图</span><span class="l1">T2</span><span>报错</span><span class="l1">T3</span><span>图</span><span class="l1">T4</span><span>图</span></div>
+<div style="font-size:14px;font-weight:700;margin:12px 0 2px">Segment B：与 T5–T7 推理时看到的上下文完全一致</div>
+<div class="strip"><span style="flex:2">冻结前缀</span><span class="la" style="flex:3">T1–T4 折叠摘要 + asset_id</span><span class="l1">T5</span><span>抽帧</span><span class="l1">T6</span><span>返回</span><span class="l1">T7</span></div>
+<div class="key"><span><i style="background:#0a5cff"></i>loss_mask = 1（本段新生成的 Assistant 轮）</span><span><i style="background:var(--grey-s)"></i>0（前缀与环境返回）</span><span><i style="background:#ffb400"></i>0（折叠摘要，已在 Segment A 计过梯度）</span></div>
+</figure>
+<ul>
+<li><strong>Segment B 里折叠后的 T1–T4 全部置 0</strong>，防止对同一批 token 重复计算梯度。</li>
+<li><strong>两段共享同一个轨迹级优势</strong> Â<sub>i</sub>（它们属于同一条轨迹）；如果叠加了第 6 部分的步级优势，则各轮挂各自的值。</li>
+<li><strong>归一化要跨段池化</strong>：计算 DAPO 的 token 级均值或 GSPO 的序列级几何平均比率 s<sub>i</sub>(θ) 时，必须把同一条轨迹所有段里 loss_mask = 1 的 token 放在一起计算，不能因为切了段就把一条轨迹当成两条独立样本，重复加权。</li>
+</ul>
+<p>这和 1.2 SFT 阶段“按折叠点切样本”是同一个想法，但 RL 阶段多了比率和归一化这两个约束，要求更严。</p>
+<blockquote class="take"><p>只要线上 Harness 做了上下文压缩，而 Trainer 还在用未折叠的完整记录做前向，算出来的就是错误的梯度。</p><cite>这类 Harness-Training Gap 不报错、不崩溃，只会让离线指标好看、线上效果变差，是长程多模态 Agent RL 里最难排查的一类问题。双轨日志和分段训练是同一件事的两面：前者记下真实现场，后者按真实现场计算。</cite></blockquote>
+
+<h3 id="p7-tree">7.2 子会话把轨迹变成一棵树</h3>
+<p>主 Agent 派生 Worker 后，一次任务是一棵“主控为根、Worker 为叶”的执行树。进入 Trainer 前先展平：根和每个叶子各自成为一条独立样本，每条只包含该角色当时真实看到的干净上下文，彼此不混拼（靠双轨日志里的 <code>session_id</code> 与 <code>parent_call_id</code> 拆分）。优势的计算用 6.4 的混合优势：Worker 用 α·A<sub>local</sub> + (1−α)·A<sub>global</sub>，主控按派发质量和验收兜底两类功过计算。</p>
+
+<figure class="fig" id="fig-tree">
+<div class="fig-h">一次任务是一棵树，进入 Trainer 前展平成四条独立样本</div>
+<p class="fig-s">样本之间不混拼：主控样本里只有 Worker 的简报，没有 Worker 的内部试错。</p>
+<div class="sx w720"><svg viewBox="0 0 860 236" role="img" aria-label="执行树展平为独立训练样本"><defs><marker id="trA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs><text x="10" y="18" font-size="12.5" font-weight="800" fill="var(--mute)">执行树</text><rect x="110" y="30" width="130" height="40" rx="8" fill="var(--ink)" stroke="var(--line)"/><text x="175" y="54.5" font-size="13" font-weight="700" fill="var(--bg)" text-anchor="middle">主控 Agent</text><path d="M175 70 L60 150" stroke="var(--mute)" stroke-width="1.5"/><rect x="10" y="150" width="100" height="40" rx="8" fill="var(--soft)" stroke="var(--line)"/><text x="60" y="174.5" font-size="13" font-weight="700" fill="var(--ink)" text-anchor="middle">Worker A</text><path d="M175 70 L170 150" stroke="var(--mute)" stroke-width="1.5"/><rect x="120" y="150" width="100" height="40" rx="8" fill="var(--soft)" stroke="var(--line)"/><text x="170" y="174.5" font-size="13" font-weight="700" fill="var(--ink)" text-anchor="middle">Worker B</text><path d="M175 70 L280 150" stroke="var(--mute)" stroke-width="1.5"/><rect x="230" y="150" width="100" height="40" rx="8" fill="var(--soft)" stroke="var(--line)"/><text x="280" y="174.5" font-size="13" font-weight="700" fill="var(--ink)" text-anchor="middle">Worker C</text><text x="178" y="116" font-size="11.5" fill="var(--mute)">派发 / 简报</text><path d="M346 120 H392" stroke="var(--ink2)" stroke-width="2" marker-end="url(#trA)"/><text x="369" y="110" font-size="12" fill="var(--ink2)" text-anchor="middle">展平</text><text x="410" y="18" font-size="12.5" font-weight="800" fill="var(--mute)">训练样本（各自只含当时真实看到的上下文）</text><text x="670" y="18" font-size="12.5" font-weight="800" fill="var(--mute)">优势</text><rect x="410" y="30" width="250" height="40" rx="7" fill="var(--soft)" stroke="var(--line)"/><rect x="410" y="30" width="6" height="40" rx="2" fill="var(--ink)"/><text x="424" y="55" font-size="12" fill="var(--ink)"><tspan font-weight="800">主控</tspan>｜需求 · 规划 · 派发 · 简报 · 验收</text><text x="670" y="55" font-size="12.5" fill="var(--ink)">派发质量 + 验收兜底</text><rect x="410" y="82" width="250" height="40" rx="7" fill="var(--soft)" stroke="var(--line)"/><rect x="410" y="82" width="6" height="40" rx="2" fill="#0a5cff"/><text x="424" y="107" font-size="12" fill="var(--ink)"><tspan font-weight="800">Worker A</tspan>｜Skill · 生图 · 自检 · 交付</text><text x="670" y="107" font-size="12.5" fill="var(--ink)">α·A<tspan dy="3" font-size="9">local</tspan><tspan dy="-3"> + (1 − α)·A</tspan><tspan dy="3" font-size="9">global</tspan></text><rect x="410" y="134" width="250" height="40" rx="7" fill="var(--soft)" stroke="var(--line)"/><rect x="410" y="134" width="6" height="40" rx="2" fill="#0a5cff"/><text x="424" y="159" font-size="12" fill="var(--ink)"><tspan font-weight="800">Worker B</tspan>｜Skill · 风控改写 · 自检 · 交付</text><text x="670" y="159" font-size="12.5" fill="var(--ink)">α·A<tspan dy="3" font-size="9">local</tspan><tspan dy="-3"> + (1 − α)·A</tspan><tspan dy="3" font-size="9">global</tspan></text><rect x="410" y="186" width="250" height="40" rx="7" fill="var(--soft)" stroke="var(--line)"/><rect x="410" y="186" width="6" height="40" rx="2" fill="#0a5cff"/><text x="424" y="211" font-size="12" fill="var(--ink)"><tspan font-weight="800">Worker C</tspan>｜Skill · 配乐 · 交付</text><text x="670" y="211" font-size="12.5" fill="var(--ink)">α·A<tspan dy="3" font-size="9">local</tspan><tspan dy="-3"> + (1 − α)·A</tspan><tspan dy="3" font-size="9">global</tspan></text></svg></div>
+</figure>
+<h3 id="p7-skill">7.3 Skill 路由：两种病态，三个处理</h3>
+<p>进入 RL 后，load_skill 成了一种元动作，模型要学会“什么时候加载、加载哪几个”。设计不当时会滑向两个极端：</p>
+<div class="grid2">
+<div class="card"><h5>Skill Hoarding（囤积）<span class="tag c"></span></h5><p>模型发现多加载几个 Skill 偶尔能蹭到好词，于是每道题开局先把 4 个 Skill 全部加载，上下文暴涨，指令互相冲突。</p></div>
+<div class="card"><h5>Skill Neglect（忽略）<span class="tag c"></span></h5><p>简单题不加载 Skill 也能拿高分，模型退化成从不调用 load_skill，遇到复杂的电影分镜任务只能凭感觉写 Prompt。</p></div>
+</div>
+<ol>
+<li><strong>把 Skill 的检查清单写进 Rubric，不给调用动作本身发分。</strong>绝不能写 <code>if called load_skill: reward += 0.2</code>，否则模型立刻学会无脑调用。正确做法是离线构造题目细则时，把对应 Skill 包里的 visual_checklist.json 吸纳进去，例如一道多镜头短片题的细则里显式包含“景别有远中近节奏变化”“无 180 度跳轴”“角色光影跨镜一致”。不加载分镜 Skill 的轨迹很难凑齐这些专业细节，加载并执行的轨迹在组内自然胜出。</li>
+<li><strong>把 token 和步数计入成本。</strong>load_skill 多占 1 轮，还会灌入 2,000–3,000 token。在 L3 的 C<sub>used</sub> 中纳入总推理 token 和交互步数：加载了用不上的 Skill（例如简单修图题加载电影分镜 Skill），画质没提升，成本却上去了，在组内比较中输给“直接做”的轨迹。</li>
+<li><strong>扰动 Tier 0 目录，偶尔隐藏 Skill。</strong>Rollout 时随机打乱 Tier 0 里 40 个 Skill 的顺序、对触发描述做同义改写，迫使模型靠语义匹配而不是位置记忆来路由；在约 10% 的训练步里随机隐藏某个非必需 Skill，训练模型在没有现成模板时的兜底能力。</li>
+</ol>
+<blockquote class="take"><p>在 RL 里只奖励结果和成本，永远不要奖励手段。</p><cite>load_skill、spawn_subagent、inpaint_image 都是手段。给任何一个手段发固定正分，优化器都会把它变成刷分目标；把手段对应的专业标准写进终局细则，再给它挂上 token 与积分账单，模型自己会算清什么时候该用。</cite></blockquote>
+
+<h3 id="p7-hook">7.4 被 Hook 拦截的轮次：SFT 和 RL 的 mask 相反</h3>
+<p>这是把 SFT 和 RL 串起来最常被问的一题。设一条纠错轨迹的 T2 是“Agent 传了不存在的 asset_id”或“触发重复重绘上限”，被 Pre-Hook 拦截：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:14%">阶段</th><th style="width:16%">T2 的 loss_mask</th><th>原因</th></tr></thead>
+<tbody>
+<tr><td><strong>SFT</strong></td><td><span class="neg">0</span></td><td>SFT 只有正向的最大似然更新。对 T2 算 loss，等于教模型去犯错。</td></tr>
+<tr><td><strong>RL</strong></td><td><span class="pos">1</span></td><td>RL 同时有正负梯度。违规导致多耗步数甚至任务失败，T2 拿到负优势，模型踩红线的概率被<strong>主动压低</strong>；如果 T3 读懂了报错并迅速换策略救回成片，T3 拿正优势。模型同时学会“尽量别犯错”和“被拦截后怎么自愈”。</td></tr>
+</tbody></table></div>
+<p>注意区分 1.2 里的另一类轮次：<strong>环境随机故障</strong>（下游服务 502、生图偶然崩坏）在 SFT 和 RL 里都保持 1，因为那一轮的动作本身是正确的；被扣分的应该是“错误的决策”，而不是“运气不好”。</p>
+
+<h3 id="p7-twin">7.5 RL 环境必须与线上 Harness 同构</h3>
+<div class="def"><span class="t">Harness-Training Gap<small>脚手架训推不一致</small> <span class="tag c"></span></span><p>算法团队为了写 RL 方便，另起炉灶写一个简化的 Python 循环做 rollout（直接拼全量 Prompt、不走渐进式 Skill 加载、不做画布增量投影和视觉折叠），而线上跑的是工程团队的完整 Harness。两者一旦不一致，常见现象是离线 RL 涨十几个点，上线反而掉点。</p></div>
+<p>正确的做法是 RL 的 AgentLoop 直接引入线上同一份 Harness 核心包（本文称为 RL-Ready Harness Twin <span class="tag c"></span>）：相同的 Tier 0 目录、相同的画布增量投影器、相同的 Pre/Post-Hook（包括 4 帧视频拼图和重复重绘熔断阈值）、相同的高水位折叠逻辑。<strong>唯一允许替换的是底层外部依赖</strong>：</p>
+<ul>
+<li><strong>渲染后端</strong>：可以一键切换 Fast-Sim 集群（蒸馏或少步数的轻量 Seedream / Seedance、低分辨率预览，延迟 1–3 秒）和线上旗舰模型。</li>
+<li><strong>用户与画布模拟器</strong>：当模型调用 ask_user，或者需要演练“用户中途手删废稿、新传参考图”的外层循环时，由一个持有隐藏目标简报（hidden brief）的冻结 VLM 扮演用户，动态回写画布增量和回复。这样 RL 也能训练“什么时候该反问、什么时候直接做”。</li>
+</ul>
+
+<h3 id="p7-recipe">7.6 两阶段训练配方</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:14%">维度</th><th>Stage 1：快仿真，策略骨架（约 75% 步数）</th><th>Stage 2：高保真，视觉与审美（约 25% 步数）</th></tr></thead>
+<tbody>
+<tr><td><strong>目标</strong></td><td>Skill 路由、多会话拆解、避开 Pre-Hook 雷区、成本意识、折叠后不丢约束</td><td>视觉审片自愈、跨镜头人脸与服装一致、文字排版准确、高动态运镜</td></tr>
+<tr><td><strong>环境</strong></td><td>同构 Harness + 轻量快速渲染后端 + 冻结用户模拟器</td><td>同构 Harness + 线上旗舰 Seedream / Seedance + 关键帧快照分叉</td></tr>
+<tr><td><strong>算法</strong></td><td>DAPO（Clip-Higher + Dynamic Sampling）+ GSPO + 分段策略梯度；可加 Implicit PRM 作辅助稠密信号（5.8）</td><td>快照分叉的步级优势 + 血缘 DAG 分项回传 + 子会话混合优势 + IcePop 抑制漂移</td></tr>
+<tr><td><strong>奖励</strong></td><td>L1 硬门控 + 轻量细则裁判 + 较强的效率、token、Hook 违规惩罚</td><td>完整统一多模态裁判（Pointwise 细则 + 组内 Pairwise）+ 运动幅度门槛防 Motion Collapse</td></tr>
+<tr><td><strong>吞吐瓶颈</strong></td><td>工具延迟 1–3 秒，配合异步 Partial Rollout 快速拉起决策骨架</td><td>工具耗时 15–40 秒，靠分叉共享前序资产、流式异步打分和分布式缓存控制成本</td></tr>
+</tbody></table></div>
+<blockquote class="take why"><p>两阶段的分界线不是“先易后难”，而是“这项能力需不需要真实像素才能学”。</p><cite>路由、拆解、成本、守规矩，这些决策在低分辨率预览上就能学会，没必要为它们付旗舰渲染的钱；人脸一致、审片自愈、运镜审美，只有真实画质才有信号。把 75% 的步数放在便宜的环境里，是在用渲染预算换 batch 规模——第 8 部分会看到，batch 规模直接决定 GRPO 族能不能赢。</cite></blockquote>
+</section>
+
+<!-- ============================ 8 Route choice ============================ -->
+<section class="part" id="p8" style="--lc:#ffb400">
+<h2><span class="dot"></span>8. 路线选择：GRPO 族还是 PPO</h2>
+<p class="lede">前面几部分把零件都摆出来了。这一部分回答一个选型问题：在异步 Infra 的约束下，即梦应该走 “GRPO 族 + 统一奖励 + 显式信用分配”，还是 “Turn-level PPO / VAPO + 统一奖励”？结论先行：当前和中期选前者；只有在极长、极贵、batch 被锁死得很小的场景，才切到后者。</p>
+
+<h3 id="p8-frame">8.1 先纠正一个前提：Gym 和算法是正交的</h3>
+<p>“GRPO + 信用分配”和“PPO + Gym”不是对立的两个选项。Gym（交互式沙盒，例如本文第 10 部分的 CanvasGym）是环境底座，两条路线都必须跑在同构 Gym 上。真正的分叉是：</p>
+<ul>
+<li><strong>Value-Free 路线</strong>：异步 Infra + 同构 Gym + GRPO 族（DAPO / GSPO）+ 统一奖励 + 显式信用分配（血缘 DAG + 快照分叉）。</li>
+<li><strong>Value-Based 路线</strong>：异步 Infra + 同构 Gym + Turn-level PPO / VAPO（带 Critic）+ 统一奖励。</li>
+</ul>
+
+<h3 id="p8-async">8.2 在异步 Infra 下逐项比较</h3>
+<p>在异步视角下，两条路线各自撞上一堵反直觉的墙：Value-Free 撞的是<strong>组同步屏障</strong>，Value-Based 撞的是<strong>Critic 的 off-policy 滞后和显存挤压</strong>。关键是谁的墙更好拆。</p>
+<h4>(1) 组同步屏障：GRPO 其实很“反异步”</h4>
+<p>很多人以为去掉 Critic 就天然适合异步，其实相反。GRPO 要等同一道题的 G 条轨迹都跑完才能算组内优势或做组内 Pairwise。同一组 7 条 30 秒跑完、第 8 条因连续修图加重试跑了 3 分钟，前 7 条就在 buffer 里等着变旧。如果信用分配还在每轮同步调用过程裁判，又多一道屏障。反观 PPO，基线来自 V<sub>φ</sub>(s<sub>k</sub>)，任何一条轨迹跑完就能算 GAE，天然适合流式。</p>
+<p>但这堵墙是纯工程调度问题，拆起来干净：<strong>动态组截断</strong>（3.2：G = 8，最快 6 条完成且触发软超时就发车，剩下的转 Partial Rollout 或丢弃）；<strong>终局后流式归因</strong>（统一细则打分和血缘回传都放在轨迹落盘之后，在异步流水线里并发完成，不阻塞 rollout）。</p>
+<h4>(2) 策略陈旧度：异步下 Critic 很难活</h4>
+<p>异步框架为了掩盖长尾，rollout 产出的轨迹天然带版本延迟（max staleness η = 1–3），开了 Partial Rollout 后一条轨迹甚至由多个版本拼接。Actor 可以靠 AReaL 的 decoupled objective 容忍一定陈旧度；但 Critic 拟合的是<strong>当前策略</strong>的期望回报 V<sup>π<sub>k</sub></sup>(s)，用 π<sub>k−2</sub>、π<sub>k−1</sub> 的旧回报直接回归会产生 off-policy 价值偏差，再叠加扩散模型的强随机性，很难训稳。强行上 V-trace 一类修正、或把 η 限制到 0–1，又会吃掉异步的吞吐红利。而且多模态 Critic 出问题时很难定位：是 Actor 漂了、Critic 滞后了，还是 Judge 被钻了空子。Value-Free 路线只需要处理策略一侧的不一致（GSPO + decoupled objective + IcePop，3.3）。</p>
+<h4>(3) GPU 预算：卡该给谁</h4>
+<p>Scale Labs 对 GRPO 与 PPO 的对比研究给出过一个交叉规律 <span class="tag u"></span>：小 batch 或 rollout 极贵时，Critic 压方差、省 rollout，PPO 的样本效率更高；随着 batch 增大，GRPO 的方差按 1/B 衰减，最终在总 GPU 小时上追平甚至反超；任务越长越复杂，追平所需的 batch 越大（单轮数学约 B ≈ 1,024，多轮 Agent 约 B ≈ 2,048）。放到即梦里：多模态 Critic 意味着 Trainer 侧多一份同规模、带视觉编码器的模型参数、梯度和优化器状态，直接挤占 rollout 池和裁判池的卡；省下 Critic，把卡给异步 SGLang rollout、快速渲染后端和流式裁判，再用 RadixAttention 粘性路由让同组 G 条轨迹共享初始画布的视觉 KV，有效 batch 更容易越过交叉点。</p>
+<h4>(4) 主观奖励的契合度</h4>
+<p>审美高度主观，Judge 对不同题目（电商排版和赛博短片）给出的绝对分天然有偏移。Critic 必须跨题回归绝对期望分，裁判只要对赛博风系统性多给 1 分、对极简风少给 1 分，Critic 就会把“题目风格偏差”当成“动作好坏”学进去（value bias）。GRPO 的组内样本共享同一张初始画布和同一份细则，组内归一化直接消掉跨题偏移；同一组的 G 条成片还可以并排做 Pairwise。对主观视觉审美，让 VLM 判断“A 和 B 哪个更自然”远比让它凭空打分可靠。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">维度</th><th>Value-Free：GRPO 族 + 显式信用分配</th><th>Value-Based：Turn-level PPO / VAPO</th><th style="width:16%">倾向</th></tr></thead>
+<tbody>
+<tr><td><strong>长尾流式吞吐</strong></td><td>原生有组屏障；动态组截断 + Partial Rollout 可拆</td><td>原生无组屏障，单条即走即训</td><td>工程优化后基本持平</td></tr>
+<tr><td><strong>高陈旧度下的稳定性</strong></td><td>强：GSPO + decoupled objective + IcePop</td><td>弱：混合版本轨迹易让多模态 Critic 价值滞后、发散</td><td>Value-Free</td></tr>
+<tr><td><strong>GPU 配比</strong></td><td>省掉 Critic，算力全给 rollout 和渲染</td><td>Trainer 侧两个大 VLM 驻留，挤压 rollout</td><td>Value-Free</td></tr>
+<tr><td><strong>主观细则与 Pairwise</strong></td><td>同组共享细则，天然支持组内 Pairwise</td><td>单轨迹回归绝对分，受跨题尺度偏移影响</td><td>Value-Free</td></tr>
+<tr><td><strong>信用分配上限</strong></td><td>血缘 DAG + 快照分叉覆盖 5–15 轮；20 轮以上分叉渐贵</td><td>Turn-level Critic + decoupled GAE + PBRS，在 20 轮以上、小 batch 下样本效率更高</td><td>中短链 Value-Free；超长小 batch Value-Based</td></tr>
+</tbody></table></div>
+<figure class="fig">
+<div class="fig-h">两条路线的适用区域（定性示意，边界不是实测值）</div>
+<div class="sx w560"><svg viewBox="0 0 760 300" role="img" aria-label="横轴为任务轮数，纵轴为可承受的有效 batch。大部分区域适合 GRPO 族，右下角长任务小 batch 区域适合 Turn-level VAPO">
+<g font-size="12.5" style="color:var(--ink)">
+<rect x="80" y="20" width="640" height="230" fill="var(--blue-s)"/>
+<path d="M440 250 C520 220, 600 200, 720 170 L720 250 Z" fill="var(--amber-s)" stroke="#ffb400" stroke-width="1.5"/>
+<line x1="80" y1="250" x2="720" y2="250" stroke="var(--ink)"/><line x1="80" y1="20" x2="80" y2="250" stroke="var(--ink)"/>
+<text x="400" y="282" text-anchor="middle" fill="var(--ink2)">单条任务的轮数 →（5 … 15 … 50）</text>
+<text x="30" y="135" text-anchor="middle" fill="var(--ink2)" transform="rotate(-90 30 135)">可承受的有效 batch →</text>
+<text x="250" y="200" text-anchor="middle" font-weight="800" fill="var(--blue)">GRPO 族 + 显式信用分配</text>
+<text x="250" y="220" text-anchor="middle" fill="var(--ink2)">组内相对比较、Pairwise、无 Critic</text>
+<text x="640" y="232" text-anchor="middle" font-weight="800" fill="var(--amber)">Turn-level VAPO</text>
+<circle cx="220" cy="80" r="9" fill="#0a5cff"/><text x="236" y="75" fill="var(--ink)" font-weight="700">即梦当前</text><text x="236" y="92" fill="var(--ink2)" font-size="12">5–15 轮，Stage 1 快仿真撑大 batch</text>
+<circle cx="660" cy="200" r="9" fill="none" stroke="#e6261f" stroke-width="2.5"/><text x="560" y="122" fill="var(--ink)" font-weight="700">20–50 轮导演级长片</text><text x="560" y="139" fill="var(--ink2)" font-size="12">全程旗舰渲染、batch 很小</text>
+<path d="M224 90 C 260 160, 480 140, 651 195" stroke="#e6261f" stroke-width="1.5" fill="none" stroke-dasharray="5 4"/>
+</g></svg></div>
+<figcaption>Scale Labs 报告的交叉点（多轮 Agent 约 B ≈ 2,048）和本文用的“B ≤ 256 才考虑切换”都只能当量级参考 <span class="tag u"></span>。图想表达的是方向：轮数越长、能开的 batch 越小，Critic 越值得。</figcaption>
+</figure>
+
+<h3 id="p8-chains">8.3 从产品特点一路推到选型：六条推导链</h3>
+<p>比起背“我选了 GRPO”，更有说服力的是把它推出来：<strong>业务特点 + Harness 设计 → 逼出的 RL 问题 → 两个候选 → 选择和理由</strong>。下面六条链覆盖了前面几部分的主要决定。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:4%">#</th><th style="width:22%">特点 + Harness 设计</th><th style="width:18%">逼出的问题</th><th style="width:22%">候选（前者被放弃）</th><th>选择与理由</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>50 轮长程、主观视觉创作、画布资产 DAG</td><td>宏观算法路线与跨模态信用分配</td><td>Turn-level PPO vs GRPO 族 + DAG 切片</td><td>后者。跨题绝对分会污染 Critic（value bias）；GRPO 原生支持组内 Pairwise；血缘 BFS 零成本消掉跨模态连坐。</td></tr>
+<tr><td>2</td><td>连续像素空间、昂贵视频渲染、画布 snapshot()</td><td>同一条链内的步级归因，又要省算力</td><td>原生 GiGPO（被动聚类）vs 快照分叉（Tree-GRPO）</td><td>后者。像素几乎不撞态，原生 GiGPO 退化；快照分叉造出精确锚点，同时复用前序资产省渲染。</td></tr>
+<tr><td>3</td><td>极端长尾渲染、异步集群、Partial Rollout</td><td>吞吐调度与训推不一致</td><td>整组等待 + token 级比率 vs 动态截断 + GSPO / IcePop</td><td>后者。不拆组屏障会拉爆陈旧度；多版本拼接叠加 FP8 / MoE 漂移，token 级比率易被个别异常 token 拉爆。</td></tr>
+<tr><td>4</td><td>视觉上下文爆炸、高水位折叠、双轨日志</td><td>非单调上下文上的梯度对齐</td><td>未折叠全量重放 vs 按折叠边界分段</td><td>后者。推理看摘要、训练喂原图，条件不同，比率无意义；折叠前缀置 0，跨段池化归一化。</td></tr>
+<tr><td>5</td><td>隔离子会话、渐进式 load_skill</td><td>子会话防连坐；元动作路由</td><td>全局广播 + 硬编码 Skill 奖励 vs 混合优势 + Skill 清单进 Rubric</td><td>后者。全局广播让好 Worker 替坏 Worker 挨罚；硬编码奖励必然导致 Hoarding。</td></tr>
+<tr><td>6</td><td>风控拦截、重复重绘高频，确定性 Pre/Post-Hook</td><td>违规轮的 mask；过程奖励防作弊</td><td>沿用 SFT mask + 大 VLM 自由过程分 vs RL 保持 mask = 1 + 结果主导 / 增量缓存 PBRS</td><td>后者。RL 需要负梯度压低踩红线的概率；大 VLM 每轮打分会被差分放大的噪声淹没，还会诱发“先画坏再修好”。</td></tr>
+</tbody></table></div>
+<blockquote class="take"><p>很多人觉得“50 轮这么长，没有 Critic 肯定做不了信用分配”，这是把纯文本线性轨迹的经验套到了画布上。</p><cite>纯文本轨迹是一维的，只能指望黑盒 Critic 去猜每一步值多少；即梦画布天然是 DAG 加原子细则，大部分跨模态因果本来就能靠 Harness 的记账用确定性图算法切开。能用 30 行 BFS 零成本切出来的因果，不值得花一份额外显存去养一个很难训稳的多模态 Critic 来猜。</cite></blockquote>
+
+<h3 id="p8-switch">8.4 什么时候切到 Value-Based，以及怎么切</h3>
+<p>切换条件：业务进入 20–50 轮的导演级长片编排，且必须全程直连昂贵的旗舰视频渲染，有效 batch 被锁死在很小的规模（量级上 B ≤ 256）<span class="tag u"></span>，无法靠大 batch 抹平 GRPO 的方差。这时不能用 vanilla PPO，必须做三项改造：</p>
+<ol>
+<li><strong>VAPO 的稳定化套件</strong>（2.7）：Value Pretraining 先预热 Critic；decoupled GAE（Critic 侧 λ = 1.0 学无偏回报，策略侧 λ 随长度自适应）；叠加 Clip-Higher 和 token 级 loss。</li>
+<li><strong>从 token 级升到轮级</strong>：决策步是一轮交互，Critic 只在每轮工具返回后的画布状态上预测价值，显著降低多模态长序列的价值估计方差。</li>
+<li><strong>Gym 提供低噪声的中间信号</strong>：只有当 Gym 能稳定给出低噪声的过程信号（分镜人物特征相似度、时间轴音画卡点误差，即 5.6–5.7 的槽位化 Φ）时，轮级 Critic 才容易学准。</li>
+</ol>
+<div class="ans"><div class="h">如果被问“你选哪条路线”，可以这样答</div><p>“Gym 是底座，两条路线都离不开它。针对即梦当前 5–15 轮的画布创作，我会以 <strong>异步 Infra + 同构 CanvasGym + GSPO / DAPO + 统一细则奖励 + 显式信用分配（血缘 DAG + 关键节点快照分叉）</strong> 为主力：创作是一题一表的主观任务，组内相对比较和 Pairwise 最能抵抗裁判漂移，也绕开了多模态 Critic 难收敛、显存翻倍的问题。GRPO 的算力短板用两招补：Stage 1 用快速渲染后端把 batch 撑大，Stage 2 用快照分叉复用前序资产。GRPO 在异步下的组屏障用动态组截断和终局后流式归因拆掉。等业务走到 20–50 轮长片、只能开很小的 batch 时，再用积累的轨迹做 Value Pretraining，切到 Turn-level VAPO。”</p></div>
+</section>

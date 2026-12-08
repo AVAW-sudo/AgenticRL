@@ -1,0 +1,120 @@
+
+<!-- ============================ 11 After launch ============================ -->
+<section class="part" id="p11" style="--lc:#00a05a">
+<h2><span class="dot"></span>11. 上线之后：评估、反馈与削薄 Harness</h2>
+<p class="lede">模型上线不是终点，而是数据飞轮的起点。这一部分讲三件事：评估体系怎么搭才能定位问题而不只是给一个总分；线上用户几乎不点赞踩，反馈从哪里来、流向哪里；以及随着模型变强，Harness 应该怎样逐步变薄。</p>
+
+<h3 id="p11-eval">11.1 评估：三层金字塔</h3>
+<p>评估不能只给一个总分，要做到三点：过程可归因（能链接回原始事件日志里的证据）、结果可量化、发版有回归门禁。</p>
+<figure class="fig" id="fig-pyramid">
+<div class="fig-h">三层评估：越往下越全、越快，越往上越贵、越可信</div>
+<div class="sx w640"><svg viewBox="0 0 860 252" role="img" aria-label="三层评估金字塔"><defs><marker id="pyA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs><polygon points="240,20 360,20 430,90 170,90" fill="#0a5cff"/><text x="300" y="56" font-size="14" font-weight="800" fill="#fff" text-anchor="middle">L3 人工盲测 · 发版门禁</text><text x="300" y="76" font-size="12" fill="#dbe6ff" text-anchor="middle">按大版本</text><polygon points="165,96 435,96 505,166 95,166" fill="#7aa7ff"/><text x="300" y="130" font-size="14" font-weight="800" fill="#06215c" text-anchor="middle">L2 Golden Eval Set + 自动裁判</text><text x="300" y="150" font-size="12" fill="#06215c" text-anchor="middle">按版本，500–1,000 道隔离题</text><polygon points="90,172 510,172 580,242 20,242" fill="var(--blue-s)"/><text x="300" y="204" font-size="14" font-weight="800" fill="var(--blue)" text-anchor="middle">L1 执行与过程健康度</text><text x="300" y="224" font-size="12" fill="var(--ink2)" text-anchor="middle">解析事件日志，全量，秒级出数</text><path d="M626 236 V30" stroke="var(--ink2)" stroke-width="2" marker-end="url(#pyA)" fill="none"/><path d="M626 30 V236" stroke="var(--ink2)" stroke-width="2" marker-end="url(#pyA)" fill="none"/><text x="642" y="40" font-size="13" font-weight="800" fill="var(--ink)">越往上</text><text x="642" y="60" font-size="12" fill="var(--ink2)">单次评估越贵、越慢</text><text x="642" y="78" font-size="12" fill="var(--ink2)">越接近真人的最终判断</text><text x="642" y="196" font-size="13" font-weight="800" fill="var(--ink)">越往下</text><text x="642" y="216" font-size="12" fill="var(--ink2)">覆盖全量、出数快</text><text x="642" y="234" font-size="12" fill="var(--ink2)">能直接定位到出错的轮次</text></svg></div>
+<figcaption><b>每一层都要能校准上一层</b>：L1 的异常（比如自愈率下降）告诉你 L2 该重点看哪类题；L3 的真人判断用来检查 L2 的自动裁判有没有漂移。只有 L2 一个总分的评估，既定位不了问题，也发现不了裁判本身被刷。</figcaption>
+</figure>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">层</th><th>看什么</th><th style="width:22%">数据来源与频率</th></tr></thead>
+<tbody>
+<tr><td><strong>L1 执行与过程健康度</strong></td><td>工具调用 JSON 与 Schema 合法率；路由准确率（该局部重绘时没误调文生图，该改静图时没误调视频模型）；asset_id 合法率和多图参考槽位的绑定正确率（grounding accuracy）；自愈率（遇到报错、超时、风控后 2 轮内恢复并产出有效资产的比例，同时监控是否退化成“只回文字敷衍”）；平均轮数、无效死循环率、单任务积分与 GPU 成本、端到端耗时 P50 / P95。</td><td>直接解析 Harness 的事件日志，全自动，秒级出数</td></tr>
+<tr><td><strong>L2 离线端到端结果</strong></td><td>固定的 Golden Eval Set（单图精修、批量组图、中英文排版海报、多帧视频、模糊需求澄清、极端风控边界等 500–1,000 道题，严格与训练和 RL 题库隔离）。复用 RL 的原子细则拆分项看板：指令遵循、跨镜头主体与风格一致、排版文字可读性（OCR 准确率）、视频物理连贯与运动幅度。另做<strong>证据化评测</strong>：让评估插件不只打分，还定位“是 T4 审片漏看了多指，还是 T5 写坏了运镜 Prompt”，汇总成每周的高频失败模式榜单，直接指导下周补哪类数据。</td><td>自动裁判，按版本跑</td></tr>
+<tr><td><strong>L3 人工盲测与发版门禁</strong></td><td>大版本上线前，由专业设计师或导演对新旧模型在同一批复杂题上的成片做双盲 GSB 对比，净胜率 = (G − B) / (G + S + B)，并用它校准自动裁判是否出现“离线涨分、真人觉得变差”的漂移。回归套件：后训练很容易出现“视频分镜能力上去了，单图海报排版和基础对话掉了”，门禁要求重点攻坚的方向显著提升，其他存量方向和通用多模态能力的跌幅都小于约 1%。</td><td>人工，按大版本</td></tr>
+</tbody></table></div>
+
+<h3 id="p11-signal">11.2 线上反馈：隐式信号比点赞踩多得多</h3>
+<p>线上主动点赞或踩的用户通常只占很小一部分，真正撑起数据飞轮的是画布上大量的隐式交互：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:30%">用户行为</th><th style="width:22%">信号</th><th>说明了什么</th></tr></thead>
+<tbody>
+<tr><td>导出下载、高清超分、分享、拖进下一步做图生视频</td><td><span class="pos">强正</span></td><td>端到端交付达标，视觉质量过了用户的心理门槛</td></tr>
+<tr><td>生成后 10 秒内直接删除画布节点</td><td><span class="neg">强负</span></td><td>严重偏离意图、审美崩坏或文字乱码</td></tr>
+<tr><td>连续 3 次同义改写 Prompt 重抽（retry churn）</td><td><span class="neg">强负</span>，同时是偏好对来源</td><td>模型没理解创作语言或路由选错；如果第 3 次用户满意并导出，就自然形成了（第 1 次，第 3 次）的偏好对</td></tr>
+<tr><td>生成后立刻框选做局部重绘或消除</td><td>高价值的视觉定位信号</td><td>用户免费标出了“画布哪一块画坏了”，框选区域直接暴露了 Agent 审片的盲区</td></tr>
+<tr><td>任务运行中途点击“停止”</td><td>过程或方向负反馈</td><td>规划跑偏、陷入循环，或者耗时超出了用户耐心</td></tr>
+</tbody></table></div>
+
+<h3 id="p11-route">11.3 四路分流：问题回到该修它的地方</h3>
+<p>离线管线定时扫描脱敏后的线上 trace，经聚类和轻量裁判初筛，按根因分到四个通道：</p>
+<div class="grid2">
+<div class="card"><h5>A → Harness 工程修复（天级）</h5><p>新型工具报错码没被捕获、画布状态同步延迟、折叠误删了用户刚上传的参考图——直接给 Harness 团队开工单改代码或配置。纯工程问题不占用模型训练周期。</p></div>
+<div class="card"><h5>B → 补 SFT 数据（周级）</h5><p>线上新出现的长尾玩法（某种突然流行的风格），以及用户手动局部重绘修好的真实案例，脱敏后由 Teacher 加人工抽检重构成带视觉诊断与纠错的轨迹，补进下一轮 SFT。</p></div>
+<div class="card"><h5>C → 扩 RL 题库与细则（周级）</h5><p>筛选线上 retry churn 高、且用当前模型离线摸底落在可学区间（2.8）的真实 Prompt 和初始画布，自动合成该题的细则，把线上踩过的坑写成 Pitfall，注入下一轮 RL 题库。</p></div>
+<div class="card"><h5>D → 校准统一裁判（双周级）</h5><p>专门抽查“裁判离线打高分，但线上用户秒删或狂重试”的脱钩样本。这类样本大多是新的 Reward Hacking 或审美盲区，人工复核后回灌给统一裁判微调，防止 RL 越训越偏（5.4 的 Policy ↔ RM 闭环）。</p></div>
+</div>
+
+<h3 id="p11-ab">11.4 A/B 实验：一次只改一层</h3>
+<p>和产品、Harness 团队一起做 A/B 时，最常见的坑是同时改了模型权重和 Harness（System Prompt、重试策略），指标涨了 5%，却说不清是谁的功劳。纪律是<strong>正交分层</strong>：模型迭代的实验组固定同一版 Harness，Harness 迭代的实验组固定同一版权重；各自验证为正之后，再合并做联合实验。同时看业务指标（导出转化率、次日留存、人均满意度）和成本指标（每次成功交付的 GPU 与积分消耗），在两者的帕累托前沿上做决定。</p>
+
+<h3 id="p11-bitter">11.5 Harness 从厚到薄</h3>
+<p>如果有人问：“既然 Harness 对 RL 影响这么大，是不是把规则都写进 Harness，让 RL 只学一小块？”答案是要看阶段：</p>
+<ul>
+<li><strong>冷启动期，Harness 要厚。</strong>基座还弱的时候，放任 50 轮自由发挥，Pass@8 是 0，整组 0 分，RL 拿不到梯度。这时要靠明确的 Skill SOP、严格的 Pre-Hook 熔断、结构化的状态投影，把初始成功率拉进大约 15%–50% 的可学区间。</li>
+<li><strong>模型变强后，Harness 要主动变薄。</strong>RL 训出了自主规划、审美止损和路由能力后，早期写死的硬约束（“必须先锁角色再出分镜”“重绘不超过 2 次”）反而会压低上限。后训练团队要和 Harness 团队一起，系统性地撤掉旧规则，放开自由度再做下一轮 RL，把工程补丁吸收进模型参数。</li>
+</ul>
+<figure class="fig" id="fig-thin">
+<div class="fig-h">Harness 从厚到薄：每撤掉一条规则，就放开一块自由度再做一轮 RL</div>
+<p class="fig-s">定性示意。横轴是时间，两条曲线没有统一刻度。</p>
+<div class="sx w640"><svg viewBox="0 0 860 248" role="img" aria-label="Harness 规则数量与模型能力随时间变化示意"><line x1="60" x2="830" y1="212" y2="212" stroke="var(--ink)" stroke-width="1.5"/><rect x="60" y="30" width="240" height="182" fill="var(--grey-s)" opacity=".6"/><path d="M60 52 H300 V102 H560 V150 H780 V176 H830" fill="none" stroke="#e6261f" stroke-width="3"/><path d="M60 196 C140 190,220 172,300 150 C320 140,330 128,350 124 C440 104,500 98,560 88 C580 80,596 70,620 66 C700 56,770 52,830 48" fill="none" stroke="#0a5cff" stroke-width="3"/><line x1="300" x2="300" y1="30" y2="212" stroke="#ffb400" stroke-width="2" stroke-dasharray="5 4"/><line x1="560" x2="560" y1="30" y2="212" stroke="#ffb400" stroke-width="2" stroke-dasharray="5 4"/><text x="306" y="178" font-size="12" fill="var(--ink)">撤掉“先锁角色再出分镜”</text><text x="306" y="195" font-size="11.5" fill="var(--mute)">放开后继续 RL</text><text x="566" y="168" font-size="12" fill="var(--ink)">撤掉“重绘不超过 2 次”</text><text x="566" y="185" font-size="11.5" fill="var(--mute)">放开后继续 RL</text><text x="70" y="236" font-size="12" fill="var(--ink2)">冷启动期：Harness 厚，把成功率拉进 15%–50%</text><text x="560" y="236" font-size="12" fill="var(--ink2)">成熟期：Harness 薄，上限交给模型</text><rect x="600" y="22" width="22" height="5" rx="2" fill="#e6261f"/><text x="628" y="28" font-size="12" fill="var(--ink2)">Harness 硬规则数量</text><rect x="600" y="40" width="22" height="5" rx="2" fill="#0a5cff"/><text x="628" y="46" font-size="12" fill="var(--ink2)">模型自主能力</text><text x="66" y="48" font-size="11.5" fill="var(--red)">“必须先锁角色”“重绘 ≤ 2 次”…</text></svg></div>
+</figure>
+<blockquote class="take"><p>Harness 工程师和 RL 工程师不是上下游关系，而是在共同设计同一个 MDP。</p><cite>Harness 决定 RL 能不能切开因果（DAG）、能不能低成本分叉（snapshot）、能不能保住吞吐（前缀缓存）、梯度算得对不对（双轨日志）；RL 决定 Harness 什么时候可以扔掉拐杖。只会调 loss、不懂改 Harness 的算法工程师，在这种系统里能发挥的空间很有限。好的后训练工作，最终是在不断把 Harness 里的 if-else 吃进模型权重。</cite></blockquote>
+
+<h3 id="p11-close">11.6 三十秒的总结</h3>
+<div class="ans"><div class="h">如果被问“做多模态长程 Agentic RL，你觉得最难的是什么”</div><p>“最难的不是某一个 RL 公式，而是算法、环境、Infra 三者的耦合。Infra 为了消灭长尾上了异步和 Partial Rollout，就制造了策略陈旧度和训推漂移，逼着算法用 GSPO 和 IcePop、逼着环境做可序列化的状态和双轨日志；算法面对 50 轮接近 0 的冷启动成功率和连续像素不撞态，单改 loss 无解，要靠环境做逆向快照课程、故障注入、血缘记账和快照分叉，再靠 Infra 的粘性路由把大 batch 吞吐打出来；奖励没有标准答案，就用一题一表的细则、组内 Pairwise 和视角隔离，过程信号只用势能差分或血缘回传。把这三者当成一个联合优化的整体来设计，即梦这类超长程创作 Agent 才能真正训起来。”</p></div>
+</section>
+
+<!-- ============================ Glossary ============================ -->
+<section class="part" id="gloss" style="--lc:#0b0d10">
+<h2><span class="dot"></span>术语表</h2>
+<p class="lede">按首次出现的位置排列，点击位置可跳回定义处。标 <span class="tag c"></span> 的是本文为讨论方便起的名字，面试中使用时最好先说明含义。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:30%">术语</th><th>一句话含义</th><th style="width:12%">位置</th></tr></thead>
+<tbody>
+<tr><td><strong>Exposure Bias</strong></td><td>SFT 只在“标准前缀”上学习，推理时一旦自己走偏就进入从没见过的状态</td><td><a href="#p1-role">1.1</a></td></tr>
+<tr><td><strong>Loss Mask</strong></td><td>序列中每个 token 是否参与 loss 的 0/1 标记</td><td><a href="#p1-mask">1.2</a></td></tr>
+<tr><td><strong>Observation Folding</strong></td><td>把早期的高分图等观测压缩成 asset_id + 摘要</td><td><a href="#p1-mask">1.2</a></td></tr>
+<tr><td><strong>Fault Injection</strong></td><td>在合成数据或训练环境中主动注入报错和坏图</td><td><a href="#p1-data">1.3</a></td></tr>
+<tr><td><strong>Entropy Collapse</strong></td><td>策略输出分布越来越尖、探索消失</td><td><a href="#p1-train">1.5</a></td></tr>
+<tr><td><strong>Pass@k</strong></td><td>同一题采 k 次至少成功一次的概率</td><td><a href="#p1-train">1.5</a></td></tr>
+<tr><td><strong>PPO / GAE</strong></td><td>带 Critic 的裁剪策略梯度；GAE 用 λ 加权多步 TD 误差估计优势</td><td><a href="#p2-basic">2.1</a></td></tr>
+<tr><td><strong>GRPO</strong></td><td>用同组 G 条样本的平均分代替 Critic 作基线</td><td><a href="#p2-grpo">2.2</a></td></tr>
+<tr><td><strong>Dr.GRPO / DAPO</strong></td><td>修掉 GRPO 的长度偏置、难度偏置和对称裁剪；DAPO 含 Clip-Higher 与 Dynamic Sampling</td><td><a href="#p2-dapo">2.4</a></td></tr>
+<tr><td><strong>GSPO</strong></td><td>序列级几何平均重要性比率与序列级裁剪</td><td><a href="#p2-gspo">2.5</a></td></tr>
+<tr><td><strong>GiGPO / anchor state</strong></td><td>在不同轨迹的相同中间状态上构造步级相对优势</td><td><a href="#p2-gigpo">2.6</a></td></tr>
+<tr><td><strong>Turn-level PPO / VAPO</strong></td><td>以“轮”为决策步的 PPO；VAPO 是字节 Seed 的 Critic 稳定化方案</td><td><a href="#p2-turnppo">2.7</a></td></tr>
+<tr><td><strong>Partial Rollout</strong></td><td>中断长尾轨迹、刷新权重后续跑</td><td><a href="#p3-async">3.2</a></td></tr>
+<tr><td><strong>动态组截断</strong> <span class="tag c"></span></td><td>每组发 8 条，最快 6 条到齐并超时就发车</td><td><a href="#p3-async">3.2</a></td></tr>
+<tr><td><strong>Policy Staleness</strong></td><td>训练用的数据由若干版本之前的策略采样</td><td><a href="#p3-mismatch">3.3</a></td></tr>
+<tr><td><strong>Train-Inference Mismatch</strong></td><td>训练侧与推理侧对同一 token 算出的概率不一致</td><td><a href="#p3-mismatch">3.3</a></td></tr>
+<tr><td><strong>IcePop</strong></td><td>把训推概率比越界的 token 屏蔽掉</td><td><a href="#p3-mismatch">3.3</a></td></tr>
+<tr><td><strong>RadixAttention / 粘性路由</strong></td><td>前缀树形式的 KV 缓存复用；把共享前缀的请求绑到同一节点</td><td><a href="#p3-tools">3.5</a></td></tr>
+<tr><td><strong>Agent Harness</strong></td><td>模型之外的一切：上下文引擎、工具运行时、资产注册表、事件日志</td><td><a href="#p4-what">4.1</a></td></tr>
+<tr><td><strong>The Bitter Lesson</strong></td><td>长期看，通用学习方法会超过手工规则</td><td><a href="#p4-bound">4.2</a></td></tr>
+<tr><td><strong>Progressive Disclosure</strong></td><td>Skill 分 Tier 0/1/2 按需加载</td><td><a href="#p4-skill">4.3</a></td></tr>
+<tr><td><strong>冻结前缀（Pinned Prefix）</strong> <span class="tag c"></span></td><td>System Prompt 与 Tier 0 整个会话字节级不变</td><td><a href="#p4-skill">4.3</a></td></tr>
+<tr><td><strong>画布增量（Canvas Delta）</strong> <span class="tag c"></span></td><td>每轮只注入画布相对上一轮的变化</td><td><a href="#p4-ctx">4.5</a></td></tr>
+<tr><td><strong>高水位迟滞折叠</strong> <span class="tag c"></span></td><td>只有越过水位线才批量折叠，平时只追加</td><td><a href="#p4-ctx">4.5</a></td></tr>
+<tr><td><strong>审美死锁（critique thrashing）</strong> <span class="tag c"></span></td><td>对同一资产反复局部重绘、越修越差</td><td><a href="#p4-loop">4.6</a></td></tr>
+<tr><td><strong>双轨事件日志</strong> <span class="tag c"></span></td><td>业务事实与模型执行现场分两条只追加的轨道记录</td><td><a href="#p4-log">4.8</a></td></tr>
+<tr><td><strong>Rubrics as Rewards</strong></td><td>每道题一份原子化评分细则</td><td><a href="#p5-rar">5.2</a></td></tr>
+<tr><td><strong>Unified Reward</strong></td><td>L1 硬门控 + L2 统一多模态裁判 + L3 成本整形</td><td><a href="#p5-unified">5.3</a></td></tr>
+<tr><td><strong>Reward Hacking</strong></td><td>拿到高分但没完成任务</td><td><a href="#p5-hack">5.4</a></td></tr>
+<tr><td><strong>Modality Isolation</strong> <span class="tag c"></span></td><td>评视觉质量时不给裁判看 Agent 自己写的文字</td><td><a href="#p5-hack">5.4</a></td></tr>
+<tr><td><strong>Motion Collapse</strong></td><td>视频退化成几乎不动的画面以规避崩坏</td><td><a href="#p5-hack">5.4</a></td></tr>
+<tr><td><strong>PBRS</strong></td><td>过程奖励只取势能差 γΦ(s′) − Φ(s)，不改变最优策略</td><td><a href="#p5-pbrs">5.5</a></td></tr>
+<tr><td><strong>槽位增量缓存</strong> <span class="tag c"></span></td><td>Φ 按交付物拆槽位，只重算变了的格子</td><td><a href="#p5-slot">5.7</a></td></tr>
+<tr><td><strong>Implicit PRM / PRIME</strong></td><td>用终局标签训练 β·log(π<sub>φ</sub>/π<sub>ref</sub>)，按 token 拆出过程奖励</td><td><a href="#p5-prm">5.8</a></td></tr>
+<tr><td><strong>Credit Assignment</strong></td><td>把终局分分配到具体的轮次</td><td><a href="#p6">6</a></td></tr>
+<tr><td><strong>Tree-GRPO / 快照分叉</strong></td><td>从同一画布快照分出多条分支，构造相同状态下的步级优势</td><td><a href="#p6-routes">6.2</a></td></tr>
+<tr><td><strong>Program Slicing</strong></td><td>沿数据依赖与控制依赖找出影响某个值的所有语句</td><td><a href="#p6-dag">6.3</a></td></tr>
+<tr><td><strong>可归责域 / 透传域</strong> <span class="tag c"></span></td><td>工具对某个质量维度是“能决定它”还是“只是传递它”</td><td><a href="#p6-dag">6.3</a></td></tr>
+<tr><td><strong>上下文观测弱边</strong> <span class="tag c"></span></td><td>看过但没作为入参传入的资产，以打折权重计入血缘</td><td><a href="#p6-dag">6.3</a></td></tr>
+<tr><td><strong>混合优势</strong></td><td>Worker 的优势 = α·局部 + (1−α)·全局</td><td><a href="#p6-sub">6.4</a></td></tr>
+<tr><td><strong>分段策略梯度（segmented RL）</strong> <span class="tag c"></span></td><td>按折叠边界把一条轨迹切成多段，各段上下文与推理时一致</td><td><a href="#p7-seg">7.1</a></td></tr>
+<tr><td><strong>Skill Hoarding / Neglect</strong> <span class="tag c"></span></td><td>无脑囤积 Skill / 从不加载 Skill</td><td><a href="#p7-skill">7.3</a></td></tr>
+<tr><td><strong>Harness-Training Gap / RL-Ready Twin</strong> <span class="tag c"></span></td><td>训练环境与线上 Harness 不一致 / 与线上同构的训练环境</td><td><a href="#p7-twin">7.5</a></td></tr>
+<tr><td><strong>Render Proxy</strong> <span class="tag c"></span></td><td>在快速渲染池与旗舰模型之间切流的代理</td><td><a href="#p9-map">9.1</a></td></tr>
+<tr><td><strong>Reverse Curriculum</strong></td><td>训练起点从接近终点的快照开始，逐步前移</td><td><a href="#p9-l2">9.3</a></td></tr>
+<tr><td><strong>CanvasGym</strong> <span class="tag c"></span></td><td>本文为 50 轮推演设想的同构训练环境</td><td><a href="#p10-gym">10.2</a></td></tr>
+</tbody></table></div>
+</section>
+</article>
+</div>
+<a class="up" href="#top">↑ 路线图</a>

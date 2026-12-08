@@ -1,0 +1,156 @@
+<header class="chead">
+<h1>训练系统：两个引擎和把它们绑在一起的胶水</h1>
+<p class="thesis">RL infra 的复杂性几乎都来自一个事实：生成和训练是两种完全不同的负载，却必须共享同一份不断变化的权重。训练引擎要放下每个参数约 18 字节的状态，推理引擎要放下随并发和长度增长的 KV cache；两者要么挤在同一批卡上轮流用，要么分在两批卡上、每轮同步一次权重。这一章用 slime 作为例子，把这套系统拆成四个平面和几个关键选择。</p>
+<div class="goals">
+<div><div class="gh">读完这一章，你应该能</div>
+<ul>
+<li>说出一轮 RL 的五站，以及控制、数据、状态、权重四个平面各管什么</li>
+<li>算出训练一个模型每张卡要放多少模型状态，知道 ZeRO、CPU Adam、模型并行各省了哪一块</li>
+<li>解释 prefill 和 decode 的瓶颈为什么不同，估算 KV cache 的显存</li>
+<li>比较共卡和分离两种布局在一轮里的时间线，说清异步的收益从哪里来</li>
+<li>说出 FP8 rollout 改变了什么、为什么它是训推差异的固定来源</li>
+</ul></div>
+<div class="pre"><div class="gh">先修</div><p><a href="learn-agent.html"><b>3</b>从生成到 Agent</a></p><p>知道 rollout、update 和 behavior log q 是什么（3.1、3.3）。不需要分布式训练的经验。</p></div>
+</div>
+</header>
+
+<section class="part" id="sys-planes">
+<h2><span class="dot"></span>5.1 一轮 RL 与四个平面</h2>
+<p class="lede">预训练和 SFT 是一条开环流水线：数据集进去，checkpoint 出来。RL 是闭环：策略产生数据，数据又改变策略。</p>
+<p>闭环的一轮（slime 里叫一个 <code>rollout_id</code>）按时间顺序经过五站：<strong>生成</strong>（推理引擎跑 rollout）、<strong>打分</strong>（验证程序或奖励模型给 reward）、<strong>组 batch</strong>（算组内 advantage、loss mask，按数据并行切分）、<strong>训练</strong>（训练引擎前向、反向、更新）、<strong>同步权重</strong>（把新权重送回推理引擎）。看待这条流水线上任何一个组件，都可以问它改的是哪个平面：</p>
+<figure class="fig" id="fig-planes">
+<div class="fig-h">一轮五站，四个平面</div>
+<p class="fig-s">上面一行是时间顺序；下面四行是四个平面，每个平面在 slime 里由不同的组件负责。</p>
+<div class="sx w720"><svg viewBox="0 0 880 300" role="img" aria-label="一轮 RL 的五站与四个平面">
+<defs><marker id="plA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<g font-size="14" font-weight="700" fill="var(--ink)" text-anchor="middle">
+<rect x="110" y="16" width="130" height="44" rx="10" fill="var(--paper)" stroke="var(--line-strong)"/><text x="175" y="43">① 生成</text>
+<rect x="260" y="16" width="130" height="44" rx="10" fill="var(--paper)" stroke="var(--line-strong)"/><text x="325" y="43">② 打分</text>
+<rect x="410" y="16" width="130" height="44" rx="10" fill="var(--paper)" stroke="var(--line-strong)"/><text x="475" y="43">③ 组 batch</text>
+<rect x="560" y="16" width="130" height="44" rx="10" fill="var(--paper)" stroke="var(--line-strong)"/><text x="625" y="43">④ 训练</text>
+<rect x="710" y="16" width="150" height="44" rx="10" fill="var(--paper)" stroke="var(--line-strong)"/><text x="785" y="43">⑤ 同步权重</text>
+</g>
+<g stroke="var(--ink2)" stroke-width="1.5"><path d="M240 38 H256" marker-end="url(#plA)"/><path d="M390 38 H406" marker-end="url(#plA)"/><path d="M540 38 H556" marker-end="url(#plA)"/><path d="M690 38 H706" marker-end="url(#plA)"/></g>
+<g font-size="12.5">
+<rect x="10" y="80" width="860" height="46" rx="8" fill="var(--violet-s)"/><text x="22" y="100" font-weight="700" fill="var(--violet)">控制面</text><text x="22" y="118" fill="var(--ink2)">定节拍</text><text x="110" y="108" fill="var(--ink)">主循环 generate → train → update_weights；Ray placement group 决定谁占哪些卡；何时暂停生成、何时同步</text>
+<rect x="10" y="134" width="860" height="46" rx="8" fill="var(--blue-s)"/><text x="22" y="154" font-weight="700" fill="var(--blue)">数据面</text><text x="22" y="172" fill="var(--ink2)">搬样本</text><text x="110" y="162" fill="var(--ink)">Sample 带着 token、loss mask、log q、reward、版本号，从生成函数不失真地到达训练器</text>
+<rect x="10" y="188" width="860" height="46" rx="8" fill="var(--amber-s)"/><text x="22" y="208" font-weight="700" fill="var(--amber)">状态面</text><text x="22" y="226" fill="var(--ink2)">存运行时</text><text x="110" y="216" fill="var(--ink)">KV cache、未完成的轨迹、沙箱：哪些值得保存和恢复，崩溃后从哪里接着跑</text>
+<rect x="10" y="242" width="860" height="46" rx="8" fill="var(--green-s)"/><text x="22" y="262" font-weight="700" fill="var(--green)">权重面</text><text x="22" y="280" fill="var(--ink2)">搬参数</text><text x="110" y="270" fill="var(--ink)">几百 GB 的参数在两套格式之间转换，换进推理引擎，尽量不打断主循环</text>
+</g>
+</svg></div>
+<figcaption><b>读法：</b>四个平面的划分来自 <a href="infra-roadmap.html">基础设施路线</a>，落到 slime 的具体类见 <a href="rl-infra-slime.html#s1">RL Infra 精读 §1</a>。后面每一节讲的选项，都可以先问一句“它改的是哪一面”：显存账本是状态面和权重面，共卡还是分离是控制面，第 6 章的训推一致是数据面。</figcaption>
+</figure>
+</section>
+
+<section class="part" id="sys-train">
+<h2><span class="dot"></span>5.2 训练引擎：每个参数 18 字节</h2>
+<p class="lede">训练一个模型要在 GPU 上放的东西，远不止权重。</p>
+<p>以最常见的混合精度 Adam 为例。每个参数要存：BF16 权重 2 字节（前向、反向用）、FP32 梯度 4 字节、FP32 的 master 权重 4 字节（更新在高精度上做，再转回 BF16）、Adam 的两份动量各 4 字节。加起来：</p>
+<div class="fm">M<sub>states</sub> = (2 + 4 + 4 + 8) × P = 18P 字节<span class="c">P 是参数个数。30B 参数的模型，光模型状态就是 540 GB，其中两份动量占 240 GB。这还没算激活、通信缓冲和 reference 模型。</span></div>
+<p>一张卡放不下，就要拆。拆法分两类。<strong>模型并行</strong>把一个模型切到多张卡上：<strong>TP</strong>（张量并行）切一层内部的矩阵，每层都要通信，必须放在同一台机器的高速互联里；<strong>PP</strong>（流水线并行）按层切成几段；<strong>EP</strong>（专家并行）把 MoE 的专家分到不同卡；<strong>CP</strong>（上下文并行）把一条长序列的 token 分开，省的是激活。<strong>数据并行（DP）</strong>让多个副本各处理不同的样本，本身什么都不省，除非配上 <strong>ZeRO</strong>：把优化器状态、梯度、参数依次分片到 D 个副本上。</p>
+<figure class="fig lab" id="fig-mem">
+<div class="fig-h">每张训练卡要放多少模型状态</div>
+<p class="fig-s">拖动参数，看每张卡上四类状态各占多少，和 80 GB 的线比一比。只算模型状态，不含激活、KV cache 和 reference 模型。MoE 要按总参数算。</p>
+<div class="rg"><span>模型总参数（B）</span><b id="mmPV">30</b><input type="range" id="mmP" min="1" max="700" step="1" value="30" aria-label="参数量"></div>
+<div class="rg"><span>模型并行分片数（TP × PP × EP 的等效值）</span><b id="mmMV">4</b><input type="range" id="mmM" min="0" max="6" step="1" value="2" aria-label="模型并行分片数"></div>
+<div class="rg"><span>数据并行副本数 D</span><b id="mmDV">2</b><input type="range" id="mmD" min="0" max="6" step="1" value="1" aria-label="数据并行副本数"></div>
+<div class="ctrl"><span class="lab">分片</span><button class="sg" type="button" data-zs="0" aria-pressed="false">不分片</button><button class="sg" type="button" data-zs="1" aria-pressed="true">ZeRO-1</button><button class="sg" type="button" data-zs="2" aria-pressed="false">ZeRO-2</button><button class="sg" type="button" data-zs="3" aria-pressed="false">ZeRO-3</button><button class="sg" type="button" id="mmCpu" aria-pressed="false">CPU Adam</button></div>
+<div class="sx w560"><svg id="mmSvg" viewBox="0 0 820 150" role="img" aria-label="每张卡上的模型状态构成"></svg></div>
+<div class="out" id="mmOut"></div>
+<figcaption><b>看什么：</b>默认设置（30B、4 路模型并行、2 路数据并行、ZeRO-1）每卡约 90 GB，差一点放不下。三个办法各省一块：加大模型并行，所有状态按比例变小，代价是更多通信；ZeRO 升级，分片更多状态，代价是更多 all-gather；CPU Adam 把 master 权重和动量搬到主机内存、在 CPU 上更新，用 PCIe 带宽换显存。slime 默认开 Megatron 的 distributed optimizer，效果接近 ZeRO-1。</figcaption>
+</figure>
+<p class="src">公式和 slime 参数见 <a href="rl-infra-slime.html#s2">RL Infra 精读 §2</a>，那里的计算器还能选不同的 ZeRO 组合。</p>
+</section>
+
+<section class="part" id="sys-infer">
+<h2><span class="dot"></span>5.3 推理引擎：prefill、decode 与 KV cache</h2>
+<p class="lede">rollout 用的推理引擎（SGLang、vLLM）和线上服务用的是同一套代码，但它的负载形状由训练决定：同一个 prompt 采 G 条，长度可以到几万 token。</p>
+<p>自回归生成分两个阶段。<strong>Prefill</strong> 一次处理整段输入，矩阵乘规模大，是计算密集的。<strong>Decode</strong> 每步只生成一个 token，却要把全部权重和已有的 KV cache 从显存里读一遍，是访存密集的。同一块 GPU，两个阶段的瓶颈完全不同，这是 PD 分离（prefill 和 decode 用不同的卡）、投机采样、FP8 KV 这些选项存在的原因。</p>
+<div class="def"><span class="t">KV cache</span>
+<p>注意力层为每个已处理的 token 存下的 key 和 value 向量。有了它，decode 每一步只需算新 token，不必重算前缀。它是推理引擎的“状态”：每个 token 的字节数 = 2（K 和 V）× 层数 × KV 头数 × head 维度 × 每元素字节数。</p></div>
+<p>算一个例子：64 层、8 个 KV 头、head 维度 128 的模型，BF16 下每个 token 约 2 × 64 × 8 × 128 × 2 = 256 KB。128 条并发、每条 8K token 的上下文，就要 128 × 8192 × 256 KB = 256 GB。线上服务的并发由流量决定，RL rollout 的并发和长度由训练需要决定，所以<strong>在 rollout 里，KV 容量经常比算力先成为瓶颈</strong>。改用 FP8 存 KV，这一项减半。</p>
+<p>还有两个后面会反复用到的机制。<strong>连续批处理</strong>：decode 每一步把所有在途请求打成一个 batch，一条完成立刻补一条新的；长尾请求会一直占着 KV 槽位。<strong>前缀缓存</strong>：GRPO 对同一 prompt 采 G 条，prompt 部分的 KV 只需算一次；多轮 agent 的历史也能复用，前提是同一会话落到同一个引擎（第 3 章的会话亲和路由）。</p>
+<p>和线上服务相比，RL 的推理引擎还要多一层能力：<strong>能被训练器指挥</strong>。中途暂停、腾出显存给训练用、接收新权重、把采样时的概率原样交回去。</p>
+</section>
+
+<section class="part" id="sys-glue">
+<h2><span class="dot"></span>5.4 胶水：Ray、Sample 与两套权重格式</h2>
+<p class="lede">Megatron 和 SGLang 各自都是完整的分布式系统。slime 的工作，是在它们之上搭一层编排。三样东西把它们粘在一起。</p>
+<p><strong>Ray 决定进程和 GPU 的归属。</strong>slime 用 Ray 的 placement group 申请资源，每张卡一个 bundle；拿到之后查出每个 bundle 实际在哪台机器的哪张卡，按（节点 IP，GPU 编号）排序，让通信最频繁的 TP 组落在同一台机器的相邻卡上。训练侧每张卡一个 actor，推理侧每个引擎一个 actor。数据经过中心的 driver 流动，权重更新却是训练 actor 和引擎直连，不经过 driver。</p>
+<p><strong>Sample 决定数据的形状。</strong>生成函数内部无论多复杂（多轮工具调用、沙箱、子 agent），最后都要把一次运行变成 Sample。训练只认它：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>字段</th><th>谁填</th><th>给谁用</th></tr></thead>
+<tbody>
+<tr><td><code>tokens</code>、<code>loss_mask</code></td><td>生成函数</td><td>训练输入；哪些 token 参与 loss（第 3 章）</td></tr>
+<tr><td><code>rollout_log_probs</code></td><td>推理引擎</td><td>behavior log q，重要性比值和训推一致修正的依据</td></tr>
+<tr><td><code>reward</code>、<code>group_index</code></td><td>奖励函数、框架</td><td>组内 advantage</td></tr>
+<tr><td><code>status</code></td><td>生成函数</td><td>完成、截断、中止、失败；中止的组回到缓冲区，失败的不进 loss</td></tr>
+<tr><td><code>weight_version</code></td><td>框架</td><td>这条样本是哪个版本的策略生成的（第 6 章）</td></tr>
+</tbody></table></div>
+<p><strong>两套权重格式决定了同步时的转换。</strong>Megatron 存的是按 TP、PP、EP 切开的分片，SGLang 读 Hugging Face 格式。每次同步，训练侧都要把分片收齐成完整张量、改成 HF 命名、按需量化，再发给引擎。这一条路径就是权重面的全部内容，下一节的布局决定它走 GPU 内的 IPC、跨机器的 NCCL，还是共享磁盘。</p>
+<p class="src">字段全表和三个可替换的 hook（生成函数、奖励函数、整轮编排）见 <a href="rl-infra-slime.html#s4">RL Infra 精读 §4</a>。</p>
+</section>
+
+<section class="part" id="sys-place">
+<h2><span class="dot"></span>5.5 训推布局：共卡还是分离</h2>
+<p class="lede">这一步其实是两个独立的选择：GPU 归谁（同卡、分离），以及任务怎么排（同步、异步）。</p>
+<p><strong>共卡（colocate）</strong>：训练和推理用同一批卡，轮流上场。最省卡，代价是每轮两次“换班”：训练前，推理引擎要交出 KV cache 和权重占的显存；生成前，训练引擎要把参数、梯度、优化器状态挪到主机内存。权重同步在同一张卡上走 CUDA IPC，很快。<strong>分离</strong>：两批卡各干各的，没有换班，但权重要跨机器同步（NCCL 或共享磁盘），这个时间每轮都要付。分离之后才能做<strong>异步</strong>：生成池不停地产出轨迹，训练池拿到够一批就训，两者重叠。</p>
+<figure class="fig lab" id="fig-place">
+<div class="fig-h">三种安排下，同样的工作量跑完几轮</div>
+<p class="fig-s">每种安排画三轮。实色是在干活，斜线是等最慢的那几条轨迹（长尾，GPU 几乎空闲），灰色是换班或同步权重。时间单位随意，比的是相对长短。</p>
+<div class="rg"><span>生成 + 打分 t<sub>R</sub></span><b id="plRV">40</b><input type="range" id="plR" min="5" max="120" step="5" value="40" aria-label="生成时间"></div>
+<div class="rg"><span>长尾：等最慢的轨迹</span><b id="plLV">30</b><input type="range" id="plL" min="0" max="120" step="5" value="30" aria-label="长尾时间"></div>
+<div class="rg"><span>训练 t<sub>T</sub></span><b id="plTV">30</b><input type="range" id="plT" min="5" max="120" step="5" value="30" aria-label="训练时间"></div>
+<div class="rg"><span>跨机同步权重 t<sub>W</sub>（分离时）</span><b id="plWV">8</b><input type="range" id="plW" min="0" max="60" step="1" value="8" aria-label="权重同步时间"></div>
+<div class="rg"><span>每次换班（共卡时）</span><b id="plSV">6</b><input type="range" id="plS" min="0" max="30" step="1" value="6" aria-label="换班时间"></div>
+<div class="sx w560"><svg id="plSvg" viewBox="0 0 820 300" role="img" aria-label="共卡同步、分离同步、分离异步三种安排的时间线"></svg></div>
+<div class="out" id="plOut"></div>
+<figcaption><b>看什么：</b>先把长尾拉到 0：这时的差距只来自生成和训练能不能重叠。再把长尾拉大，这正是 agent 任务的常态：两种同步安排都要整轮等最慢的轨迹，异步让新的轨迹填进空出来的位置，长尾几乎被藏起来。图里的异步是乐观的理想情况：没算权重更新时的停顿、队列预热和奖励延迟；它也默认分离的两池各有足够的卡，实际要么多花卡，要么把同样的卡切成两份、每份都变慢。异步的另一个代价是样本变“旧”了，第 6 章专讲。</figcaption>
+</figure>
+<p>业界的分布大致是：<strong>共卡</strong>适合算力有限、想让单个实验占卡最少的场景（Kimi、腾讯混元、蚂蚁 ASystem 等走这条路，把训练状态卸到 CPU 或 NVMe）；<strong>分离</strong>适合大规模、多任务、多种 harness 并行（GLM-5、MiniMax Forge、Qwen3.5）；也有整体分离、部分卡按步切换角色的混合做法（美团 LongCat DORA）。无论哪种，<strong>环境和沙箱都倾向于移出 GPU 池</strong>：环境的延迟由外部系统决定，不该让 GPU 空等。</p>
+<p class="src">各家做法整理自 <a href="rl-infra-slime.html#s11">RL Infra 精读 §11</a>，原始出处见那里的引用；slime 的三种 placement 和四种权重传输见 <a href="rl-infra-slime.html#s6">§6</a>。</p>
+<blockquote class="take"><p>共卡还是分离，不是性能问题，是“你更怕哪种浪费”的问题。</p><cite>共卡浪费的是换班时间和长尾里空转的卡，分离浪费的是两个池子比例没配好时闲着的那一边，加上每轮的权重同步。单轮短回答的 RLVR，长尾不重、生成和训练时间相近，共卡的浪费小；agent 任务一条轨迹几分钟、长尾严重、一半时间在等沙箱，共卡同步几乎每一轮都在等最慢的那条，分离加异步才划算。所以选布局之前，先量一量你的 t<sub>R</sub>、长尾和 t<sub>T</sub>。</cite></blockquote>
+</section>
+
+<section class="part" id="sys-prec">
+<h2><span class="dot"></span>5.6 精度：三到四个独立的选择</h2>
+<p class="lede">“用 FP8”不是一个开关。权重、KV、训练计算各有各的精度，每一项改变不同的张量，也各自影响训推一致。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>选项</th><th>成熟度</th><th>改变了什么</th></tr></thead>
+<tbody>
+<tr><td>BF16 训练 + BF16 rollout</td><td>基线</td><td>无</td></tr>
+<tr><td>BF16 训练 + FP8 rollout</td><td>稳定，大 MoE 的推荐路径</td><td>rollout 的权重存储与矩阵乘；每次同步时在线量化</td></tr>
+<tr><td>FP8 KV cache</td><td>需模型、后端、GPU 支持</td><td>只改注意力层的 KV 存储</td></tr>
+<tr><td>FP8 训练 + FP8 rollout</td><td>实验性</td><td>训练侧的线性层也用 FP8 矩阵乘</td></tr>
+</tbody></table></div>
+<p class="src">整理自 <a href="rl-infra-slime.html#s7">RL Infra 精读 §7</a>。</p>
+<p>注意第二行的结构：训练永远持有 BF16 的可训练权重，rollout 拿到的是每轮现场量化出来的 FP8 副本。于是生成时的分布 q 和训练时重算的分布 p 之间，多了一个固定的差异来源。这也是为什么很多配方在用 FP8 rollout 的同时默认打开 TIS 这类修正（第 6 章）。判断差异大不大，有一个直接的指标：训练端重算的 log p 和 rollout 记下的 log q 之差的绝对值。它小而平稳，修正的收益就有限。</p>
+</section>
+
+<section class="part" id="sys-frame">
+<h2><span class="dot"></span>5.7 框架怎么选</h2>
+<p class="lede">开源框架很多：slime、verl、OpenRLHF、AReaL、ROLL、rLLM……选之前先知道它们共享什么、差在哪里。</p>
+<p>底座正在收敛：Megatron-LM 或 FSDP 做训练，vLLM 或 SGLang 做推理，Ray 编排。各家真正自研的，是上面那层编排：怎么接 agent、怎么调度异步、怎么同步权重、怎么恢复。所以比较框架时，与其比“支持哪些算法”（算法大多是几十行 loss 的差别），不如比三件更难的事：<strong>记录</strong>（能不能逐 token 保存采样时的 token、log q、版本号，TITO 有没有做对）、<strong>重算</strong>（训练端重算概率时，条件是否和采样时一致）、<strong>恢复</strong>（崩溃、抢占之后，未完成的轨迹和沙箱能不能接上）。</p>
+<blockquote class="take why"><p>RL 框架的核心竞争力不是算法列表，是“保证训练器看到的就是当时发生的”。</p><cite>算法层的创新最终都落在 loss 的几行代码里，换框架很容易移植；而记录、重算、恢复这三件事渗透在框架的每一层，出错时不报错，只会让训练莫名其妙地不稳定。第 3 章的 TITO、本章的 Sample 字段、第 6 章的版本号，都是同一个保证的不同侧面。</cite></blockquote>
+<p class="src">八个框架的逐项对比见<a href="reader.html#doc-frameworks">原文：训练框架对比</a>，导读版见<a href="reader.html#chapter-frameworks">导读：训练框架与代码</a>。</p>
+</section>
+
+<section class="part" id="sys-recap">
+<h2><span class="dot"></span>5.8 小结与自测</h2>
+<div class="recap"><ol>
+<li>一轮五站：生成 → 打分 → 组 batch → 训练 → 同步权重。四个平面：控制定节拍，数据搬样本，状态存运行时，权重搬参数。</li>
+<li>混合精度 Adam 下每参数约 18 字节模型状态；模型并行按比例拆所有状态，ZeRO 分片 DP 副本间的冗余，CPU Adam 把优化器状态搬到主机。</li>
+<li>Prefill 计算密集，decode 访存密集；rollout 里 KV 容量常先于算力成为瓶颈。</li>
+<li>Ray 管 GPU 归属，Sample 管数据形状，两套权重格式决定每次同步要做的转换。</li>
+<li>共卡省卡但要换班、要等长尾；分离多付权重同步，换来异步重叠。环境和沙箱都应移出 GPU 池。</li>
+<li>FP8 rollout 让 q 和 p 之间多一个固定差异；框架之间真正的差别在记录、重算、恢复。</li>
+</ol></div>
+<div class="quiz">
+<details><summary>1. 7B 模型，混合精度 Adam，单卡训练，模型状态要多少显存？放得进 80 GB 吗？</summary><div><p>18 × 7 = 126 GB，放不下。即使不算激活也不行。可以开 CPU Adam（剩 2P + 4P = 42 GB），或者用 2 卡以上的模型并行或 ZeRO 分片。</p></div></details>
+<details><summary>2. 一个 32 层、8 个 KV 头、head 维度 128 的模型，BF16 下 64 条并发、每条 32K token，KV cache 要多少？</summary><div><p>每 token：2 × 32 × 8 × 128 × 2 字节 = 128 KB。总共 64 × 32768 × 128 KB = 256 GB。改成 FP8 KV 是 128 GB。</p></div></details>
+<details><summary>3. 为什么说“分离布局的命门是权重同步”？</summary><div><p>共卡时权重在同一张卡上通过 IPC 交给引擎，几乎不花时间；分离时要把收齐的完整权重通过 NCCL 或磁盘发到另一批机器，每轮都要付这个时间，模型越大越贵。异步能把生成和训练重叠，却重叠不掉同步本身。</p></div></details>
+<details><summary>4. 一个 agent 任务，每轮生成要 10 分钟，其中最后 6 分钟只有 5% 的轨迹在跑。训练要 3 分钟。你会选哪种布局？</summary><div><p>分离加异步（或者至少 partial rollout）。同步时每轮有 6 分钟几乎空转；异步让新轨迹填进空出来的位置，生成池保持忙碌，训练池每凑够一批就训。代价是要控制样本的陈旧度（第 6 章）。</p></div></details>
+<details><summary>5. 用了 FP8 rollout 后，训练日志里 |log p − log q| 的均值从 0.002 升到 0.02，偶尔有尖峰。该怎么想？</summary><div><p>FP8 量化让生成分布和训练分布的差异变大了，尖峰说明有少数 token 差得很多。这是第 6 章修正手段（TIS、ICE-POP，MoE 还要看 R3）该上场的信号；先确认尖峰集中在哪些 token、是否和 MoE 路由有关。</p></div></details>
+</div>
+<p class="deeper">想读得更深：<a href="rl-infra-slime.html#s1">RL Infra 精读</a>（§1–§10 是两个引擎和六块积木，§11–§18 是八个共性问题）、<a href="infra-roadmap.html">基础设施路线</a>；路线图里的 <a href="map.html#planes">一轮 RL 与四个平面</a>、<a href="map.html#engines">训练引擎与推理引擎</a>、<a href="map.html#placement">训推布局</a>。</p>
+</section>

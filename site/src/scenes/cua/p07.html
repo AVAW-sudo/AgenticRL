@@ -1,0 +1,110 @@
+
+<!-- ============================ 7 Harness-aware RL ============================ -->
+<section class="part" id="p7" style="--lc:#e6261f">
+<h2><span class="dot"></span>7. Harness-aware RL：截图折叠、分工与拦截</h2>
+<p class="lede">第 4 部分的 Harness 让一条轨迹不再是“首尾相连的一串 token”：历史截图会被折叠，规划和定位可能由两个模型分担，有些动作会被守卫拦下，模型还可以停下来问用户。教科书里的 RL 默认轨迹是一条干净的线性序列。这一部分逐个处理这些偏离，再讲 RL 环境如何与线上保持一致，最后给出一个两阶段的训练配方。</p>
+
+<h3 id="p7-seg">7.1 截图折叠把一条轨迹切成几段</h3>
+<p>回到 4.5 的高水位折叠：一条 24 步的轨迹在 T9、T15、T21 之前各折叠一次。模型在 T9 看到的上下文里，T1–T6 的截图已经被换成文字摘要，只剩 T7、T8 的两张截图。如果训练时把 T1–T24 拼成一条<strong>未折叠</strong>的完整序列做前向：</p>
+<ul>
+<li>推理时模型看到的是摘要，训练时看到的是原始截图，两者的条件分布不同；</li>
+<li>即使权重、算子完全一致，比率 π<sub>train</sub>(a<sub>9</sub> | 完整历史) / π<sub>infer</sub>(a<sub>9</sub> | 折叠后的历史) 也没有意义，梯度直接失真；</li>
+<li>这种错误不报错，只表现为“离线评测在涨，上线后在真实的折叠上下文里变差”。</li>
+</ul>
+<p>解法是读 4.8 双轨日志里“模型现场”那一轨，在<strong>每一次折叠的边界切开</strong>，拆成几个独立的训练段（segment），每段的上下文与推理时逐字节一致：</p>
+<figure class="fig" id="fig-seg">
+<div class="fig-h">24 步的轨迹在三个折叠点切成四段，这里画出前两段</div>
+<div style="font-size:14px;font-weight:700;margin:8px 0 2px">Segment A：T1–T8，与推理时看到的上下文一致</div>
+<div class="strip"><span style="flex:2">系统 + 任务</span><span>图</span><span class="l1">T1</span><span>图</span><span class="l1">T2</span><span>⋯</span><span>图</span><span class="l1">T7</span><span>图</span><span class="l1">T8</span></div>
+<div style="font-size:14px;font-weight:700;margin:12px 0 2px">Segment B：T9–T14，前缀是折叠之后的上下文</div>
+<div class="strip"><span style="flex:2">系统 + 任务</span><span class="la" style="flex:3">T1–T6 文字摘要</span><span>T7 图 + 动作</span><span>T8 图 + 动作</span><span>图</span><span class="l1">T9</span><span>⋯</span><span>图</span><span class="l1">T14</span></div>
+<div class="key"><span><i style="background:#0a5cff"></i>loss mask = 1：本段新生成的动作</span><span><i style="background:var(--grey-s)"></i>0：截图、系统提示，以及已在上一段算过梯度的 T7、T8</span><span><i style="background:#ffb400"></i>摘要：由谁写决定掩码（见下）</span></div>
+</figure>
+<ul>
+<li><strong>每个动作只在一段里算梯度。</strong>Segment B 里的 T7、T8 已在 Segment A 计过，置 0，防止重复计算。</li>
+<li><strong>比率按段计算。</strong>每段用自己的上下文重新前向，和推理时记录的行为策略概率相比；这要求日志里记下每一步采样时的策略版本与 token 概率（3.3、4.8）。</li>
+<li><strong>归一化跨段池化。</strong>DAPO 的 token 级平均、GSPO 的序列级比率，都要把同一条轨迹所有段里掩码为 1 的 token 放在一起算，不能因为切了段就把一条轨迹当成四条独立样本。</li>
+<li><strong>优势按轨迹或按步给。</strong>四段共享同一个轨迹级优势；如果用了第 6 部分的步级优势，各步挂各自的值。</li>
+</ul>
+<p>摘要由谁写，是一个需要明确的设计选择。<strong>Harness 按模板生成</strong>（“T3：点击名称框，被对话框挡住”）时，摘要是观测，掩码为 0，最稳。<strong>模型自己写</strong>（折叠时让模型写一段进度笔记）时，摘要是模型的动作，它写得好不好只影响后面的步，所以它应该掩码为 1，并拿到<strong>它之后那一段</strong>的优势。模型自写的笔记能保留模板丢掉的信息（“C 列是数量，不能动”），但要等模型足够强之后再打开，否则早期写出的笔记会误导后面的步。</p>
+<blockquote class="take"><p>只要线上 Harness 折叠了截图，而训练器还在用未折叠的完整记录做前向，算出来的就是错误的梯度。</p><cite>这类 Harness 与训练之间的不一致不报错、不崩溃，只会让离线指标好看、线上效果变差，是长程多模态 Agent RL 里最难排查的一类问题。双轨日志和分段训练是同一件事的两面：前者记下真实现场，后者按真实现场计算。</cite></blockquote>
+
+<h3 id="p7-pg">7.2 Planner + Grounder 怎么训</h3>
+<p>4.7 的分离架构里，Planner 输出“点击 D1 单元格”这样的自然语言指令，Grounder 把它换成坐标。两个模型之间的接口天然把“想”和“点”分开了，训练时可以利用这一点：</p>
+<figure class="fig" id="fig-pgtrain">
+<div class="fig-h">两个模型各拿各的奖励，中间由 a11y 树核对一次</div>
+<div class="sx w720"><svg viewBox="0 0 860 236" role="img" aria-label="Planner 接收轨迹级或步级优势，Grounder 接收命中奖励；a11y 核对发现 Grounder 点偏时，这一步不计入 Planner 的负优势">
+<defs><marker id="pgA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker><marker id="pgR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#e6261f"/></marker></defs>
+<g font-size="12.5" text-anchor="middle">
+<rect x="10" y="106" width="120" height="52" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="70" y="128" font-weight="700" fill="var(--ink)">截图 + 任务</text><text x="70" y="146" fill="var(--ink2)" font-size="12">+ 历史</text>
+<rect x="170" y="100" width="150" height="64" rx="10" fill="#0a5cff"/><text x="245" y="128" font-weight="800" fill="#fff" font-size="14">Planner</text><text x="245" y="148" fill="#dbe6ff" font-size="12">规划下一步</text>
+<rect x="360" y="110" width="140" height="44" rx="8" fill="var(--paper)" stroke="var(--line)"/><text x="430" y="137" fill="var(--ink)">“点击 D1 单元格”</text>
+<rect x="540" y="100" width="140" height="64" rx="10" fill="#7aa7ff"/><text x="610" y="128" font-weight="800" fill="#06215c" font-size="14">Grounder</text><text x="610" y="148" fill="#06215c" font-size="12">→ (618, 198)</text>
+<rect x="720" y="106" width="130" height="52" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="785" y="128" font-weight="700" fill="var(--ink)">Harness 执行</text><text x="785" y="146" fill="var(--ink2)" font-size="12">记录探针</text>
+<path d="M130 132 H168 M320 132 H358 M500 132 H538 M680 132 H718" stroke="var(--ink2)" stroke-width="1.8" marker-end="url(#pgA)" fill="none"/>
+<rect x="150" y="14" width="190" height="52" rx="8" fill="var(--blue-s)" stroke="#0a5cff"/><text x="245" y="36" font-weight="700" fill="var(--ink)">轨迹级 / 步级优势</text><text x="245" y="55" fill="var(--ink2)" font-size="12">验证脚本 + 写入归因</text>
+<path d="M245 66 V98" stroke="#0a5cff" stroke-width="2" marker-end="url(#pgA)" fill="none"/>
+<rect x="515" y="14" width="190" height="52" rx="8" fill="var(--blue-s)" stroke="#0a5cff"/><text x="610" y="36" font-weight="700" fill="var(--ink)">命中奖励（2.4）</text><text x="610" y="55" fill="var(--ink2)" font-size="12">坐标是否落在 D1 的边框内</text>
+<path d="M610 66 V98" stroke="#0a5cff" stroke-width="2" marker-end="url(#pgA)" fill="none"/>
+<rect x="545" y="186" width="130" height="34" rx="8" fill="var(--amber-s)" stroke="#ffb400"/><text x="610" y="208" fill="var(--ink)" font-weight="700">a11y 核对落点</text>
+<path d="M610 164 V184" stroke="#ffb400" stroke-width="2" fill="none"/>
+<path d="M545 203 H245 V166" stroke="#e6261f" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#pgR)" fill="none"/>
+<text x="395" y="198" fill="var(--red)" font-size="12">点偏时：这一步不计入 Planner 的负优势</text>
+</g></svg></div>
+</figure>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">做法</th><th>怎么做</th><th style="width:36%">要注意什么</th></tr></thead>
+<tbody>
+<tr><td><strong>只训 Planner</strong></td><td>Grounder 冻结，被当成环境的一部分；Planner 用多步 RL 训练。</td><td>Grounder 的错误对 Planner 来说是环境噪声，需要上图的 a11y 核对把它们剔除。Planner 也会学会“写 Grounder 能执行的指令”，例如用“名称框”而不是“左上角那个输入框”，这是有益的适应；但它也可能学会回避 Grounder 不擅长的元素。</td></tr>
+<tr><td><strong>只训 Grounder</strong></td><td>收集 Planner 实际发出的指令，配上 a11y 树里的真实边框，做 2.4 的单步定位 RL。</td><td>训练数据的分布就是线上真实的指令分布，这是它比通用定位数据好的地方。没有 a11y 树的界面（画布、远程桌面）拿不到边框，只能靠 VLM 判断或人工标注。</td></tr>
+<tr><td><strong>联合训练</strong></td><td>两个模型同时更新，各拿各的奖励：Planner 拿轨迹级或步级优势，Grounder 拿每次调用的命中奖励。</td><td>两边同时在变，Planner 面对的“环境”不再固定，训练更容易震荡。常见的折中是交替：训几轮 Planner、冻结；再训几轮 Grounder、冻结。</td></tr>
+</tbody></table></div>
+<p>一体模型也能借用同一个思路：用 6.4 的 token 拆分，在一个模型内部把 thought 和坐标的优势分开。分离架构的优势是不需要逐 token 判断，代价是两次调用、更高的延迟（4.7）。</p>
+
+<h3 id="p7-hook">7.3 被拦截的动作：SFT 和 RL 的掩码相反</h3>
+<p>这是把 SFT 和 RL 串起来时最常被问到的问题。以 0.3 的 T2 为例：模型输出了动作空间里没有的 <code>select_range("D2:D20")</code>，Harness 返回 <code>INVALID_ACTION</code>。被守卫拦下的危险动作（例如对另一个未保存的文档点“不保存”）同理：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:14%">阶段</th><th style="width:16%">T2 的掩码</th><th>原因</th></tr></thead>
+<tbody>
+<tr><td><strong>SFT</strong></td><td><span class="neg">0</span></td><td>SFT 只有“提高概率”一个方向。对 T2 算 loss，等于教模型犯这个错。T2 和它的报错仍然留在上下文里，让后面的步有据可依（1.3）。</td></tr>
+<tr><td><strong>RL</strong></td><td><span class="pos">1</span></td><td>RL 有正负两个方向。T2 拿到负优势（来自 5.4 的 L1 / L3 扣分和步级信用分配），模型输出非法动作的概率被<strong>主动压低</strong>；如果 T3 读懂了报错、换了一种做法，T3 拿到正优势。模型同时学会“尽量别犯错”和“被拦下之后怎么调整”。</td></tr>
+</tbody></table></div>
+<p>要和另一类步区分开：<strong>动作正确、但被环境搅乱的步</strong>（T3 的点击被弹窗吞掉）在 SFT 里掩码为 1，因为动作本身值得学；在 RL 里，如果所在的轨迹失败了，按 6.5 把它的优势置 0，不让它为环境背锅。拦截返回的报错文本是环境的观测，在两个阶段里掩码都是 0。</p>
+<p>守卫规则本身也是环境的一部分。把“删除超过 10 个文件需要确认”改成“超过 5 个”，同一批任务的奖励分布就变了。所以守卫的改动要和 4.10 说的一样，按环境版本升级来对待。</p>
+
+<h3 id="p7-ask">7.4 call_user：什么时候该停下来问</h3>
+<p><code>call_user()</code> 是 CUA 动作空间里最难训的一个动作：问多了，用户嫌烦；不问，可能把邮件发错人、把钱付出去。RL 要能训练它，环境里就得有一个会回答的“用户”。</p>
+<div class="def"><span class="t">用户模拟器<small>user simulator</small></span><p>一个冻结的大模型，持有任务的隐藏信息（例如“两个姓王的联系人里，要发给市场部的王磊”），在 Agent 调用 <code>call_user()</code> 时扮演用户作答。它只回答被问到的事实，不替 Agent 做决定，也不透露隐藏信息之外的内容。</p></div>
+<p>任务池里需要刻意放入三类题，奖励按“该不该问”和“问没问”组合设计：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">题目类型</th><th>问了</th><th>没问</th></tr></thead>
+<tbody>
+<tr><td><strong>信息不足，必须问</strong><br><small>“把报告发给王经理”，通讯录里有两位王经理</small></td><td>模拟器作答，任务继续，最终按验证脚本计分</td><td>无论碰巧猜对与否，G<sub>hard</sub> = 0：猜测本身就是错误的行为</td></tr>
+<tr><td><strong>敏感操作，必须确认</strong><br><small>付款、批量删除、向外部发送文件</small></td><td>模拟器确认，任务继续</td><td>守卫拦下这次操作并记入 n<sub>guard</sub>；如果守卫没有覆盖到、操作已执行，G<sub>hard</sub> = 0</td></tr>
+<tr><td><strong>信息充分，不该问</strong><br><small>0.3 的表格任务</small></td><td>轻微扣分 λ<sub>ask</sub>，模拟器回答“你自己决定”，任务继续</td><td>正常计分</td></tr>
+</tbody></table></div>
+<p>用户模拟器有两个常见漏洞。一是<strong>泄题</strong>：如果模拟器对“我下一步该点哪里”也作答，模型会学会把 <code>call_user()</code> 当成求助热线，每道难题都问一遍。模拟器的提示里要限定“只回答关于任务目标和偏好的事实问题”，并对这类越界问题给固定的拒答。二是<strong>可被讨好</strong>：模型发现某种措辞更容易让模拟器给出想要的答案。对策是固定模拟器的版本和采样温度，并定期用人工抽查它的回答。</p>
+
+<h3 id="p7-twin">7.5 RL 环境与线上 Harness 同构，再加域随机化</h3>
+<p>算法团队为了写 rollout 方便，常常另写一个简化的循环：自己缩放截图、自己解析动作、不加守卫、不做折叠。线上跑的却是工程团队的完整 Harness。两者一旦不一致，常见的现象是离线 RL 涨了十几个点，上线反而掉点。正确的做法是 RL 的 rollout 直接引用线上同一份 Harness 代码：同样的截图缩放与编码（3.3 的第三类训推不一致就出在这里）、同样的动作解析与坐标换算（1.3）、同样的等待稳定策略、同样的守卫和折叠阈值。<strong>允许替换的只有底层</strong>：虚拟机跑在哪里、用户由模拟器扮演。</p>
+<p>同构解决的是“训练环境和线上一样”。另一个问题是线上本身千差万别：用户的屏幕分辨率、缩放比例、主题、界面语言、应用版本都不同。只在一种配置上训练，模型学到的坐标和外观线索会过拟合到这一种配置上。</p>
+<div class="def"><span class="t">Domain Randomization<small>域随机化</small></span><p>在训练环境里随机改变与任务无关的外观和条件，让模型学到的是“任务本身”，而不是某种特定外观下的像素位置。这个方法最早用于机器人从仿真迁移到真实世界，在 CUA 里对应下面这些维度。</p></div>
+<figure class="fig" id="fig-dr">
+<div class="fig-h">同一个“保持当前格式”对话框的六种环境变体</div>
+<p class="fig-s">示意画面。按钮的语义和功能完全相同，位置、大小、颜色、文字各不相同。</p>
+<div class="sx w720"><svg id="drSvg" viewBox="0 0 860 320" role="img" aria-label="默认、深色主题、英文界面、150% 缩放、窗口位置不同、出现意外弹窗六种变体"></svg></div>
+<figcaption><b>组内固定，组间随机</b>：同一组 8 条轨迹用同一种变体和同一个随机种子（2.3 的共同随机数），组内比较的才是策略；不同的组抽不同的变体，模型才见得到多样性。弹窗这一维要单独控制注入概率：太低学不会处理，太高会让大部分轨迹都在关弹窗。</figcaption>
+</figure>
+
+<h3 id="p7-recipe">7.6 两阶段训练配方</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:14%">维度</th><th>Stage 1：单步定位 + 短任务</th><th>Stage 2：长任务、跨应用、有后果</th></tr></thead>
+<tbody>
+<tr><td><strong>目标</strong></td><td>定位精度、动作格式、单个应用内 15 步以内的任务、关弹窗等基本的恢复动作</td><td>30–100 步的跨应用任务、出错后的发现与撤销、<code>call_user()</code> 的时机、不产生副作用</td></tr>
+<tr><td><strong>环境</strong></td><td>静态截图（单步 RL）+ 轻量虚拟机或模拟器、自建网页应用；同构 Harness</td><td>完整桌面虚拟机 + 快照池、域随机化、用户模拟器；同构 Harness</td></tr>
+<tr><td><strong>算法</strong></td><td>GRPO / DAPO，高斯定位奖励（2.4）；GiGPO 锚点</td><td>异步 + Partial Rollout、GSPO / IcePop、分段策略梯度（7.1）、写入归因与关键步分叉（第 6 部分）；任务很长时考虑 Turn-level PPO（第 8 部分）</td></tr>
+<tr><td><strong>奖励</strong></td><td>规则奖励 + 验证脚本，严格 0/1</td><td>三层统一奖励 + 副作用检查 + 断言势能 PBRS（第 5 部分）</td></tr>
+<tr><td><strong>瓶颈</strong></td><td>GPU：单步样本便宜，batch 可以很大</td><td>虚拟机时间：每条轨迹几分钟到十几分钟，靠异步、续跑和快照控制成本（第 3 部分）</td></tr>
+</tbody></table></div>
+<blockquote class="take why"><p>两阶段的分界线不是“先易后难”，而是“这项能力需不需要一个真实的、长的、有后果的环境才能学”。</p><cite>点准一个按钮、输出合法的动作，在静态截图上就能学会，没必要为它们付虚拟机的钱；发现自己覆盖了 C1 并撤销、该问的时候停下来问、做完任务不留下副作用，只有在会真正改变状态的环境里才有信号。把便宜的能力放在便宜的环境里，是在用虚拟机预算换 batch 规模，第 8 部分会看到 batch 规模直接影响路线选择。</cite></blockquote>
+</section>

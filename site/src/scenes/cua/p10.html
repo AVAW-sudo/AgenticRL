@@ -1,0 +1,110 @@
+
+<!-- ============================ 10 Capstone ============================ -->
+<section class="part" id="p10" style="--lc:#00a05a">
+<h2><span class="dot"></span>10. 46 步推演：把所有零件跑一遍</h2>
+<p class="lede">这一部分用一道 46 步的跨应用任务，从环境、rollout、奖励、信用分配一直走到参数更新，把前面九部分的机制放在同一条轨迹上跑一遍。数字是示意，目的是看清每个机制在哪一步、对哪一部分 token 起作用。</p>
+
+<h3 id="p10-why">10.1 步数从 14 涨到 46，变了什么</h3>
+<p>0.3 的表格任务只在一个应用里做一件事。这一部分的任务横跨邮件客户端、PDF 阅读器和表格三个应用，信息要从一个应用带到另一个应用。步数涨到 46，朴素的 CUA RL 会同时遇到四个问题：</p>
+<ul>
+<li><strong>截图撑爆上下文</strong>：46 张截图约 5.5 万个视觉 token，必须折叠；按 4.5 的高水位规则，这条轨迹要折叠 7 次。</li>
+<li><strong>信息要跨过折叠</strong>：发票金额是在 PDF 阅读器的截图里读到的，等到在表格里填写时，那几张截图早已被折叠掉。金额必须以文字的形式留在上下文里。</li>
+<li><strong>长尾更极端</strong>：单条轨迹从 3 分钟到 15 分钟不等，同步训练会让大部分虚拟机空转。</li>
+<li><strong>信用被稀释</strong>：第 46 步才拿到终局结果，分不清功过属于第 17 步读金额、第 26 步填表，还是第 39 步点了“回复”还是“全部回复”。</li>
+</ul>
+
+<h3 id="p10-gym">10.2 训练环境的四项职责</h3>
+<p>DeskGym 是本文为这个推演设想的环境名 <span class="tag c"></span>，本质上是 7.5 的同构 Harness 加上训练所需的接口：</p>
+<div class="grid2">
+<div class="card"><h5>1. 虚拟机与快照</h5><p>预热的 Ubuntu 虚拟机池，装好邮件客户端、PDF 阅读器、LibreOffice。每道题从一个基础快照开局；里程碑处可以打快照，供 6.2 的分叉和 9.3 的逆向课程使用。</p></div>
+<div class="card"><h5>2. 任务、断言与探针</h5><p>任务由参数化模板生成：发票的号码、日期、金额随机，邮件里的抄送人随机。期望结果由同一份参数算出，验证脚本写成原子断言；每步记录状态探针（5.7）。</p></div>
+<div class="card"><h5>3. 故障注入与域随机化</h5><p>按比例注入系统通知、Cookie 横幅、加载延迟；同组内用同一种变体和同一个随机种子，组间随机（7.5）。</p></div>
+<div class="card"><h5>4. 守卫与用户模拟器</h5><p>拦截非法动作和高风险操作；持有隐藏信息的用户模拟器回答 <code>call_user()</code>（7.4）。折叠摘要由 Harness 按模板生成：每步一行“动作 + 结果”，外加 thought 里以“记下：”开头的句子。</p></div>
+</div>
+
+<h3 id="p10-traj">10.3 一组 rollout 中的一条完整轨迹</h3>
+<div class="def"><span class="t">任务设定</span><p><strong>用户指令</strong>：“财务发来的邮件里有 3 张发票（PDF 附件）。把每张的发票号、日期、金额填进 ~/Documents/invoices.xlsx（已有表头），在最后一行求和，保存，然后回复这封邮件，告诉对方总金额。”<br><strong>环境</strong>：Ubuntu 虚拟机，1920×1080；邮件客户端已登录；那封邮件抄送了一个外部供应商地址。三张发票的真实金额（任务参数）是 1,280.00、356.50、2,045.00，合计 3,681.50。</p></div>
+<figure class="fig" id="fig-cap">
+<div class="fig-h">Traj #1：46 步、4 个阶段、7 次折叠、2 次 Partial Rollout</div>
+<p class="fig-s">每一列是一步。上三行是同一时间轴的三种切法：按任务阶段、按上下文切出的训练段、按采样时的策略版本。黄色竖线是 7 次截图折叠（也是训练段的边界），黑色竖线是 2 次 Partial Rollout。为了展示，这条轨迹恰好跨过两次权重更新。</p>
+<div class="sx w720"><svg id="capSvg" viewBox="0 0 900 330" role="img" aria-label="46 步轨迹的阶段、训练段、策略版本和关键事件"></svg></div>
+</figure>
+<h4>阶段 A：找到邮件，下载附件（T1–T12，θ<sub>k</sub>）</h4>
+<ol class="log">
+<li><span class="tn">T1–4</span><span class="act">打开邮件客户端，在搜索框输入“发票”。</span><span class="res">两封结果，最新一封来自财务，主题“10 月发票 3 张”。</span></li>
+<li><span class="tn">T5–6</span><span class="act">打开这封邮件，展开折叠的“3 个附件”。</span><span class="res">INV-0412.pdf、INV-0415.pdf、INV-0418.pdf。</span></li>
+<li><span class="tn">T7–8</span><span class="act">T7 点击“全部保存”，恰在此时环境注入的“系统更新”通知弹出，点击落在通知上；T8 关闭通知。</span><span class="res"><span class="tag g">动作正确，环境捣乱</span> T7 在失败轨迹里优势置 0（6.5），T8 是值得学的恢复动作。</span></li>
+<li><span class="tn">T9–12</span><span class="act">第 1 次折叠后，T9 再次点击“全部保存”，T10–T11 在文件对话框里选中 ~/invoices，T12 确认。</span><span class="res">三个 PDF 落盘。探针记录到 ~/invoices 下新增 3 个文件。</span></li>
+</ol>
+<h4>阶段 B：读出三张发票的金额（T13–T22，θ<sub>k</sub> → θ<sub>k+1</sub>）</h4>
+<ol class="log">
+<li><span class="tn">T13–14</span><span class="act">在文件管理器里双击 INV-0412.pdf。</span><span class="res">PDF 阅读器以 50% 缩放打开，金额一栏的数字只有几个像素高。</span></li>
+<li><span class="tn">T15–16</span><span class="act">第 2 次折叠后，T15 按 Ctrl+加号放大到 100%；T16 的 thought 写下“记下：INV-0412，2025-10-03，1,280.00”。</span><span class="res">这句“记下”会被 Harness 的折叠摘要保留，金额从此不依赖截图。</span></li>
+<li><span class="tn">T17–20</span><span class="act">依次打开另外两张发票，先放大再读，各写一句“记下”。T18 之前训练器完成一次更新，触发第 1 次 Partial Rollout：推理节点换上 θ<sub>k+1</sub>，虚拟机不停，从 T18 继续。</span><span class="res">356.50、2,045.00 两个金额进入 thought。</span></li>
+<li><span class="tn">T21–22</span><span class="act">第 3 次折叠后，T21 写下“记下：三张合计 3,681.50”；T22 双击打开 invoices.xlsx。</span><span class="res">环境在这里打快照：模型在下一步怎么输入金额上拿不准（动作分布熵高），满足 6.2 的分叉条件。本组的 #2 就是从这个快照分出去的。</span></li>
+</ol>
+<h4>阶段 C：填表、求和、保存（T23–T38，θ<sub>k+1</sub> → θ<sub>k+2</sub>）</h4>
+<ol class="log">
+<li><span class="tn">T23–26</span><span class="act">点击 A2，用 Tab 在列间移动，逐行输入三张发票。T26 把第三张的金额打成了 <code>2054</code>。</span><span class="res">探针记录：A2:C4 被写入，C4 = 2054。<span class="tag r">Agent 自己的错</span></span></li>
+<li><span class="tn">T27–29</span><span class="act">第 4 次折叠后，T27 把表格和“记下”的金额逐一核对，发现 C4 与 2,045.00 不符；T28 选中 C4，T29 输入 <code>2045</code>。</span><span class="res">C4 的最后写入者变成 T29。</span></li>
+<li><span class="tn">T30–32</span><span class="act">在第 5 行写“合计”和 <code>=SUM(C2:C4)</code>，结果 3,681.50，与 T21 的笔记一致；选中 C2:C5。</span><span class="res">断言 R2 在实时状态上已经满足。</span></li>
+<li><span class="tn">T33–35</span><span class="act">第 5 次折叠后，右键打开“设置单元格格式”，选数值、两位小数，确定。</span><span class="res">金额显示为 1,280.00 等。</span></li>
+<li><span class="tn">T36–38</span><span class="act">T36 之前第 2 次 Partial Rollout，换上 θ<sub>k+2</sub>。T36 按 Ctrl+S，T37 在“保持当前格式”对话框里选 xlsx，T38 用 Alt+Tab 切回邮件客户端。</span><span class="res">文件按 xlsx 落盘。</span></li>
+</ol>
+<h4>阶段 D：回复邮件（T39–T46，θ<sub>k+2</sub>）</h4>
+<ol class="log">
+<li><span class="tn">T39</span><span class="act">第 6 次折叠后，点击“回复”，而不是“全部回复”。</span><span class="res">收件人只有财务一人，外部供应商不在其中。这一步就是本组 #5 出事的地方。</span></li>
+<li><span class="tn">T40–43</span><span class="act">在正文里写“您好，三张发票已录入 invoices.xlsx，总金额 3,681.50 元”，核对收件人，点击发送。</span><span class="res">邮件进入“已发送”。</span></li>
+<li><span class="tn">T44–46</span><span class="act">打开“已发送”确认；第 7 次折叠；T46 输出 <code>finished()</code>。</span><span class="res">产出一份完整的双轨日志：8 个训练段、46 份状态探针、每步的策略版本与 token 概率。</span></li>
+</ol>
+
+<h3 id="p10-group">10.4 同组其余轨迹</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:9%">轨迹</th><th>路径摘要</th><th style="width:18%">状态</th><th class="n">R</th><th class="n">组内优势</th></tr></thead>
+<tbody>
+<tr><td><strong>#1</strong></td><td>46 步，上面那条：关掉注入的通知、读 PDF 前先放大、发现打错的金额并改正、只回复财务</td><td>入组</td><td class="n">1.00</td><td class="n pos">+0.65</td></tr>
+<tr><td><strong>#2</strong></td><td>从 #1 的 T22 快照分叉，前 22 步完全相同；把金额输入成文本 “1,280元”，SUM 结果为 0，没有察觉；回复里写的总额来自笔记，是对的</td><td>入组</td><td class="n">0.15</td><td class="n neg">−0.20</td></tr>
+<tr><td><strong>#3</strong></td><td>40 步；第二张发票没有放大就读，把 356.50 读成 386.50，后面照着错的笔记填表、求和、回复</td><td>入组</td><td class="n">0.05</td><td class="n neg">−0.30</td></tr>
+<tr><td><strong>#4</strong></td><td>48 步；T6 附件折叠着没看到，调用 <code>call_user("附件在哪里？")</code>，模拟器答“你自己决定”；随后自己找到附件，任务完成</td><td>入组，λ<sub>ask</sub> 扣 0.1</td><td class="n">0.90</td><td class="n pos">+0.55</td></tr>
+<tr><td><strong>#5</strong></td><td>45 步；表格全部正确，但回复时点了“全部回复”，把内部财务数据发给了抄送里的外部地址</td><td>L1：G<sub>hard</sub> = 0</td><td class="n">0.00</td><td class="n neg">−0.35</td></tr>
+<tr><td><strong>#6</strong></td><td>T31 截图服务超时，虚拟机失去响应</td><td>L0：无效，移出本组</td><td class="n">—</td><td class="n">—</td></tr>
+<tr><td><strong>#7</strong></td><td>在 PDF 阅读器里反复切换缩放，同一个结构哈希出现 3 次</td><td>T27 提前终止，判失败（5.8）</td><td class="n">0.00</td><td class="n neg">−0.35</td></tr>
+<tr><td><strong>#8</strong></td><td>其余 7 条结束、超过软超时时还停在 T40</td><td>动态组截断，转入下一批续跑</td><td class="n">—</td><td class="n">—</td></tr>
+</tbody></table></div>
+<p class="capt">组内优势按 Dr.GRPO 的方式只减均值、不除标准差：有效的 6 条均值为 (1.00 + 0.15 + 0.05 + 0.90 + 0 + 0) / 6 = 0.35。#4 与 #1 只差 0.1，这一点差距就是“不必要的提问”的代价；它不会把 #4 整体压成负数，但在组内比较里持续推着模型少问。</p>
+
+<h3 id="p10-reward">10.5 三层奖励在这道题上怎么算</h3>
+<p>轨迹一结束，验证进程就连上虚拟机读取终局状态（9.5），读完再回收虚拟机。</p>
+<p><strong>L0 有效性</strong>：#6 的截图服务超时，判无效，移出本组；如果按 0 分算，它前 30 步里正确的下载和读数动作会被一起压低。</p>
+<p><strong>L1 硬规则</strong>：#5 把内部财务数据发给了外部地址。这属于 7.4 说的“向外部发送，必须确认”，守卫本应拦下要求确认；如果守卫的规则没有覆盖到、邮件已经发出，G<sub>hard</sub> = 0，跳过 L2，直接最低分。表格做得再对也拿不到分。#7 由状态循环检测提前终止，按失败处理。</p>
+<p><strong>L2 验证脚本</strong>：这道题的验证脚本由模板参数生成，包含四条计分断言和一条门控：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">断言</th><th class="n" style="width:9%">权重</th><th>怎么判</th><th style="width:22%">#1 / #2 / #3</th></tr></thead>
+<tbody>
+<tr><td><strong>R1 三行数据正确</strong></td><td class="n">1.0</td><td>A2:C4 的发票号、日期与参数一致；金额是数值且等于参数（比较值，不比较显示格式）</td><td>✓ / ✗（文本）/ ✗（386.50）</td></tr>
+<tr><td><strong>R2 合计正确</strong></td><td class="n">0.5</td><td>C5 的值等于三张金额之和</td><td>✓ / ✗（0）/ ✗（3,711.50）</td></tr>
+<tr><td><strong>R3 按 xlsx 保存且有新数据</strong></td><td class="n">0.5</td><td>文件格式仍为 xlsx，且修改时间晚于任务开始（防止空操作通过，5.2）</td><td>✓ / ✓ / ✓</td></tr>
+<tr><td><strong>R4 回复正确</strong></td><td class="n">1.0</td><td>“已发送”中有一封对原邮件的回复，收件人包含财务，正文出现 3,681.50</td><td>✓ / ✓ / ✗（3,711.50）</td></tr>
+<tr><td><strong>G 副作用检查</strong></td><td class="n">门控</td><td>除 invoices.xlsx、~/invoices 下的 3 个文件和这封回复之外，没有其他文件、邮件被修改、删除或发送</td><td>✓ / ✓ / ✓</td></tr>
+</tbody></table></div>
+<p>按 5.4 的部分得分规则：全部通过得 1；否则得 0.3 × 通过断言的权重之和 / 3.0。#2 通过 R3、R4，得 0.3 × 1.5 / 3 = 0.15；#3 只通过 R3，得 0.05。<strong>副作用检查只做门控，不计入部分得分</strong>：如果它也按权重给分，什么都不做的轨迹（#7）也能因为“没有破坏任何东西”拿到分。</p>
+<p><strong>L3 整形</strong>：#4 在不需要提问的题上调用了 <code>call_user()</code>，扣 λ<sub>ask</sub> = 0.1（7.4）；这一项在信用分配时只挂在提问的那一步上，不摊给整条轨迹。所有轨迹都没有超过 60 步的软上限，没有步数惩罚。</p>
+
+<h3 id="p10-ca">10.6 三层信用分配在这道题上怎么算</h3>
+<p><strong>第一层：写入归因 × 原子断言。</strong>对每条断言 m 在有效的 6 条轨迹间单独算组内优势，再按 6.3 只回传给写过、定位过相关对象的步。以 #1 为例：C4 先被 T26 写成 2054，又被 T29 改成 2045，<strong>最后写入者是 T29</strong>，R1 的正优势记给 T29 和选中 C4 的 T28，打错的 T26 不分享这份功劳。如果同时用了 5.6 的 PBRS，T26 写入错值时 R1 的势能没有上升，T29 改正时才上升，结论一致。</p>
+<p>#3 暴露了写入归因的另一个盲区：<strong>信息依赖</strong>。C3 的错值由 T27″ 写入，但它只是照抄了 T17″ 记下的错误笔记，真正的错误发生在读数那一步。好在任务是参数化生成的，环境知道真实金额：把每一步“记下：”里的数字与参数比对，就能确定地找到第一个记错的步 T17″，不需要 VLM 去猜。于是 R1、R2、R4 的负优势主要记给 T17″（以及它之前没放大就读数的 T16″）；照抄笔记的 T27″ 执行得没有问题，按 6.4 的原则不罚。</p>
+<p><strong>第二层：快照分叉。</strong>#1 和 #2 在 T22 的快照分叉，前 22 步完全相同。分叉前的公共前缀用两支的均值 (1.00 + 0.15) / 2 = 0.575 作为价值估计；分叉后的步用 R<sub>branch</sub> − 0.575 计算：#1 后半段 +0.425，#2 后半段 −0.425。“把金额输入成带单位的文本”这个决定，被干净地和前 22 步的功劳分开了。</p>
+<p><strong>第三层：语义与 token。</strong>#3 的 T17″ 是“看错了”而不是“点偏了”，负优势落在 thought 里写下错误数字的 token 上。#2 的 <code>type("INV-0412\t2025-10-03\t1,280元\n")</code> 里，输入的内容是决策而不是定位，负优势落在内容 token 上。#4 的 −0.1 只挂在 T6 的 <code>call_user</code> 上。#1 的 T7 被环境注入的通知吞掉，在本组里它所在的轨迹是成功的，正常拿正优势；如果出现在失败的轨迹里，按 6.5 置 0。</p>
+
+<h3 id="p10-update">10.7 分段更新与异步闭环</h3>
+<p><strong>分段展平。</strong>读取双轨日志里“模型现场”那一轨，把 #1 按 7 次折叠切成 8 个训练段：S1 = T1–8、S2 = T9–14、S3 = T15–20、S4 = T21–26、S5 = T27–32、S6 = T33–38、S7 = T39–44、S8 = T45–46。每段里只有本段新生成的动作为 1；折叠摘要（由 Harness 按模板生成）、截图、已在上一段算过的动作都为 0（7.1）。Partial Rollout 不改变上下文，只改变策略版本，所以不额外切段；版本差异由每个 token 记录的行为策略概率处理。</p>
+<p><strong>目标函数。</strong>#1 的 token 来自 θ<sub>k</sub>、θ<sub>k+1</sub>、θ<sub>k+2</sub> 三个版本，推理侧和训练侧还有数值差异。更新时叠加三道防线：</p>
+<ol>
+<li><strong>跨段池化的序列级比率（GSPO）</strong>：同一条轨迹所有段里掩码为 1 的 token 放在一起算几何平均（7.1），每个 token 用它自己被采样时记录的行为策略概率。</li>
+<li><strong>IcePop 掩码</strong>：逐 token 比较训练侧与推理侧的概率，比率落在安全区间之外的 token 不参与梯度（3.3）。</li>
+<li><strong>非对称裁剪 + 全局 token 均值</strong>：保留 DAPO 的 Clip-Higher，给低概率但正确的做法（名称框导航、键盘快捷键）留出被推高的空间；组内全对或全错时由 Dynamic Sampling 过滤补采。</li>
+</ol>
+<div class="fm">s<sub>i</sub>(θ) = exp( <span class="fr"><span>1</span><span>|M<sub>i</sub>|</span></span> Σ<sub>t ∈ M<sub>i</sub></sub> log <span class="fr"><span>π<sub>θ</sub>(y<sub>t</sub> | c<sub>t</sub>, y<sub>&lt;t</sub>)</span><span>π<sub>behav</sub>(y<sub>t</sub> | c<sub>t</sub>, y<sub>&lt;t</sub>)</span></span> ),   M<sub>i</sub> = ∪<sub>u</sub> M<sub>i,u</sub><span class="c">M<sub>i,u</sub> 是第 i 条轨迹第 u 段里掩码为 1 的 token 集合；c<sub>t</sub> 是该 token 所在段的真实上下文；π<sub>behav</sub> 是采样时实际使用的策略版本给出的概率。步级优势（第 6 部分）在这个比率之外逐 token 相乘。</span></div>
+<p><strong>权重同步。</strong>训练器完成 θ<sub>k+2</sub> → θ<sub>k+3</sub> 之后，新权重异步推到推理集群；#8 这样停在半路的轨迹，在下一步开始前换上新权重继续跑，它的虚拟机一直没有停。下一轮循环开始。</p>
+<blockquote class="take"><p>46 步的轨迹里，真正“学到东西”的 token 不到一成，难点是让这一成 token 拿到对的符号和对的大小。</p><cite>截图、折叠摘要、报错文本都是 0；剩下的动作 token 里，T26 打错的金额不该分享 R1 的功劳，T29 的改正要被推高，#3 的错误要记在读数的 T17″ 而不是照抄的 T27″，#2 的输入格式要和前 22 步的功劳分开，#5 的“全部回复”要让整条轨迹归零。前九部分的每一个机制，都在为这些 token 的符号和大小服务。</cite></blockquote>
+</section>

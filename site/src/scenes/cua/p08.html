@@ -1,0 +1,90 @@
+
+<!-- ============================ 8 Route choice ============================ -->
+<section class="part" id="p8" style="--lc:#ffb400">
+<h2><span class="dot"></span>8. 路线选择：GRPO 族还是 PPO</h2>
+<p class="lede">零件都摆出来了，这一部分回答选型问题：CUA 的后训练应该走“GRPO 族 + 显式信用分配”，还是“Turn-level PPO（带 Critic）”？结论和创作类场景不同：<strong>短任务和中等长度的任务用 GRPO 族，任务长到几十上百步、每道题只跑得起一两条轨迹时，PPO 是真正有竞争力的选项</strong>。原因在于 CUA 的三个特点：奖励客观、状态可读、rollout 贵。</p>
+
+<h3 id="p8-frame">8.1 先纠正一个前提：环境和算法是正交的</h3>
+<p>“GRPO + 信用分配”和“PPO + 环境”不是对立的两个选项。虚拟机池、同构 Harness、验证脚本、状态探针是环境底座，两条路线都必须跑在它上面。真正的分叉只有一处：<strong>基线从哪里来</strong>。</p>
+<ul>
+<li><strong>Value-Free 路线</strong>：基线来自同一道题的其他轨迹（GRPO 族：DAPO、GSPO），步级信号来自 GiGPO 锚点、快照分叉和写入归因（第 6 部分）。</li>
+<li><strong>Value-Based 路线</strong>：基线来自一个学出来的价值函数 V(s)（Turn-level PPO，配合 2.8 的 VAPO 式稳定化手段），步级信号来自 TD 误差。</li>
+</ul>
+
+<h3 id="p8-cmp">8.2 在 CUA 的条件下逐项比较</h3>
+<h4>(1) rollout 成本：GRPO 的组是要花钱的</h4>
+<p>GRPO 的基线要靠同一道题采 G 条轨迹，G 通常取 8。在数学题上，8 条回答只是 8 次生成；在 CUA 里，8 条 50 步的轨迹意味着 8 台虚拟机各跑十几分钟（3.1）。PPO 的基线来自 Critic，同一道题跑 1–2 条就能算优势，同样的虚拟机预算可以覆盖 4–8 倍的题目。任务越长，这一项越偏向 PPO。</p>
+<h4>(2) Critic 能不能训准：CUA 比创作场景友好得多</h4>
+<p>创作场景里 Critic 难训，主要因为终局分是裁判的主观判断，跨题尺度不一，中间状态的好坏也说不清。CUA 正好相反：终局是验证脚本的 0/1，没有跨题的尺度偏差；中间状态离成功多远（“表头写好了、公式填到第 20 行”）看得出来，5.6 的断言势能甚至可以直接给出一个可靠的进度信号，作为 Critic 的辅助目标或 PBRS 塑形项。</p>
+<h4>(3) 异步与陈旧度：这一项仍然偏向 GRPO 族</h4>
+<p>为了掩盖虚拟机的长尾，rollout 必须异步，轨迹带着 1–3 个版本的延迟，开了 Partial Rollout 后一条轨迹还会由多个版本拼成（3.2）。Actor 可以靠 GSPO、IcePop 和解耦的目标函数容忍这些；Critic 拟合的是<strong>当前策略</strong>的价值，用旧策略的回报去回归会产生偏差。要么把陈旧度压到 0–1（牺牲吞吐），要么做 V-trace 一类的修正（增加复杂度）。</p>
+<h4>(4) GPU 配比：Critic 要占一份同规模的显存</h4>
+<p>Critic 通常与策略同规模、带视觉编码器，训练侧的参数、梯度、优化器状态几乎翻倍。不过 CUA 的瓶颈多半在虚拟机而不是 GPU（3.5），省下的 rollout 往往比多出来的显存更值钱，这一点和创作场景的权衡正好相反。</p>
+<h4>(5) 截图折叠：两条路线都绕不开，但 Critic 多一层要求</h4>
+<p>Critic 的输入也必须是折叠之后、模型实际看到的上下文（7.1），否则它估计的是“看得到全部历史的策略”的价值，和真实策略对不上。实际做法是在每一步的决策点上，用与策略相同的分段上下文估计 V(s<sub>k</sub>)。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">维度</th><th>Value-Free：GRPO 族 + 显式信用分配</th><th>Value-Based：Turn-level PPO</th><th style="width:17%">倾向</th></tr></thead>
+<tbody>
+<tr><td><strong>每道题的 rollout 成本</strong></td><td>G 条轨迹，长任务上很贵</td><td>1–2 条即可</td><td>长任务偏 PPO</td></tr>
+<tr><td><strong>Critic 可训性</strong></td><td>不需要</td><td>奖励客观、状态结构化，比创作场景容易</td><td>PPO 的障碍比通常小</td></tr>
+<tr><td><strong>高陈旧度下的稳定性</strong></td><td>强：GSPO + IcePop</td><td>弱：Critic 价值滞后，需要压陈旧度或做修正</td><td>Value-Free</td></tr>
+<tr><td><strong>GPU 配比</strong></td><td>省掉 Critic</td><td>训练侧多一个同规模模型</td><td>Value-Free，但 CUA 的瓶颈多在虚拟机</td></tr>
+<tr><td><strong>步级信用</strong></td><td>GiGPO 锚点、写入归因、关键步分叉，中短任务够用</td><td>TD 误差，任务越长越有优势</td><td>中短任务 Value-Free；长任务 PPO</td></tr>
+<tr><td><strong>组内公平比较</strong></td><td>同组同快照、同随机种子（2.3），比较干净</td><td>不需要组，但环境随机性直接进入 Critic 的方差</td><td>Value-Free</td></tr>
+</tbody></table></div>
+
+<h3 id="p8-region">8.3 两条路线的适用区域</h3>
+<figure class="fig" id="fig-region">
+<div class="fig-h">任务越长、每道题能跑的轨迹越少，Critic 越值得（定性示意，边界不是实测值）</div>
+<div class="sx w560"><svg viewBox="0 0 760 310" role="img" aria-label="横轴为任务步数，纵轴为每道题能负担的轨迹条数。左上大片区域适合 GRPO 族，右下长任务、少轨迹区域适合 Turn-level PPO，中间有一条两者皆可的过渡带">
+<g font-size="12.5">
+<rect x="80" y="20" width="640" height="230" fill="var(--blue-s)"/>
+<path d="M330 250 C430 214, 540 176, 720 120 L720 250 Z" fill="var(--grey-s)"/>
+<path d="M450 250 C540 222, 620 196, 720 166 L720 250 Z" fill="var(--amber-s)" stroke="#ffb400" stroke-width="1.5"/>
+<line x1="80" y1="250" x2="720" y2="250" stroke="var(--ink)"/><line x1="80" y1="20" x2="80" y2="250" stroke="var(--ink)"/>
+<g fill="var(--mute)" text-anchor="middle" font-size="11.5"><text x="96" y="268">1</text><text x="250" y="268">15</text><text x="440" y="268">30</text><text x="700" y="268">100</text></g>
+<text x="400" y="294" text-anchor="middle" fill="var(--ink2)">单条任务的步数 →</text>
+<g fill="var(--mute)" text-anchor="end" font-size="11.5"><text x="72" y="40">16</text><text x="72" y="150">4</text><text x="72" y="246">1</text></g>
+<text x="26" y="135" text-anchor="middle" fill="var(--ink2)" transform="rotate(-90 26 135)">每道题能负担的轨迹条数 →</text>
+<text x="290" y="180" text-anchor="middle" font-weight="800" fill="var(--blue)">GRPO 族 + 显式信用分配</text>
+<text x="290" y="199" text-anchor="middle" fill="var(--ink2)">组内比较，GiGPO、写入归因、分叉</text>
+<text x="596" y="238" text-anchor="middle" font-weight="800" fill="var(--amber)">Turn-level PPO</text>
+<text x="560" y="200" text-anchor="middle" fill="var(--ink2)" font-size="11.5" transform="rotate(-17 560 200)">过渡带：两者皆可</text>
+<circle cx="104" cy="44" r="8" fill="#0a5cff"/><text x="118" y="48" fill="var(--ink)" font-weight="700">单步定位 RL</text>
+<circle cx="236" cy="80" r="8" fill="#0a5cff"/><text x="250" y="76" fill="var(--ink)" font-weight="700">0.3 的表格任务</text><text x="250" y="93" fill="var(--ink2)" font-size="12">14 步，组 8 条</text>
+<circle cx="500" cy="150" r="8" fill="var(--paper)" stroke="#0a5cff" stroke-width="2.5"/><text x="514" y="146" fill="var(--ink)" font-weight="700">第 10 部分的推演任务</text><text x="514" y="163" fill="var(--ink2)" font-size="12">约 46 步，组 8 条</text>
+<circle cx="690" cy="226" r="8" fill="var(--paper)" stroke="#e6261f" stroke-width="2.5"/><text x="684" y="64" fill="var(--ink)" font-weight="700" text-anchor="end">100 步的跨应用长任务</text><text x="684" y="81" fill="var(--ink2)" font-size="12" text-anchor="end">每道题只跑得起 1–2 条</text>
+<path d="M684 88 C690 140, 694 180, 691 216" stroke="#e6261f" stroke-width="1.5" fill="none" stroke-dasharray="5 4"/>
+</g></svg></div>
+<figcaption>和创作场景的同一张图相比，PPO 的区域更大、过渡带更靠左：奖励客观、状态可读，让 Critic 更容易训准；虚拟机时间昂贵，让“每道题少跑几条”更有价值。2.8 提到 UI-TARS-2 的报告采用了 PPO 一类带 Critic 的方案做多轮 RL <span class="tag u"></span>，和这个判断方向一致。</figcaption>
+</figure>
+
+<h3 id="p8-chains">8.4 从 CUA 的特点一路推到选型：五条推导链</h3>
+<p>比起背结论，更有说服力的是把选择推出来：<strong>场景特点 + Harness 设计 → 逼出的 RL 问题 → 两个候选 → 选择和理由</strong>。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:4%">#</th><th style="width:22%">特点 + Harness 设计</th><th style="width:18%">逼出的问题</th><th style="width:22%">候选（前者被放弃）</th><th>选择与理由</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>界面状态会重复；虚拟机可以快照</td><td>中短任务的步级信用</td><td>只用轨迹级优势 vs GiGPO 锚点 + 关键步分叉</td><td>后者。重复的状态让 GiGPO 几乎零成本；分叉在拿不准的步上补对照实验。</td></tr>
+<tr><td>2</td><td>验证脚本由原子断言组成；状态探针每步记录</td><td>失败该记在哪几步头上</td><td>全轨迹平摊 vs 写入归因</td><td>后者。断言与写入记录都是现成的，把两者连起来不需要额外推理；遗漏型错误交给事后判断补位。</td></tr>
+<tr><td>3</td><td>虚拟机长尾、异步、Partial Rollout</td><td>陈旧度与训推不一致</td><td>整组等待 + token 级比率 vs 动态截断 + GSPO / IcePop</td><td>后者。不拆组屏障会让虚拟机大量空转；多版本拼接的轨迹需要序列级比率和异常 token 屏蔽。</td></tr>
+<tr><td>4</td><td>高水位截图折叠；双轨日志</td><td>折叠后的上下文上如何算梯度</td><td>未折叠全量重放 vs 按折叠边界分段</td><td>后者。比率必须在推理时的真实上下文上算；Critic 的输入同样要用分段后的上下文。</td></tr>
+<tr><td>5</td><td>任务长到 50–100 步；奖励客观、状态可读；虚拟机时间是主要成本</td><td>同组 8 条的 rollout 预算扛不住</td><td>继续 GRPO 族 vs Turn-level PPO</td><td>长任务上倾向后者：Critic 在 CUA 里训得准，省下的 rollout 比多出的显存值钱。前提是能把陈旧度控制住。</td></tr>
+</tbody></table></div>
+<blockquote class="take"><p>CUA 是少数让 PPO 重新有竞争力的 Agent 场景：奖励客观、状态可读、rollout 昂贵，三条都在给 Critic 加分。</p><cite>创作场景放弃 Critic，是因为主观奖励让它学不准、组内 Pairwise 又离不开 GRPO；CUA 不存在这两个问题，反而有一个创作场景没有的压力：每多采一条轨迹，就多占一台虚拟机十几分钟。选型不是比哪个算法更先进，而是看场景的约束落在哪一边。</cite></blockquote>
+
+<h3 id="p8-switch">8.5 什么时候切到 PPO，以及怎么切</h3>
+<p>三个信号同时出现时，值得认真考虑切换：</p>
+<ol>
+<li><strong>长任务上的组内方差消失。</strong>用了逆向课程（第 9 部分）和题目分层之后，大部分组仍然是全 0 或全 1，GRPO 拿不到梯度。</li>
+<li><strong>rollout 预算不够组。</strong>按虚拟机预算算，每道长任务平均只分得到 2–3 条轨迹，凑不满一组。</li>
+<li><strong>任务分布的重心移到 30 步以上。</strong>写入归因和分叉覆盖不到的链内细节越来越多。</li>
+</ol>
+<p>切换时不能直接上朴素 PPO，要做四件事：</p>
+<ul>
+<li><strong>Value Pretraining</strong>：用 GRPO 阶段积累的大量轨迹，先离线把 Critic 训到能大致估出“这个状态最终成功的概率”，再开始联合训练（2.8）。要注意这些轨迹来自旧策略，预训练只是热启动。</li>
+<li><strong>按步而不是按 token 估值</strong>：Critic 只在每一步的决策点上输出 V(s<sub>k</sub>)，输入是分段后的真实上下文（7.1）。</li>
+<li><strong>用断言势能帮 Critic</strong>：5.6 的 Φ(s<sub>k</sub>) 可以作为 PBRS 塑形项，也可以作为 Critic 的辅助回归目标，降低冷启动时的估计误差。</li>
+<li><strong>短任务不必跟着切</strong>：单步定位和 15 步以内的任务继续用 GRPO 族，两条路线可以在同一个训练系统里按任务长度分流。</li>
+</ul>
+<div class="ans"><div class="h">如果被问“你选哪条路线”，可以这样答</div><p>“环境底座是共用的：同构 Harness、虚拟机快照池、原子断言的验证脚本和每步的状态探针。在这个底座上，单步定位和中短任务我用 <strong>GRPO 族（DAPO / GSPO）+ GiGPO 锚点 + 写入归因 + 关键步快照分叉</strong>，异步下用 IcePop 兜底；组内同快照、同随机种子，比较干净，也不用养 Critic。任务长到 50 步以上、每道题只跑得起一两条轨迹时，我会切到 <strong>Turn-level PPO</strong>：CUA 的奖励是客观的 0/1，状态可以用断言读出进度，Critic 比在创作场景里容易训准，而省下的虚拟机时间正是长任务最缺的。切换前先用积累的轨迹做 Value Pretraining，并把陈旧度压到 1 以内。”</p></div>
+</section>

@@ -1,0 +1,167 @@
+<header class="chead">
+<h1>LLM 上的 RL：从 RLHF 到 GRPO 家族</h1>
+<p class="thesis">把第 1 章的公式搬到大模型上，有三件事变了：动作空间是整个词表，一条回答长达上万个 token，分数只在最后给一次。RLHF 用一个学出来的奖励模型加一个 critic 来应付；RLVR 改用程序判对错，GRPO 又把 critic 换成“同一道题多答几次、互相比较”。这一章讲清 GRPO 怎么算、它的四个隐藏假设，以及 DAPO、Dr.GRPO、GSPO 这些变体各自修了哪一处。</p>
+<div class="goals">
+<div><div class="gh">读完这一章，你应该能</div>
+<ul>
+<li>把文本生成写成 MDP，说出它和经典 RL 在动作空间、回合长度、奖励上的差别</li>
+<li>说清 RLHF-PPO 和 RLVR-GRPO 各要训练几个模型，advantage 分别从哪里来</li>
+<li>手算一组 GRPO advantage，解释为什么全对、全错的组没有信号</li>
+<li>指出 GRPO 里“除以标准差”和“按回答长度平均”各自带来什么偏置</li>
+<li>用一句话说出 DAPO、Dr.GRPO、GSPO、CISPO 各改了哪一处</li>
+</ul></div>
+<div class="pre"><div class="gh">先修</div><p><a href="learn-rl.html"><b>1</b>强化学习从零</a></p><p>尤其是 baseline 与 advantage（1.4）和 PPO-clip（1.7）。</p></div>
+</div>
+</header>
+
+<section class="part" id="llm-mdp">
+<h2><span class="dot"></span>2.1 把文本生成写成 MDP</h2>
+<p class="lede">第 1 章的老虎机只有三个动作、一步结束。LLM 生成一条回答，可以看成一个很长的决策过程：每写一个 token，就是做了一次选择。</p>
+<p>按第 1 章的记号对应过去：<strong>状态</strong>是前缀 h<sub>t</sub> = (x, a<sub>1</sub>, …, a<sub>t−1</sub>)，也就是题目加上已经写出的部分；<strong>动作</strong>是下一个 token a<sub>t</sub>；<strong>转移</strong>是确定的，把 a<sub>t</sub> 接到前缀后面；写到结束符（EOS）或长度上限时回合结束；<strong>奖励</strong>通常只在最后给一次，折扣取 γ = 1。这样定义的过程叫 <strong>token 级 MDP（Markov Decision Process，马尔可夫决策过程）</strong>。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>维度</th><th>经典 RL（Atari、机器人）</th><th>LLM 上的 RL</th></tr></thead>
+<tbody>
+<tr><td>动作空间</td><td>几个到几十个离散动作，或低维连续量</td><td>整个词表，约 10<sup>5</sup> 个 token</td></tr>
+<tr><td>转移</td><td>随机的，必须和环境交互才知道</td><td>生成阶段是确定的拼接；“环境”只是打分程序、工具或沙箱</td></tr>
+<tr><td>回合长度</td><td>10<sup>2</sup>–10<sup>3</sup> 步</td><td>10<sup>3</sup>–10<sup>5</sup> 个 token</td></tr>
+<tr><td>奖励</td><td>常常每步都有</td><td>通常只在结尾给一次</td></tr>
+<tr><td>初始策略</td><td>随机初始化</td><td>预训练 + SFT 之后，起点已经很强</td></tr>
+<tr><td>采样成本</td><td>模拟器便宜</td><td>逐 token 自回归解码，往往占一轮训练耗时的大头</td></tr>
+</tbody></table></div>
+<p class="src">表格整理自 <a href="llm-rl-slime.html#s8">LLM-RL 精读 §8</a>。</p>
+<p>同一件事有两种看法。<strong>bandit 视角</strong>把整条回答当成一个动作，只关心最后的分数；<strong>token 级 MDP 视角</strong>把每个 token 当成一个动作，原则上可以给不同 token 不同的功劳。后面你会看到，GRPO 恰好卡在两者中间：advantage 是按整条回答算的，重要性比值和裁剪却是按 token 算的。这个“中间状态”既是它简单的原因，也是它好几个毛病的来源。</p>
+<div class="note"><b>注意</b>“起点已经很强”这一行很关键。经典 RL 从随机策略开始，探索是头号难题；LLM 的初始策略已经会写像样的回答，RL 更像是在它会的东西里挑出更好的那些。2.6 节会回到这一点。</div>
+</section>
+
+<section class="part" id="llm-rlhf">
+<h2><span class="dot"></span>2.2 从 RLHF 到 RLVR：分数从哪里来</h2>
+<p class="lede">第 1 章默认“有一个打分程序”。在 LLM 上，这个程序从哪里来，决定了整套训练要养几个模型。</p>
+<p>最早把 RL 用到对话模型上的做法叫 <strong>RLHF（Reinforcement Learning from Human Feedback）</strong>，InstructGPT 是代表。“回答得好不好”没有程序能判，于是先让人对同一问题的两个回答标出偏好，用这些偏好训练一个<strong>奖励模型（reward model, RM）</strong>，让它给任意回答打一个分；再用 PPO 优化策略，PPO 需要一个 critic 来估计每个前缀的价值；为了防止策略为了刷高 RM 的分数而把话说坏，还要一个冻结的<strong>参考模型（reference model）</strong>计算 KL 惩罚。加上策略本身，一共四个大模型。</p>
+<p>数学题、编程题这类任务有一个好处：对错可以用程序判定。答案和标准答案一致、代码通过单元测试，就给 1 分。用程序打分的 RL 叫 <strong>RLVR（Reinforcement Learning with Verifiable Rewards，可验证奖励的强化学习）</strong>。它省掉了奖励模型，也避免了奖励模型被策略钻空子的一大类问题。DeepSeekMath 提出的 <strong>GRPO（Group Relative Policy Optimization）</strong>又省掉了 critic：同一道题采好几条回答，用它们的平均分当 baseline。要训练的网络只剩策略本身。</p>
+
+<figure class="fig" id="fig-rlhf">
+<div class="fig-h">两条路线的差别，就在 advantage 从哪里来</div>
+<p class="fig-s">实线框是要训练或在线推理的大模型，虚线框是冻结的或可选的。</p>
+<div class="sx w720"><svg viewBox="0 0 880 300" role="img" aria-label="RLHF-PPO 与 RLVR-GRPO 所需模型的对比">
+<defs><marker id="rhA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<text x="20" y="28" font-size="15" font-weight="700" fill="var(--ink)">RLHF-PPO：四个模型</text>
+<rect x="20" y="44" width="130" height="58" rx="10" fill="var(--violet-s)" stroke="var(--violet)" stroke-width="2"/><text x="85" y="70" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">策略</text><text x="85" y="90" text-anchor="middle" font-size="12" fill="var(--ink2)">训练</text>
+<rect x="190" y="44" width="150" height="58" rx="10" fill="var(--amber-s)" stroke="var(--amber)" stroke-width="2"/><text x="265" y="70" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">奖励模型</text><text x="265" y="90" text-anchor="middle" font-size="12" fill="var(--ink2)">先用人类偏好训练</text>
+<rect x="380" y="44" width="130" height="58" rx="10" fill="var(--blue-s)" stroke="var(--blue)" stroke-width="2"/><text x="445" y="70" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">Critic</text><text x="445" y="90" text-anchor="middle" font-size="12" fill="var(--ink2)">训练，估计 V(h)</text>
+<rect x="550" y="44" width="130" height="58" rx="10" fill="var(--paper)" stroke="var(--ink2)" stroke-dasharray="5 4"/><text x="615" y="70" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">参考模型</text><text x="615" y="90" text-anchor="middle" font-size="12" fill="var(--ink2)">冻结，算 KL</text>
+<path d="M700 73 H738" stroke="var(--ink2)" stroke-width="1.6" marker-end="url(#rhA)"/>
+<text x="746" y="68" font-size="12.5" fill="var(--ink)">逐 token 的</text><text x="746" y="86" font-size="12.5" fill="var(--ink)">advantage（GAE）</text>
+<line x1="20" y1="140" x2="860" y2="140" stroke="var(--line)" stroke-dasharray="4 5"/>
+<text x="20" y="176" font-size="15" font-weight="700" fill="var(--ink)">RLVR-GRPO：一个模型 + 一段程序</text>
+<rect x="20" y="192" width="130" height="58" rx="10" fill="var(--violet-s)" stroke="var(--violet)" stroke-width="2"/><text x="85" y="218" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">策略</text><text x="85" y="238" text-anchor="middle" font-size="12" fill="var(--ink2)">同一题采 G 条</text>
+<rect x="190" y="192" width="150" height="58" rx="10" fill="var(--green-s)" stroke="var(--green)" stroke-width="2"/><text x="265" y="218" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">验证程序</text><text x="265" y="238" text-anchor="middle" font-size="12" fill="var(--ink2)">判对错，不用训练</text>
+<rect x="380" y="192" width="130" height="58" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="445" y="218" text-anchor="middle" font-size="14" font-weight="700" fill="var(--mute)">没有 critic</text><text x="445" y="238" text-anchor="middle" font-size="12" fill="var(--mute)">组内平均分代替</text>
+<rect x="550" y="192" width="130" height="58" rx="10" fill="var(--paper)" stroke="var(--ink2)" stroke-dasharray="5 4"/><text x="615" y="218" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">参考模型</text><text x="615" y="238" text-anchor="middle" font-size="12" fill="var(--ink2)">可选，很多配方去掉</text>
+<path d="M700 221 H738" stroke="var(--ink2)" stroke-width="1.6" marker-end="url(#rhA)"/>
+<text x="746" y="216" font-size="12.5" fill="var(--ink)">整条回答共用</text><text x="746" y="234" font-size="12.5" fill="var(--ink)">一个 advantage</text>
+<text x="20" y="282" font-size="12.5" fill="var(--ink2)">GRPO 的代价：失去逐 token 的信用分配；每道题要多采几条回答，生成成本按 G 倍增长。</text>
+</svg></div>
+<figcaption><b>读法：</b>两条路线都还是第 1 章的策略梯度，差别只在 advantage 的来源。RLHF 用 critic 给每个 token 一个 R − V(h<sub>t</sub>)，RLVR-GRPO 用同组平均分给整条回答一个数。</figcaption>
+</figure>
+
+<blockquote class="take"><p>从 RLHF 到 GRPO，省掉的不是“算法复杂度”，而是两个会被策略钻空子、也会吃掉一半显存的模型。</p><cite>奖励模型是学出来的，策略越强越容易找到它打分的漏洞；critic 要和策略一样大，学不准还会给梯度带来偏差。RLVR 用程序判分、GRPO 用组内比较，把这两个风险源一起拿掉了。代价是 GRPO 只适用于“同一道题可以便宜地多答几次”的场景，也放弃了逐 token 的信用分配。这两个代价在第 3 章以后的 agent 任务里都会变贵：一条轨迹要跑几分钟，几十轮里只有一个分数。</cite></blockquote>
+</section>
+
+<section class="part" id="llm-grpo">
+<h2><span class="dot"></span>2.3 GRPO：用组内比较代替 critic</h2>
+<p class="lede">GRPO 的全部新意只有一个公式：同一道题采 G 条回答，用这一组的平均分和标准差把分数标准化，得到每条回答的 advantage。</p>
+<div class="fm">R̄ = (1/G) Σ<sub>i</sub> R<sub>i</sub>,   σ = std(R<sub>1</sub>, …, R<sub>G</sub>),   A<sub>i</sub> = (R<sub>i</sub> − R̄) / (σ + ε)<span class="c">同一条回答里的所有 token 共用 A<sub>i</sub>。之后的裁剪目标照搬 PPO：每个 token 的比值 r<sub>i,t</sub> = π<sub>θ</sub> / π<sub>old</sub>，取 min(r A, clip(r) A)，先对每条回答的 token 求平均，再对回答求平均。</span></div>
+<p>它就是第 1 章 baseline 思想的一个具体实现：baseline 是“这道题在当前策略下的平均分”，用同组样本现场估计，不需要 critic。手算一组：8 条回答 4 对 4 错，R̄ = 0.5，中心化后是 ±0.5。PyTorch 的 <code>std()</code> 默认是样本标准差（除以 G − 1），等于 √(8 × 0.25 / 7) ≈ 0.535，所以 A = ±0.5 / 0.535 ≈ ±0.935。如果只有 1 对 7 错，对的那条拿到 A ≈ +2.47，错的每条只有 −0.35：稀有的成功被大幅放大。这些算例与 <a href="llm-rl-slime.html#s12">LLM-RL 精读 §12</a> 对着 slime 源码的手算一致。</p>
+
+<figure class="fig lab" id="fig-grpo">
+<div class="fig-h">点一点：一组 8 条回答的 advantage</div>
+<p class="fig-s">点任意一条回答切换它的分数（对 = 1，错 = 0）。也可以先选一个预设。</p>
+<div class="ctrl"><span class="lab">预设</span><button class="sg" type="button" data-gp="4">4 对 4 错</button><button class="sg" type="button" data-gp="1">1 对 7 错</button><button class="sg" type="button" data-gp="7">7 对 1 错</button><button class="sg" type="button" data-gp="8">全对</button><span class="lab" style="margin-left:8px">标准化</span><button class="sg" type="button" data-gs="1" aria-pressed="true">除以标准差</button><button class="sg" type="button" data-gs="0" aria-pressed="false">只减均值</button></div>
+<div id="gpCells" class="gpc"></div>
+<div class="out" id="gpOut"></div>
+<figcaption><b>看什么：</b>切到“全对”，所有 advantage 都是 0，这一组白白占了生成时间。选“1 对 7 错”，再在两种标准化之间切换：那条成功回答的 advantage 从只减均值时的 +0.875 变成 +2.47。</figcaption>
+</figure>
+
+<p>“全对或全错的组没有信号”是 GRPO 最实际的约束。一道题模型永远做对，或者永远做不对，组内方差为零，advantage 全是 0，这道题对训练毫无贡献。所以一道题能提供多少信号，取决于模型在这道题上的正确率 p 和组大小 G。下面这张图把它算出来：</p>
+<figure class="fig lab" id="fig-gsig">
+<div class="fig-h">一道题能贡献多少信号，取决于它的正确率</div>
+<p class="fig-s">横轴是模型在这道题上的正确率 p。蓝线：一组 G 条回答里至少有一对一错（组内有差异）的概率。另外两条线是一组 advantage 的<strong>均方根</strong> √(平均 A²)，粗略代表这一组推动参数的力度，分“除以标准差”和“只减均值”两种；全部按二项分布精确求期望，不是模拟。</p>
+<div class="rg"><span>组大小 G</span><b id="gsGV">8</b><input type="range" id="gsG" min="2" max="32" step="1" value="8" aria-label="组大小"></div>
+<div class="sx w560"><svg id="gsSvg" viewBox="0 0 820 280" role="img" aria-label="组内有方差的概率与平均 advantage 大小随正确率的变化"></svg></div>
+<div class="out" id="gsOut"></div>
+<figcaption><b>看什么：</b>G = 8 时，正确率 0.95 的题只有三成多的组有信号；把 G 调到 32，这个比例升到八成。再看两条均方根曲线：虚线“除以标准差”和蓝线形状完全一样，因为只要组内有差异，除以样本标准差后一组 advantage 的均方根总是 √((G − 1)/G)，题目难易不再影响权重，只剩“有没有差异”这一个因素。红线“只减均值”在两头掉得更快：除了“有没有差异”，它还按 m(1 − m) 给中等难度的题更大的权重。下一节讲这为什么被叫作一种偏置。</figcaption>
+</figure>
+<p>这张图解释了两种常见做法。<strong>Dynamic sampling</strong>（DAPO 提出）：采样之后直接丢掉组内全对或全错的组，再补采别的题，保证每个 batch 里都是有信号的组。<strong>按正确率筛题</strong>：训练前先用当前模型把题库跑一遍，只留正确率在 0 和 1 之间（或者某个区间）的题。两种做法都在做同一件事：让算力花在“模型有时对、有时错”的题上。第 4 章讲 curriculum 时会把它推广到“任务分布要跟着模型能力走”。</p>
+<p>想看组内 advantage 怎样一路变成一个 token 的损失，可以接着做<a href="rollout.html#group">九步图解的第 5 步</a>，它用的就是这一套计算。</p>
+</section>
+
+<section class="part" id="llm-bias">
+<h2><span class="dot"></span>2.4 GRPO 的四个隐藏假设</h2>
+<p class="lede">GRPO 的公式看起来只是“减均值、除标准差”，但每一步都偷偷做了一个假设。后来的一串变体，几乎都是在修其中一个。</p>
+<h3 id="llm-bias-self">组均值里包含了自己</h3>
+<p>第 1 章证明 baseline 不改变期望时，要求 baseline 不依赖当前动作。可 R̄ 里有 R<sub>i</sub> 自己。好在 G 条回答是独立采样的，展开以后第 i 条的梯度贡献是 (1 − 1/G) · E[R<sub>i</sub> · score<sub>i</sub>] 再减去一项期望为零的东西：方向不变，只是整体被缩小成 (1 − 1/G) 倍，G = 8 时是 0.875。想完全无偏，可以用 <strong>leave-one-out</strong> baseline，即用“除自己以外其他 G − 1 条的平均分”，RLOO 就是这样做的。不过要记住，“期望为零的那一项”依赖样本真的来自当前策略；第 6 章会看到，推理引擎和训练引擎的数值差异会让它不再为零。</p>
+<h3 id="llm-bias-std">除以标准差，引入了难度偏置</h3>
+<p>标准差 σ 是从同一组样本里估出来的。几乎全对或几乎全错的题 σ 很小，除下去之后 advantage 被放大；上一节的图说明，放大的结果是每个有差异的组拿到同样的更新尺度，7 对 1 错的题和 4 对 4 错的题一样重。<strong>Dr.GRPO</strong>（“GRPO Done Right”）指出这是一种<strong>难度偏置</strong>：训练会过多地关注极易和极难的题，建议只减均值、不除标准差。slime 里对应 <code>--disable-grpo-std-normalization</code>。不过这不是非黑即白：如果你恰好希望模型多学“偶尔才做对”的难题，放大稀有成功正是你要的。关键是知道自己选了什么。</p>
+<h3 id="llm-bias-zero">全对、全错的组没有信号</h3>
+<p>上一节已经算过。它的推论是：<strong>题库的难度分布直接决定了 GRPO 的有效 batch 大小</strong>。一个 batch 512 道题，如果一半全对、四分之一全错，真正在学的只有 128 道。监控“有信号的组占多少”，比监控 loss 有用得多。</p>
+<h3 id="llm-bias-len">按回答长度平均，引入了长度偏置</h3>
+<p>原始 GRPO 先对每条回答的 token 求平均（除以这条回答的长度 T<sub>i</sub>），再对回答求平均，叫 <strong>sample mean</strong>。这样长回答里每个 token 的权重就更小。对一条错误回答（A &lt; 0）来说，写得越长，每个 token 分到的惩罚越少；模型可能学到“答错的时候写长一点”。另一种聚合是把所有回答的 token 放在一起平均，叫 <strong>token mean</strong>，每个 token 权重相同。DAPO 改用 token mean（token-level loss），Dr.GRPO 则建议用一个与回答长度无关的常数做分母。</p>
+<figure class="fig lab" id="fig-len">
+<div class="fig-h">一条错误回答写长一点，每个 token 少挨多少罚</div>
+<p class="fig-s">一组里有一条正确的短回答（A = +1，长度 200）和一条错误回答（A = −1）。拖动错误回答的长度，比较两种聚合方式下，错误回答里每个 token 被压低的力度。</p>
+<div class="rg"><span>错误回答的长度（token）</span><b id="lnTV">400</b><input type="range" id="lnT" min="100" max="4000" step="100" value="400" aria-label="错误回答长度"></div>
+<div class="bars wide" id="lnBars"></div>
+<div class="out" id="lnOut"></div>
+</figure>
+
+<blockquote class="take"><p>GRPO 的每一个“归一化”，都悄悄改变了“谁的梯度更大”。</p><cite>除以组内标准差，改变了不同难度的题之间的权重；除以回答长度，改变了长回答和短回答之间的权重；减去包含自己的均值，改变了整体尺度。它们单独看都是合理的工程选择，合在一起，就是模型学到“写长一点”“偏爱极端题”这类行为的来源。读一篇 GRPO 变体论文，先问它改的是哪一个归一化，通常就能看懂一半。</cite></blockquote>
+</section>
+
+<section class="part" id="llm-family">
+<h2><span class="dot"></span>2.5 GRPO 家族：每个变体改了哪一处</h2>
+<p class="lede">这些方法共用“组内 advantage + token 级重要性比值”的骨架，区别只在四个地方：比值取 token 级还是序列级、怎么裁剪、被裁剪的 token 还有没有梯度、要不要 critic。</p>
+<div class="def"><span class="t">Entropy collapse<small>熵坍缩</small></span>
+<p>策略分布的熵（不确定性）在训练中迅速下降：模型对每个位置都变得非常确定，同一道题采 8 次几乎得到同样的回答。组内没有差异，GRPO 就没有信号，探索也停了。它是 RLVR 训练里最常见的失败症状之一。</p></div>
+<p>为什么 PPO 的裁剪会加速熵坍缩？看第 1 章的表：A &gt; 0 时比值超过 1 + ε 就不再有梯度。取 ε = 0.2，一个概率 0.01 的 token 就算这次带来了成功，一轮更新里最多只能涨到 0.012；一个概率 0.9 的 token 上限是 1.08，实际上不受限制。裁剪对“冷门但有用”的 token 更不友好，结果是分布越来越集中。<strong>Clip-higher</strong> 把上界 ε<sub>high</sub> 单独调大（DAPO 用 0.28，下界保持 0.2），那个 0.01 的 token 能涨到 0.0128，上涨空间多了四成。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>方法</th><th>改了哪一处</th><th>想修的问题</th></tr></thead>
+<tbody>
+<tr><td><strong>DAPO</strong></td><td>clip-higher（ε<sub>high</sub> &gt; ε<sub>low</sub>）；dynamic sampling；token mean；对超长回答做奖励整形</td><td>熵坍缩、无信号的组、长度偏置、截断回答的噪声</td></tr>
+<tr><td><strong>Dr.GRPO</strong></td><td>去掉除以标准差，去掉按回答长度的归一化</td><td>难度偏置、长度偏置</td></tr>
+<tr><td><strong>GSPO</strong>（Qwen）</td><td>重要性比值改成序列级：对整条回答的 log 比值取平均再取指数，整条回答一起裁剪</td><td>token 级比值在长序列、MoE 上方差大，单个 token 的抖动触发裁剪</td></tr>
+<tr><td><strong>CISPO</strong>（MiniMax）</td><td>裁剪的是“权重”而不是“目标”：被裁剪的 token 仍有梯度，只是系数被限幅</td><td>PPO 裁剪让一些关键 token（如反思用的转折词）完全失去梯度</td></tr>
+<tr><td><strong>REINFORCE++</strong></td><td>不分组；KL 放进每个 token 的奖励，全 batch 一起做标准化</td><td>每道题只采一条也能用；避免组内统计量的噪声</td></tr>
+<tr><td><strong>PPO + critic</strong>（VAPO 等）</td><td>保留 critic，逐 token 估计 advantage</td><td>长推理、长轨迹上的信用分配</td></tr>
+</tbody></table></div>
+<p class="src">方法与 slime 开关的对应见 <a href="llm-rl-slime.html#s13">LLM-RL 精读 §13</a>；Infra 视角（序列级比值要跨 context parallel 收齐整条序列、critic 要和 actor 抢同一批卡）见 <a href="rl-infra-slime.html#s15">RL Infra 精读 §15</a>。</p>
+<p>CISPO 和 PPO 的差别值得多想一下。PPO 裁剪后梯度为零，等于说“这些 token 这次不参与更新”；CISPO 把裁剪后的比值当成一个不求导的常数乘在 log π<sub>θ</sub> 上，所有 token 都贡献梯度，只是幅度被限制。第 6 章的 TIS 用的也是“停止梯度的系数”这个思路，只是它修的是训推之间的差异，而不是新旧策略之间的差异。</p>
+<blockquote class="take why"><p>GRPO 家族的分歧，归根到底是在问：哪一层的随机性该算在策略头上？</p><cite>token 级比值认为每个 token 的概率变化都该单独约束，序列级比值认为只有整条回答的变化才有意义；PPO 裁剪认为越界的 token 该退出这一轮，CISPO 认为它们只是该被限速。没有哪个答案在所有场景都对：回答越长、模型越大（尤其是 MoE 的路由会抖），token 级噪声越大，序列级和保留梯度的方案就越占优。</cite></blockquote>
+</section>
+
+<section class="part" id="llm-what">
+<h2><span class="dot"></span>2.6 RLVR 到底教会了模型什么</h2>
+<p class="lede">回到第 1 章的那句暴论：策略梯度只能推高采得到的好样本。在一个已经很强的初始模型上，这意味着什么？</p>
+<p>衡量“模型会不会做一道题”有两个口径。<strong>Pass@1</strong> 是采一次就做对的概率；<strong>pass@k</strong> 是采 k 次至少有一次做对的概率。pass@1 衡量“稳定地做对”，pass@k 在 k 很大时近似衡量“这道题在不在模型的能力范围里”。Yue 等（2025，arXiv 2504.13837）比较了 base 模型和 RLVR 训练后模型的 pass@k：k 小的时候 RL 模型明显更好，k 增大到几十、几百时，base 模型追平甚至反超。他们据此认为，RLVR 主要是把模型本来就能采到的正确推理变得更容易被采到，而不是教会它原来完全不会的东西。</p>
+<p>这个结论有争议：也有工作（如 ProRL，arXiv 2505.24864）报告，训练足够久、配合 KL 约束和定期重置参考模型，RL 可以解出 base 模型大量采样也解不出的题。pass@1 和 pass@k 也不一定同向：本站调研里的 <a href="reader.html#doc-trends-h9">ActObs</a> 在 SFT 阶段多监督了工具返回，之后的 RL 让 8B 模型在 Terminal-Bench 上 pass@16 提高 3.4 个百分点，pass@1 却有退步。本站没有复现这些实验，只把它当作理解 RLVR 的一个视角。它解释了三件实际的事：为什么 RL 之前几乎总是先做 SFT（把好答案放进采得到的范围）；为什么熵坍缩是致命的（分布一旦收窄，能“挑选”的东西就没了）；为什么题目难度要落在模型“有时会、有时不会”的区间（2.3 的图）。</p>
+<blockquote class="take"><p>在大模型上，RL 更像“挑选”而不是“发明”：它擅长把偶尔做对变成经常做对，不擅长把从没做对变成做对。</p><cite>这句话的依据是 pass@k 的对比和策略梯度本身的形式；它的边界是“采样预算固定、训练长度有限”，有证据表明长时间训练加上维持探索的手段可以突破一部分。落到 agent 上，它给出一个很实用的推论：如果模型在你的任务上 pass@16 都接近零，先别急着上 RL，先想办法让它偶尔做对（更好的 SFT 数据、更简单的子任务、更强的 harness），第 4 章和两个场景章都会回到这一点。</cite></blockquote>
+</section>
+
+<section class="part" id="llm-recap">
+<h2><span class="dot"></span>2.7 小结与自测</h2>
+<div class="recap"><ol>
+<li>LLM 生成可以写成 token 级 MDP：状态是前缀，动作是下一个 token，转移确定，奖励通常只在结尾。</li>
+<li>RLHF-PPO 需要策略、奖励模型、critic、参考模型四个大模型；RLVR 用程序判分，GRPO 用组内平均分代替 critic。</li>
+<li>GRPO 的 advantage = (R<sub>i</sub> − 组均值) / 组标准差，整条回答的 token 共用；全对、全错的组没有信号。</li>
+<li>四个隐藏假设：组均值含自己（缩放 1 − 1/G）、除以标准差（难度偏置）、无方差组浪费算力、按长度平均（长度偏置）。</li>
+<li>变体各改一处：DAPO（clip-higher、dynamic sampling、token mean）、Dr.GRPO（去两个归一化）、GSPO（序列级比值）、CISPO（裁剪权重但保留梯度）。</li>
+<li>RLVR 更擅长把“偶尔做对”变成“经常做对”；pass@k 接近零的任务，先解决“做对一次”。</li>
+</ol></div>
+<div class="quiz">
+<details><summary>1. 一个 batch 512 道题，日志显示平均 reward 0.62，但模型几乎不进步。你第一个想看的指标是什么？</summary><div><p>组内有方差的组占多少（或者全对 / 全错组的比例）。平均 reward 0.62 可能是一半题全对、一部分全错，真正提供信号的组很少。如果是这样，做 dynamic sampling 或按正确率筛题。</p></div></details>
+<details><summary>2. 1 对 7 错的组里，那条正确回答的 advantage 是多少（除以样本标准差）？如果只减均值呢？</summary><div><p>均值 0.125，中心化后正确的那条是 +0.875，错的每条是 −0.125。偏差平方和 = 0.875² + 7 × 0.125² = 0.875，除以 G − 1 = 7 得 0.125，开方得 σ ≈ 0.354，所以 A ≈ +2.47。只减均值时 A = +0.875。</p></div></details>
+<details><summary>3. 为什么说 sample mean 会让模型倾向于“答错时写长”？token mean 完全解决了吗？</summary><div><p>sample mean 先除以每条回答的长度，错误回答越长，每个 token 分到的负梯度越小。token mean 让每个 token 权重相同，消除了这一项；但如果正确回答系统性地更短，总梯度里长回答的 token 仍然更多，长度和奖励之间的相关性还需要单独检查。</p></div></details>
+<details><summary>4. clip-higher 为什么能缓解熵坍缩？</summary><div><p>PPO 的上界按比值裁剪，低概率 token 即使带来成功，概率也只能涨一个很小的绝对量；高概率 token 则几乎不受限制。分布因此越来越集中。把上界单独放宽，给低概率但有用的 token 更多上涨空间，熵下降得慢一些。</p></div></details>
+<details><summary>5. 某个 agent 任务上，SFT 模型 pass@16 只有 2%。直接上 GRPO（G = 8）会怎样？</summary><div><p>绝大多数组全错，advantage 全为零，训练几乎没有信号，算力被浪费在生成上。应该先提高“偶尔做对”的概率：更好的 SFT 数据、拆成更简单的子任务、改进 harness，或者加大 G 并只保留有信号的组。</p></div></details>
+</div>
+<p class="deeper">想读得更深：<a href="llm-rl-slime.html#s12">LLM-RL 精读 §12 GRPO 与 slime 源码</a>、<a href="llm-rl-slime.html#s13">§13 同族变体</a>、<a href="infra-roadmap.html#s06">基础设施路线：优化目标的分歧</a>；路线图里的 <a href="map.html#grpo">GRPO：组内比较</a>、<a href="map.html#grpo-family">GRPO 同族变体</a>。</p>
+</section>

@@ -1,0 +1,148 @@
+
+<!-- ============================ 2 ============================ -->
+<section class="part" id="p2" style="--lc:#0a5cff">
+<h2><span class="dot"></span>2. RL 算法：单步定位与多步任务</h2>
+<p class="lede">读算法演进要看一条因果链：训练中出现了什么现象 → 数学上根因在哪 → 目标函数改了哪一项。这一部分先讲清 PPO 和 GRPO 的基本零件，再把 CUA 的 RL 分成两类问题：只预测下一步、用规则判对错的单步 RL，和在真实环境里跑完整任务的多步 RL。两类问题各有自己的坑，最后讨论 GiGPO 和带 Critic 的 PPO 为什么在 CUA 场景里比在创作场景里更有竞争力。</p>
+
+<h3 id="p2-basic">2.1 先把 PPO 的四个零件讲清楚</h3>
+<div class="def"><span class="t">Policy Gradient<small>策略梯度</small></span><p>RL 更新的基本形式：对每个生成的 token，按 advantage 的正负提高或降低它的对数概率，即梯度方向为 A·∇log π<sub>θ</sub>(token)。</p></div>
+<div class="def"><span class="t">Importance Sampling Ratio<small>重要性采样比率</small></span><p>数据由旧策略 π<sub>old</sub> 采样，更新的却是当前策略 π<sub>θ</sub>，用比率 ρ = π<sub>θ</sub>(y<sub>t</sub>)/π<sub>old</sub>(y<sub>t</sub>) 修正两者的差异。ρ 离 1 越远，说明这批数据越“过时”。</p></div>
+<div class="def"><span class="t">Clipping<small>裁剪</small></span><p>PPO 把 ρ 限制在 [1−ε, 1+ε]（通常 ε = 0.2）内计算目标，超出部分不再提供梯度，防止一次更新把策略推得太远。</p></div>
+<div class="fm">L<sup>PPO</sup>(θ) = E<sub>t</sub>[ min( ρ<sub>t</sub>(θ)·A<sub>t</sub> , clip(ρ<sub>t</sub>(θ), 1−ε, 1+ε)·A<sub>t</sub> ) ]<span class="c">对正 advantage，概率最多涨到 1+ε 倍就不再奖励；对负 advantage，最多降到 1−ε 倍就不再惩罚。</span></div>
+<div class="def"><span class="t">Critic / Value Function 与 GAE<small>价值函数与广义优势估计</small></span><p>Critic 是另一个网络 V<sub>φ</sub>(s)，预测“从状态 s 出发，按当前策略最终能拿多少分”。有了它，每一步的 advantage 可以写成“实际得到的 − 预测的”，即 TD 误差 δ<sub>t</sub> = r<sub>t</sub> + γV(s<sub>t+1</sub>) − V(s<sub>t</sub>)。GAE 把未来若干步的 δ 按 (γλ) 衰减加权求和：γ 控制多看重远期回报，λ 在“信 Critic 的估计（偏差大、方差小）”和“信真实回报（无偏、方差大）”之间折中。</p></div>
+<p>PPO 的主要成本在 Critic：它和 Actor 同等规模，带视觉编码器，训练显存接近翻倍，而且冷启动时估不准。不过和创作类任务相比，CUA 的 Critic 有一个明显的优势：<strong>状态是结构化的、任务进度大多看得出来、奖励是客观的 0/1</strong>。“表头已经写好、公式已经填到第 20 行”这种状态的价值，比“这张图有没有高级感”好估得多。2.8 会回到这一点。</p>
+
+<h3 id="p2-two">2.2 CUA 的 RL 有两类问题</h3>
+<div class="def"><span class="t">RLVR<small>可验证奖励的强化学习</small></span><p>Reinforcement Learning with Verifiable Rewards：奖励由程序判定而不是由模型打分，例如数学题比对答案、代码跑单元测试。CUA 场景里对应的是“坐标是否落在目标元素内”（单步）和“验证脚本是否通过”（多步）。</p></div>
+<figure class="fig" id="fig-two">
+<div class="fig-h">单步 RL 与多步 RL：数据、奖励、学到的东西都不同</div>
+<div class="sx w640"><svg viewBox="0 0 860 300" role="img" aria-label="单步与多步 CUA 强化学习对比">
+<defs><marker id="twA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<text x="20" y="24" font-size="14" font-weight="800" fill="var(--blue)">单步 RL（离线、静态数据）</text>
+<rect x="20" y="40" width="170" height="62" rx="8" fill="var(--soft)" stroke="var(--line)"/><text x="32" y="64" font-size="12.5" font-weight="700" fill="var(--ink)">一条静态样本</text><text x="32" y="86" font-size="11.5" fill="var(--ink2)">截图 + 任务 + 历史动作</text>
+<rect x="230" y="40" width="180" height="62" rx="8" fill="#0a5cff"/><text x="242" y="64" font-size="12.5" font-weight="700" fill="#fff">采 G 个“下一步”</text><text x="242" y="86" font-size="11.5" fill="#dbe6ff">click(…)、type(…) 各不相同</text>
+<rect x="230" y="126" width="180" height="78" rx="8" fill="var(--green-s)"/><text x="242" y="150" font-size="12.5" font-weight="700" fill="var(--green)">规则奖励</text><text x="242" y="170" font-size="11.5" fill="var(--ink)">动作类型对不对</text><text x="242" y="188" font-size="11.5" fill="var(--ink)">坐标是否落在目标框内</text>
+<path d="M190 71 H226" stroke="var(--ink2)" stroke-width="1.8" marker-end="url(#twA)"/><path d="M320 102 V122" stroke="var(--ink2)" stroke-width="1.8" marker-end="url(#twA)"/>
+<text x="20" y="232" font-size="12" fill="var(--ink2)">不需要环境，便宜、快；</text><text x="20" y="250" font-size="12" fill="var(--ink2)">学到：定位精度、单步动作选择</text><text x="20" y="268" font-size="12" fill="var(--red)">学不到：长程规划、出错后恢复</text>
+<text x="20" y="288" font-size="11.5" fill="var(--mute)">代表：UI-R1、GUI-R1、InfiGUI-R1、GUI-G1</text>
+<line x1="440" x2="440" y1="16" y2="290" stroke="var(--line)" stroke-width="2"/>
+<text x="460" y="24" font-size="14" font-weight="800" fill="var(--red)">多步 RL（在线、真实环境）</text>
+<rect x="460" y="40" width="120" height="62" rx="8" fill="var(--soft)" stroke="var(--line)"/><text x="472" y="64" font-size="12.5" font-weight="700" fill="var(--ink)">任务 + 快照</text><text x="472" y="86" font-size="11.5" fill="var(--ink2)">初始系统状态</text>
+<rect x="610" y="40" width="230" height="62" rx="8" fill="#e6261f"/><text x="622" y="64" font-size="12.5" font-weight="700" fill="#fff">在虚拟机里跑 G 条完整轨迹</text><text x="622" y="86" font-size="11.5" fill="#ffe3e1">每条 10–100 步，每步真实执行</text>
+<rect x="610" y="126" width="230" height="78" rx="8" fill="var(--green-s)"/><text x="622" y="150" font-size="12.5" font-weight="700" fill="var(--green)">验证脚本判终局</text><text x="622" y="170" font-size="11.5" fill="var(--ink)">读文件、查数据库、看系统设置</text><text x="622" y="188" font-size="11.5" fill="var(--ink)">R ∈ {0, 1}，无法判定时交给裁判</text>
+<path d="M580 71 H606" stroke="var(--ink2)" stroke-width="1.8" marker-end="url(#twA)"/><path d="M725 102 V122" stroke="var(--ink2)" stroke-width="1.8" marker-end="url(#twA)"/>
+<text x="460" y="232" font-size="12" fill="var(--ink2)">需要上千台虚拟机，慢、贵；</text><text x="460" y="250" font-size="12" fill="var(--ink2)">学到：规划、恢复、何时结束、何时求助</text><text x="460" y="268" font-size="12" fill="var(--red)">难点：奖励稀疏、信用分配粗、环境随机</text>
+<text x="460" y="288" font-size="11.5" fill="var(--mute)">代表：DigiRL、WebRL、ARPO、ZeroGUI、UI-TARS-2</text>
+</svg></div>
+<figcaption><b>两者通常串起来用</b>：单步 RL 放在 SFT 之后、多步 RL 之前，用很低的成本把定位和单步决策打磨好；多步 RL 再在这个基础上学长程行为。只做单步 RL 的模型，在基准的单步动作准确率上涨得很快，在完整任务成功率上涨得有限。</figcaption>
+</figure>
+<blockquote class="take"><p>单步 RL 的天花板是标注者写下的那一步，多步 RL 的天花板是验证脚本。</p><cite>单步 RL 把“和示范动作一致”当作正确：示范里点菜单，模型按快捷键也算错，本质上仍是在奖励模仿。多步 RL 只看终局状态，能发现示范里没有的捷径，但它也只能学到验证脚本检查得到的东西，并且会去钻脚本的空子（第 5 部分）。</cite></blockquote>
+
+<h3 id="p2-grpo">2.3 GRPO：用“同组平均分”代替 Critic</h3>
+<p>GRPO（Group Relative Policy Optimization）对同一个输入采样一组 G 条输出，直接用组内相对分数当 advantage，不再需要 Critic：</p>
+<div class="fm">Â<sub>i</sub> = <span class="fr"><span>r<sub>i</sub> − mean({r<sub>j</sub>}<sub>j=1..G</sub>)</span><span>std({r<sub>j</sub>}<sub>j=1..G</sub>)</span></span><span class="c">一条轨迹里所有由模型生成的 token 共享同一个 Â<sub>i</sub>；截图、报错等环境返回的 token 必须 mask 掉，不进策略梯度。</span></div>
+<p>在多步 CUA 任务里，“同一组”的含义是：同一个任务、同一个初始快照、同一份验证脚本。组内的差别本应只来自策略本身，但 CUA 的环境有随机性：τ<sub>3</sub> 失败可能只是因为它遇到了一个其他轨迹没遇到的弹窗。环境中可控的那部分随机性（弹窗出现的时机、注入的网络延迟）应当对同组轨迹使用同一个随机种子，这是仿真优化里常用的<strong>公共随机数</strong>（common random numbers）方法：让组内比较的是策略，而不是运气。</p>
+<p>朴素 GRPO 有三个已知问题，在 CUA 场景里都存在：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">问题</th><th>现象与根因</th><th style="width:30%">修法</th></tr></thead>
+<tbody>
+<tr><td><strong>长度偏置</strong></td><td>先按每条样本自身长度求平均，每个 token 分到的权重是 Â<sub>i</sub>/|y<sub>i</sub>|：失败轨迹越长，每个 token 的惩罚越小。CUA 场景里表现为失败时 thought 越写越长、动作越做越多。</td><td>Dr.GRPO 去掉按长度的除法；DAPO 改成全局 token 级平均。</td></tr>
+<tr><td><strong>难度偏置</strong></td><td>除以组内标准差，会把分数几乎一样的组的微小差异放大。0/1 奖励下表现为：8 条里只成功 1 条的难题，那 1 条的优势被放大到约 +2.6。</td><td>Dr.GRPO 只减均值、不除标准差。</td></tr>
+<tr><td><strong>零方差组</strong></td><td>一组全成功或全失败，组内优势全为 0，不产生梯度却占着算力。多步 RL 早期，大部分难题都是全 0 组。</td><td>DAPO 的 Dynamic Sampling 丢弃并补采；2.5 的经验回放；2.9 的题目筛选。</td></tr>
+</tbody></table></div>
+<div class="def"><span class="t">DAPO<small>字节 Seed 团队提出的 GRPO 改进</small></span><p>四项改动：<strong>Clip-Higher</strong>（裁剪区间改为非对称的 [1−ε<sub>low</sub>, 1+ε<sub>high</sub>]，如 0.20 / 0.28，给低概率的探索 token 更多上涨空间，缓解熵坍缩）；<strong>Dynamic Sampling</strong>（丢弃零方差组并补采）；<strong>Token-Level PG Loss</strong>（全局 token 级平均，修长度偏置）；<strong>Overlong Reward Shaping</strong>（超长时按超出程度平滑扣分，而不是直接判 0）。在 CUA 场景里，最后一项对应“超过最大步数”：一条已经完成 90% 的轨迹因为步数上限被截断，不应和一条原地打转的轨迹得同样的分。</p></div>
+
+<h3 id="p2-ground">2.4 单步定位 RL：奖励设计决定组内有没有方差</h3>
+<p>单步定位 RL 的输入是（截图，元素描述），输出是一个点或一个框，奖励由规则计算。常见的三种奖励：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">奖励</th><th>定义</th><th style="width:36%">问题</th></tr></thead>
+<tbody>
+<tr><td><strong>命中奖励</strong></td><td>预测点落在目标元素的边界框内得 1，否则 0。</td><td>二值。目标很小时 G 个采样全落在框外，目标很大时全落在框内，两种情况组内都没有方差。</td></tr>
+<tr><td><strong>IoU 奖励</strong></td><td>预测框与目标框的交并比。</td><td>模型可能学到系统性地放大或缩小框来刷分，需要对框的尺寸加约束。</td></tr>
+<tr><td><strong>高斯奖励</strong></td><td>以元素中心为均值、按元素尺寸设定方差的二维高斯，预测点离中心越近奖励越高。</td><td>连续、处处有梯度；需要元素的中心与尺寸，标注要求更高。GUI-G² 提出了这一类奖励<span class="tag u"></span>。</td></tr>
+</tbody></table></div>
+<figure class="fig" id="fig-ground">
+<div class="fig-h">同样 8 个采样点：目标元素的宽度决定了命中奖励有没有梯度</div>
+<p class="fig-s">横轴是点击位置相对元素中心的水平偏移（像素）。8 个采样点固定不变，拖动滑块改变元素宽度。高斯奖励的 σ 取元素宽度的一半（示意）。</p>
+<div class="rg"><span>元素宽度</span><b id="gwV">24 px</b><input type="range" id="gw" min="4" max="80" step="2" value="24" aria-label="元素宽度"></div>
+<div class="sx w560"><svg id="gSvg" viewBox="0 0 760 230" role="img" aria-label="命中奖励与高斯奖励随偏移变化"></svg></div>
+<div class="out" id="gOut" aria-live="polite"></div>
+</figure>
+<p>GUI-G1 对“照搬 R1 式训练做定位”做过系统分析，报告了三个现象<span class="tag u"></span>：思考链越长，定位反而越差（定位主要是感知问题，长推理会引入漂移，所以定位任务宜用短模板甚至不思考）；框类奖励存在按框尺寸作弊的空间；GRPO 的长度与难度偏置同样出现在定位任务上，小目标的难样本因为全错而被忽略。三者都可以归结为同一件事：<strong>奖励和目标函数要让困难样本的组内仍然有方差</strong>。</p>
+<blockquote class="take why"><p>定位奖励设计的核心，是让组内有方差。</p><cite>命中奖励在“太容易”和“太难”两端都退化成全 1 或全 0，而线上最影响成功率的恰恰是两端里的一端：小图标、细边框、填充柄。连续奖励不是为了“更精细”，而是为了让这些样本重新产生梯度。</cite></blockquote>
+
+<h3 id="p2-replay">2.5 多步 RL：稀疏奖励与经验回放</h3>
+<p>多步 RL 的奖励是终局 0/1。训练早期，在 OSWorld 难度的任务上，一组 8 条轨迹全部失败是常态。Dynamic Sampling 会丢掉这些组，结果是有效 batch 很小，而且<strong>模型当前做不到的题永远进不了训练</strong>。</p>
+<div class="def"><span class="t">Experience Replay<small>经验回放</small></span><p>为每个任务维护一个缓冲区，存放过去采到的成功轨迹。当某一组全部失败时，用缓冲区里的一条成功轨迹替换组内一条，使组内出现方差。ARPO 把这一做法用于 CUA 的 GRPO 训练，并配合“有价值任务筛选”，只在基座模型有一定成功率的任务上训练<span class="tag u"></span>。</p></div>
+<figure class="fig" id="fig-replay">
+<div class="fig-h">一组 8 条全失败：加不加回放，梯度完全不同</div>
+<p class="fig-s">按 Dr.GRPO 计算组内优势（只减均值）。</p>
+<div class="ctrl"><span class="lab">本组</span><button class="sg" type="button" data-rp="off" aria-pressed="true">不回放</button><button class="sg" type="button" data-rp="on" aria-pressed="false">用缓冲区的一条成功轨迹替换 τ<sub>8</sub></button></div>
+<div class="bars" id="rpBars"></div>
+<div class="out" id="rpOut" aria-live="polite"></div>
+</figure>
+<p>回放有两个代价。第一，回放的轨迹来自旧策略，重要性比率可能离 1 很远，需要比率裁剪或 2.6 的序列级比率来控制；第二，反复回放同一条成功路径，模型会把这条路径背下来，所以缓冲区要限制每个任务的条目数和回放次数，并在模型自己采到新的成功轨迹后及时替换。</p>
+
+<h3 id="p2-gspo">2.6 GSPO：把比率从 token 级提到序列级</h3>
+<p>GRPO 的重要性比率是 token 级的。异步训练（数据来自几步之前的旧策略）、MoE 模型（训练和推理时同一个 token 被路由到不同专家）、推理侧量化，都会让个别 token 的比率剧烈抖动。CUA 的多步 RL 恰好三者都常见：虚拟机的延迟让异步几乎是必选项（第 3 部分），回放又引入了更旧的数据。Qwen 团队提出的 GSPO 用长度归一化的几何平均定义序列级比率：</p>
+<div class="fm">s<sub>i</sub>(θ) = ( <span class="fr"><span>π<sub>θ</sub>(y<sub>i</sub>|x)</span><span>π<sub>old</sub>(y<sub>i</sub>|x)</span></span> )<sup>1/|y<sub>i</sub>|</sup> = exp( <span class="fr"><span>1</span><span>|y<sub>i</sub>|</span></span> Σ<sub>t</sub> log <span class="fr"><span>π<sub>θ</sub>(y<sub>i,t</sub>|·)</span><span>π<sub>old</sub>(y<sub>i,t</sub>|·)</span></span> )</div>
+<p>几何平均对单个 token 的数值误差不敏感：一个 token 的比率是 6，在 1,000 个生成 token 的轨迹里只让 s<sub>i</sub> 变化约 0.2%。要注意的是，序列级比率天然离 1 很近，裁剪范围要按序列级重新设定（GSPO 原文的量级在 10<sup>−4</sup> 左右），不能直接沿用 token 级的 0.2。</p>
+
+<h3 id="p2-gigpo">2.7 GiGPO：CUA 是它最合适的场景之一</h3>
+<p>到这里所有算法都有一个共同点：<strong>一条轨迹里所有 token 共享同一个 advantage</strong>。0.3 的轨迹成功了，T5 那次点偏也拿到正优势；如果没有 T7、轨迹失败了，T1 打开文件那一步也被一起惩罚。这叫信用分配过粗（coarse credit assignment）。</p>
+<p><strong>GiGPO（Group-in-Group Policy Optimization）</strong>在不引入 Critic、不额外 rollout 的前提下构造两层相对优势：轨迹层和 GRPO 一样，同一任务的 G 条轨迹做组内归一化，得到 A<sub>i</sub><sup>ep</sup>；步骤层在 rollout 结束后扫描这 G 条轨迹中<strong>重复出现的中间状态</strong>（anchor state，锚点状态），把从同一锚点出发的不同动作聚成一个小组，用每个动作之后的折扣回报做组内归一化，得到 A<sub>i,t</sub><sup>step</sup>。</p>
+<div class="fm">A<sub>i,t</sub><sup>GiGPO</sup> = A<sub>i</sub><sup>ep</sup> + ω · A<sub>i,t</sub><sup>step</sup></div>
+<p>GiGPO 的原始实验在 ALFWorld、WebShop 这类文本环境里，因为不同轨迹确实会经过同一个房间、同一个网页。CUA 的环境有同样的性质：8 条轨迹里，多半都会经过“Calc 刚打开、每日提示对话框在屏幕中央”这个状态，从这里有的直接关掉对话框，有的先去点名称框。难点在于<strong>怎么判定两个状态相同</strong>。</p>
+<figure class="fig" id="fig-anchor">
+<div class="fig-h">同一个界面状态，三种判定方式</div>
+<p class="fig-s">两张截图来自不同轨迹的同一时刻：界面内容完全一样，只有右上角的时钟和光标位置不同。</p>
+<div class="sx w640"><svg viewBox="0 0 860 236" role="img" aria-label="锚点状态的判定方式对比">
+<g font-size="11.5">
+<rect x="20" y="20" width="240" height="140" rx="8" fill="var(--soft)" stroke="var(--line)"/><rect x="20" y="20" width="240" height="20" rx="8" fill="var(--grey-s)"/><text x="30" y="34" fill="var(--ink2)">sales.xlsx — Calc</text><text x="250" y="34" fill="var(--ink2)" text-anchor="end">10:42</text>
+<rect x="70" y="66" width="140" height="70" rx="6" fill="var(--paper)" stroke="var(--mute)"/><text x="140" y="92" text-anchor="middle" fill="var(--ink)">每日提示</text><rect x="114" y="110" width="52" height="18" rx="4" fill="var(--blue-s)"/><text x="140" y="123" text-anchor="middle" fill="var(--blue)">确定</text>
+<path d="M200 140 l8 8 l-3 1 l3 5 l-2 1 l-3 -5 l-3 2 z" fill="var(--ink)"/>
+<text x="140" y="180" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--ink)">τ₁ 的第 2 步</text>
+<rect x="290" y="20" width="240" height="140" rx="8" fill="var(--soft)" stroke="var(--line)"/><rect x="290" y="20" width="240" height="20" rx="8" fill="var(--grey-s)"/><text x="300" y="34" fill="var(--ink2)">sales.xlsx — Calc</text><text x="520" y="34" fill="var(--red)" text-anchor="end" font-weight="700">10:43</text>
+<rect x="340" y="66" width="140" height="70" rx="6" fill="var(--paper)" stroke="var(--mute)"/><text x="410" y="92" text-anchor="middle" fill="var(--ink)">每日提示</text><rect x="384" y="110" width="52" height="18" rx="4" fill="var(--blue-s)"/><text x="410" y="123" text-anchor="middle" fill="var(--blue)">确定</text>
+<path d="M310 60 l8 8 l-3 1 l3 5 l-2 1 l-3 -5 l-3 2 z" fill="var(--red)"/>
+<text x="410" y="180" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--ink)">τ₅ 的第 3 步</text>
+</g>
+<rect x="560" y="20" width="280" height="44" rx="8" fill="var(--red-s)"/><text x="572" y="38" font-size="12.5" font-weight="700" fill="var(--red)">像素哈希：不同</text><text x="572" y="56" font-size="11.5" fill="var(--ink2)">时钟、光标、通知都会改变哈希，几乎从不重复</text>
+<rect x="560" y="72" width="280" height="44" rx="8" fill="var(--green-s)"/><text x="572" y="90" font-size="12.5" font-weight="700" fill="var(--green)">结构哈希：相同</text><text x="572" y="108" font-size="11.5" fill="var(--ink2)">a11y 树 / DOM 的控件类型、名称、层级，去掉时钟</text>
+<rect x="560" y="124" width="280" height="44" rx="8" fill="var(--amber-s)"/><text x="572" y="142" font-size="12.5" font-weight="700" fill="var(--amber)">视觉嵌入相似度：相同</text><text x="572" y="160" font-size="11.5" fill="var(--ink2)">阈值难定：选中 C1 和选中 D1 的截图也很像</text>
+<text x="20" y="212" font-size="12" fill="var(--ink2)">实用组合：结构哈希为主，再拼上任务相关的少量状态（当前选中的单元格、文件是否已修改），防止把语义不同的状态并到一组。</text>
+</svg></div>
+</figure>
+<p>结构哈希也有失效的地方：画布、图片编辑器、远程桌面窗口里的内容不进 a11y 树，两个内容不同的画布会被判成同一状态。所以锚点判定需要按应用类型配置，这本身就是 Harness 的一部分（第 4 部分）。</p>
+<blockquote class="take"><p>GiGPO 在 CUA 场景里比在任何创作场景都好用，因为界面状态会重复：图形界面本来就是为了让人反复回到同一个页面而设计的。</p><cite>创作场景的每一步都产出新的像素，独立采样的轨迹几乎不会撞到同一状态；图形界面的首页、设置页、弹窗、对话框是有限的，8 条轨迹会在同一个对话框前做出不同选择。这些天然的“岔路口”就是步骤层优势的来源，而且不需要额外 rollout。</cite></blockquote>
+
+<h3 id="p2-ppo">2.8 带 Critic 的 PPO：长程 CUA 任务的另一条路</h3>
+<p>如果任务长到 50–100 步、每条轨迹要占用一台虚拟机好几分钟甚至十几分钟（3.1），每题采 8 条做组内比较就很奢侈。另一条路是训练一个 Critic，用 Turn-level GAE 给每一步单独估计优势。</p>
+<div class="def"><span class="t">Turn-level MDP 与 Turn-level GAE<small>以步为时间单位</small></span><p>把“一步”（一次完整的 thought + 动作）当作 MDP 的一个时间步，而不是一个 token。Critic 在每一步开始生成之前的位置输出 V(s<sub>k</sub>)，TD 误差 δ<sub>k</sub> = r<sub>k</sub> + γV(s<sub>k+1</sub>) − V(s<sub>k</sub>) 按步计算，再按 γλ 向前累积。这样终局信号只需传过十几次折扣，而不是几千个 token。</p></div>
+<figure class="fig" id="fig-gae">
+<div class="fig-h">Turn-level GAE：λ 较小时，过错记在 T5、T6 上，功劳记在 T7 上</div>
+<p class="fig-s">把 0.3 的轨迹从 T5 起合并成 6 个时间步。V 是一个训练好的 Critic 的示意估计，只有最后一步有奖励 R = 1。</p>
+<div class="rg"><span>γ（折扣）</span><b id="gGv">1.00</b><input type="range" id="gG" min="0.80" max="1" step="0.01" value="1" aria-label="折扣因子"></div>
+<div class="rg"><span>λ（GAE）</span><b id="gLv">0.30</b><input type="range" id="gL" min="0" max="1" step="0.05" value="0.3" aria-label="GAE lambda"></div>
+<div class="tw"><table id="gaeTab"><thead><tr><th>步</th><th>动作与结果</th><th class="n">V(s<sub>k</sub>)</th><th class="n">r<sub>k</sub></th><th class="n">δ<sub>k</sub></th><th class="n">A<sub>k</sub></th><th style="min-width:110px">优势</th></tr></thead><tbody></tbody></table></div>
+<div class="out" id="gaeOut" aria-live="polite"></div>
+</figure>
+<p>UI-TARS-2 的技术报告选择了 PPO 路线，并采用了一组为长序列稳定训练 Critic 的技巧，与字节 Seed 的 VAPO 一脉相承<span class="tag u"></span>：</p>
+<ul>
+<li><strong>Value Pretraining</strong>：正式 RL 之前，固定策略、单独训练 Critic 到收敛，避免一开始用一个随机初始化的 Critic 给 Actor 灌错误梯度。</li>
+<li><strong>Decoupled GAE</strong>：Critic 的回归目标用 λ = 1（无偏的蒙特卡洛回报），Actor 的优势用较小的 λ（低方差）。</li>
+<li><strong>Length-Adaptive GAE</strong>：λ 随轨迹长度调整，长轨迹用更大的 λ，让终局信号能传回前面的步。</li>
+</ul>
+<blockquote class="take why"><p>CUA 是少数 Critic 能训准的 Agent 场景：状态是结构化的，进度看得出来，奖励是客观的。</p><cite>Critic 难训，根本原因是价值的目标值噪声大、状态难以比较。创作任务的终局分是裁判的主观判断，同一张图两次打分可以差 1–2 分；CUA 任务的终局是验证脚本的 0/1，“表头写好了、公式填到第 20 行”这类中间状态离成功有多远，人和模型都看得出来。这是 PPO 路线在 CUA 场景里比在创作场景更有竞争力的原因（第 8 部分）。</cite></blockquote>
+
+<h3 id="p2-data">2.9 RL 阶段的“数据”是任务池、初始快照和验证脚本</h3>
+<p>SFT 的数据是标准轨迹；多步 RL 的数据是一组三元组：<strong>任务描述 + 初始系统快照 + 验证脚本</strong>，有时再加一份环境随机性配置。模型自己产生轨迹，我们只决定出什么题。题目的瓶颈在验证脚本：手写一道 OSWorld 风格的题连同脚本，往往要一个熟练工程师半小时以上。扩大题库有三种思路：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">思路</th><th>做法</th><th style="width:30%">代价</th></tr></thead>
+<tbody>
+<tr><td><strong>参数化任务模板</strong></td><td>一个模板配一个参数化的验证脚本，参数随机生成：“把 {文件名} 里 {列} 列的数字求和写进 {单元格}”。AndroidWorld 的 116 个任务就是参数化的，可以实例化出大量不同题目。</td><td>同一模板的题目结构相似，模型可能学到模板而不是能力；需要大量不同的模板。</td></tr>
+<tr><td><strong>模型生成任务 + 模型判定</strong></td><td>让 VLM 看环境的初始截图提出任务，任务结束后由 VLM 判断是否完成。ZeroGUI 用的是这种“零人工”方式。</td><td>判定噪声大、会被钻空子（第 5 部分）；任务难度不可控。</td></tr>
+<tr><td><strong>从失败中生长的课程</strong></td><td>收集模型做失败的任务，由强模型改写出难度相近或稍低的变体。WebRL 的自我演化课程属于这一类。</td><td>依赖改写模型的质量；需要配套的判定方式。</td></tr>
+</tbody></table></div>
+<p>筛题方法和其他 Agentic RL 一样：用 SFT checkpoint 对每道题采 8 次，记成功比例 p̂。p̂ = 1 的题剔除，p̂ = 0 的题先挂起，留给 2.5 的回放、第 9 部分的逆向课程，或者下一轮 SFT；<strong>0.125 ≤ p̂ ≤ 0.75</strong> 的题组内有方差，是主力训练集。CUA 的特殊之处在于，摸底本身很贵：每道题 8 条完整轨迹，意味着几十到上百虚拟机分钟。所以摸底通常分两轮，先采 2 次粗筛掉明显全会或全不会的题，再对剩下的补满 8 次。</p>
+</section>

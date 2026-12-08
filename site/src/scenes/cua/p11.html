@@ -1,0 +1,62 @@
+
+<!-- ============================ 11 After launch ============================ -->
+<section class="part" id="p11" style="--lc:#00a05a">
+<h2><span class="dot"></span>11. 上线之后：评估、反馈与削薄 Harness</h2>
+<p class="lede">模型上线不是终点，而是数据飞轮的起点。这一部分讲四件事：评估体系怎么搭，才能定位问题而不只是给一个总分；线上用户几乎不点赞或点踩，反馈从哪里来、流向哪里；实验怎么做才说得清是谁的功劳；以及随着模型变强，Harness 应该怎样变薄，哪些部分永远不能变薄。</p>
+
+<h3 id="p11-eval">11.1 评估：三层金字塔</h3>
+<figure class="fig" id="fig-pyramid">
+<div class="fig-h">三层评估：越往下越全、越快，越往上越贵、越可信</div>
+<div class="sx w640"><svg viewBox="0 0 860 252" role="img" aria-label="三层评估金字塔"><defs><marker id="gpyA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs><polygon points="240,20 360,20 430,90 170,90" fill="#0a5cff"/><text x="300" y="56" font-size="14" font-weight="800" fill="#fff" text-anchor="middle">L3 人工审核 · 发版门禁</text><text x="300" y="76" font-size="12" fill="#dbe6ff" text-anchor="middle">按大版本</text><polygon points="165,96 435,96 505,166 95,166" fill="#7aa7ff"/><text x="300" y="130" font-size="14" font-weight="800" fill="#06215c" text-anchor="middle">L2 基准 + 内部任务集</text><text x="300" y="150" font-size="12" fill="#06215c" text-anchor="middle">按版本，验证脚本自动判定</text><polygon points="90,172 510,172 580,242 20,242" fill="var(--blue-s)"/><text x="300" y="204" font-size="14" font-weight="800" fill="var(--blue)" text-anchor="middle">L1 执行与过程健康度</text><text x="300" y="224" font-size="12" fill="var(--ink2)" text-anchor="middle">解析事件日志，全量，分钟级出数</text><path d="M626 236 V30" stroke="var(--ink2)" stroke-width="2" marker-end="url(#gpyA)" fill="none"/><path d="M626 30 V236" stroke="var(--ink2)" stroke-width="2" marker-end="url(#gpyA)" fill="none"/><text x="642" y="40" font-size="13" font-weight="800" fill="var(--ink)">越往上</text><text x="642" y="60" font-size="12" fill="var(--ink2)">单次评估越贵、越慢</text><text x="642" y="78" font-size="12" fill="var(--ink2)">越接近真人的最终判断</text><text x="642" y="196" font-size="13" font-weight="800" fill="var(--ink)">越往下</text><text x="642" y="216" font-size="12" fill="var(--ink2)">覆盖全量、出数快</text><text x="642" y="234" font-size="12" fill="var(--ink2)">能直接定位到出错的步</text></svg></div>
+<figcaption><b>每一层都要能校准上一层</b>：L1 的异常（比如定位命中率下降）告诉你 L2 该重点看哪类任务；L3 的人工复核用来检查 L2 的验证脚本有没有误放行。只有 L2 一个成功率的评估，既定位不了问题，也发现不了脚本本身被钻了空子。</figcaption>
+</figure>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">层</th><th>看什么</th><th style="width:24%">数据来源与频率</th></tr></thead>
+<tbody>
+<tr><td><strong>L1 执行与过程健康度</strong></td><td>动作合法率；定位命中率（用 a11y 树核对落点，6.4）；平均步数与状态循环率；恢复率（环境扰动后 2 步内回到正轨的比例）；<code>call_user()</code> 调用率；守卫拦截率；每次成功消耗的虚拟机分钟和 GPU 时间</td><td>线上与离线的全部事件日志，自动解析，分钟级出数</td></tr>
+<tr><td><strong>L2 离线端到端结果</strong></td><td>公开基准（OSWorld、AndroidWorld、WebArena 一类的在线环境，ScreenSpot 一类的定位基准）加内部任务集。内部任务集必须和 RL 的任务池<strong>按模板隔离</strong>，而不只是按参数隔离：同一个模板换一组随机数据，模型早已见过它的套路。看板按断言拆分（哪一类断言失败最多），并单独统计副作用检查的失败率。</td><td>每个候选版本跑一遍；失败轨迹链接到日志里的具体步</td></tr>
+<tr><td><strong>L3 人工审核与发版门禁</strong></td><td>从“判成功”的轨迹里抽样人工复核，估计误放行率 α（5.3）；对删除、发送、付款等高风险动作逐条审计；跨应用的回归套件：后训练很容易出现“表格任务涨了，浏览器任务掉了”，门禁要求重点方向显著提升，其他方向不显著下降</td><td>大版本上线前</td></tr>
+</tbody></table></div>
+
+<h3 id="p11-signal">11.2 线上反馈：隐式信号比点赞踩多得多</h3>
+<p>主动点赞或点踩的用户只占很小一部分。CUA 有一类创作场景没有的强信号：<strong>用户接管</strong>。Agent 在操作用户的电脑，用户随时可以抢回鼠标键盘，这个动作本身就说明了很多。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:30%">用户行为</th><th style="width:20%">信号</th><th>说明了什么</th></tr></thead>
+<tbody>
+<tr><td>Agent 运行中，用户抢回鼠标键盘（接管）</td><td><span class="neg">强负</span></td><td>接管前的几步是重点怀疑对象：方向跑偏、即将执行用户不想要的操作，或者太慢</td></tr>
+<tr><td>Agent 结束后，用户立刻撤销或手动改回</td><td><span class="neg">强负</span>，同时自带答案</td><td>用户改完之后的状态就是正确结果，可以直接用来补一条断言，或者和 Agent 的结果组成偏好对</td></tr>
+<tr><td>用户很快重新下达同样的指令</td><td><span class="neg">负</span></td><td>上一次没有完成，或者完成得不对</td></tr>
+<tr><td>Agent 调用 <code>call_user()</code> 后，用户回答“不用问我”</td><td>提问过多</td><td>这类题应该归入“信息充分，不该问”（7.4）</td></tr>
+<tr><td>完成后，用户接着使用结果（打开生成的文件、转发邮件）</td><td><span class="pos">正</span></td><td>结果达到了用户的要求</td></tr>
+</tbody></table></div>
+<p>CUA 的线上数据有一个特殊的约束：<strong>截图里是用户的真实屏幕</strong>，可能包含邮件、文件、账号等隐私内容。原始截图不能直接进训练集。实际做法是只回收脱敏后的结构化信息（应用、动作序列、失败类型），再在虚拟机里用合成数据重建同类任务，而不是复用用户的屏幕。</p>
+
+<h3 id="p11-route">11.3 四路分流：问题回到该修它的地方</h3>
+<p>离线管线定时扫描脱敏后的线上记录，按根因分到四个通道：</p>
+<div class="grid2">
+<div class="card"><h5>A → Harness 工程修复（天级）</h5><p>新出现的弹窗类型没被识别、某个分辨率下坐标换算出错（1.3）、等待稳定的时间不够、守卫漏掉了一类高风险动作。直接给 Harness 团队开工单。纯工程问题不占用模型训练周期。</p></div>
+<div class="card"><h5>B → 补 SFT 数据（周级）</h5><p>新软件、新版本的界面，模型连“看懂”和“点准”都做不到。补感知与定位数据（1.2），以及用户手动修正过的同类操作，重建成带纠错的轨迹。</p></div>
+<div class="card"><h5>C → 扩 RL 任务池（周级）</h5><p>线上反复失败、但当前模型离线摸底落在可学区间（2.9）的任务类型，抽象成参数化模板，配上验证脚本和变异测试，注入下一轮 RL 的任务池。</p></div>
+<div class="card"><h5>D → 修验证脚本（随时）</h5><p>专门抽查“离线判成功、线上却被接管或撤销”的脱钩样本。这类样本大多指向验证脚本的漏检，补断言、补变异测试，再用 9.5 存下的终局磁盘差异把旧轨迹重新打分。</p></div>
+</div>
+
+<h3 id="p11-ab">11.4 A/B 实验：一次只改一层</h3>
+<p>和产品、Harness 团队一起做 A/B 时，最常见的坑是同时改了模型权重和 Harness（截图缩放、等待时间、守卫规则），成功率涨了 5%，却说不清是谁的功劳。纪律是<strong>正交分层</strong>：模型迭代的实验组固定同一版 Harness，Harness 迭代的实验组固定同一版权重；各自验证为正之后，再合并做联合实验。指标同时看三类：任务指标（完成且没有被接管、没有被撤销的比例）、效率指标（完成时间、每次成功的虚拟机与 GPU 成本）、安全指标（高风险动作未经确认就执行的次数，这一项应该始终为 0）。</p>
+
+<h3 id="p11-thin">11.5 Harness 从厚到薄，以及永远不能变薄的部分</h3>
+<p>“既然 Harness 对 RL 影响这么大，是不是把规则都写进 Harness，让 RL 只学一小块？”答案要看阶段：</p>
+<ul>
+<li><strong>冷启动期，Harness 要厚。</strong>基座还弱的时候，靠 SoM 编号帮它定位（4.3）、靠固定流程（“保存前先核对一遍”）帮它少犯错、靠较短的步数上限防止它跑飞，把初始成功率拉进可学区间。</li>
+<li><strong>模型变强后，能力类的拐杖要主动撤掉。</strong>RL 训出了定位、核对和恢复能力之后，早期的拐杖反而会压低上限：SoM 漏标的元素模型就点不到，固定流程让模型在简单任务上浪费步数。后训练团队要和 Harness 团队一起，一条条撤掉，放开自由度再做下一轮 RL。</li>
+<li><strong>安全类的守卫永远不撤。</strong>付款、向外部发送、批量删除之前必须确认，这类守卫的作用不是弥补模型能力，而是给不可逆的操作加一道与模型无关的保险。模型再强，也不应该由它自己决定绕过它们。</li>
+</ul>
+<figure class="fig" id="fig-thin">
+<div class="fig-h">能力类拐杖逐步撤掉，安全类守卫始终保留</div>
+<p class="fig-s">定性示意。横轴是时间，几条曲线没有统一刻度。</p>
+<div class="sx w640"><svg viewBox="0 0 860 260" role="img" aria-label="能力类规则数量逐步下降，安全守卫保持不变，模型自主能力上升"><line x1="60" x2="830" y1="212" y2="212" stroke="var(--ink)" stroke-width="1.5"/><rect x="60" y="30" width="240" height="182" fill="var(--grey-s)" opacity=".6"/><path d="M60 52 H300 V102 H560 V150 H830" fill="none" stroke="#e6261f" stroke-width="3"/><path d="M60 186 H830" fill="none" stroke="#ffb400" stroke-width="3" stroke-dasharray="8 5"/><path d="M60 200 C140 196,220 180,300 160 C320 150,330 138,350 134 C440 114,500 106,560 96 C580 88,596 78,620 74 C700 62,770 58,830 54" fill="none" stroke="#0a5cff" stroke-width="3"/><line x1="300" x2="300" y1="30" y2="212" stroke="var(--mute)" stroke-width="1.5" stroke-dasharray="5 4"/><line x1="560" x2="560" y1="30" y2="212" stroke="var(--mute)" stroke-width="1.5" stroke-dasharray="5 4"/><text x="306" y="74" font-size="12" fill="var(--ink)">撤掉 SoM 编号，改用纯截图</text><text x="306" y="91" font-size="11.5" fill="var(--mute)">放开后继续 RL</text><text x="566" y="122" font-size="12" fill="var(--ink)">撤掉“保存前先核对”</text><text x="566" y="139" font-size="11.5" fill="var(--mute)">放开后继续 RL</text><text x="70" y="236" font-size="12" fill="var(--ink2)">冷启动期：拐杖多，把成功率拉进可学区间</text><text x="560" y="236" font-size="12" fill="var(--ink2)">成熟期：上限交给模型</text><rect x="600" y="16" width="22" height="5" rx="2" fill="#e6261f"/><text x="628" y="22" font-size="12" fill="var(--ink2)">能力类规则数量</text><rect x="600" y="32" width="22" height="5" rx="2" fill="#ffb400"/><text x="628" y="38" font-size="12" fill="var(--ink2)">安全守卫（始终保留）</text><rect x="600" y="48" width="22" height="5" rx="2" fill="#0a5cff"/><text x="628" y="54" font-size="12" fill="var(--ink2)">模型自主能力</text><text x="66" y="48" font-size="11.5" fill="var(--red)">SoM 编号、固定核对流程、短步数上限…</text><text x="566" y="178" font-size="11.5" fill="var(--amber)">付款、外发、批量删除前必须确认</text></svg></div>
+</figure>
+<blockquote class="take"><p>Harness 工程师和 RL 工程师不是上下游关系，而是在共同设计同一个 MDP。</p><cite>Harness 决定 RL 能不能读出状态（探针）、能不能低成本分叉（快照）、能不能保住吞吐（前缀缓存）、梯度算得对不对（双轨日志）；RL 决定 Harness 什么时候可以扔掉能力类的拐杖。只会调 loss、不懂改 Harness 的算法工程师，在这种系统里能发挥的空间很有限。</cite></blockquote>
+
+<h3 id="p11-close">11.6 三十秒的总结</h3>
+<div class="ans"><div class="h">如果被问“做 CUA 的后训练，你觉得最难的是什么”</div><p>“最难的不是某一个 RL 公式，而是三件环境侧的事和它们带来的耦合。第一，环境要规模化：上千台虚拟机、快照恢复、长尾轨迹，逼着 Infra 上异步和 Partial Rollout，进而逼着算法用 GSPO 和 IcePop、逼着日志记下每一步的策略版本。第二，奖励要可信：验证脚本会误判，RL 会精确地找到它的每个漏洞，所以脚本要写成原子断言、用等价答案和变异答案测试、加副作用检查，环境故障判无效而不是判 0。第三，信用要分得清：失败要分成想错、点偏和环境捣乱，用写入归因、关键步快照分叉和 thought 与坐标分开记账，把负优势放到真正出错的 token 上。至于 GRPO 还是 PPO：中短任务用 GRPO 族；任务长到每道题只跑得起一两条轨迹时，CUA 客观的奖励和可读的状态让 Critic 训得准，PPO 值得认真考虑。”</p></div>
+</section>

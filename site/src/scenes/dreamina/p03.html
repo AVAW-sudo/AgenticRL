@@ -1,0 +1,103 @@
+
+<!-- ============================ 3 Infra ============================ -->
+<section class="part" id="p3" style="--lc:#0a5cff">
+<h2><span class="dot"></span>3. RL Infra：长尾、异步与训推不一致</h2>
+<p class="lede">这一部分的骨架是一条因果链：<strong>轨迹耗时长尾 → 同步训练浪费大量 GPU → 改成异步 + Partial Rollout → 引入两类训推不一致 → 算法侧必须用 GSPO、IcePop 等手段兜底</strong>。最后讲把即梦的多模态工具接进 RL Infra 时会遇到的四个具体问题。</p>
+
+<h3 id="p3-sync">3.1 为什么同步 RL 在即梦场景会浪费大部分算力</h3>
+<div class="def"><span class="t">Colocated Sync RL<small>同卡同步 RL</small></span><p>数学、代码类单轮 RL 常用的部署方式：同一批 GPU 先切到推理引擎跑完整个 batch 的 rollout，全部完成后卸载推理显存，再切回训练引擎做梯度更新，如此交替。</p></div>
+<div class="def"><span class="t">Straggler 与 Tail Bubble<small>长尾轨迹与尾部空转</small></span><p>同步训练必须等 batch 里最慢的那条轨迹（straggler）结束才能开始训练；其余 GPU 在这段时间空转，空转的时间片叫 tail bubble。</p></div>
+<p>即梦的轨迹耗时差异极大：一条单图局部重绘 2 轮、6 秒跑完；一条多镜头漫剧（生角色 → 批量出 4 张分镜 → 审片修手 → 2 次图生视频 → 失败重试）可能跑 10 轮、180 秒。下图用同一组示意数据对比三种调度方式：</p>
+<figure class="fig" id="fig-gantt">
+<div class="fig-h">同一批 8 个 rollout worker，三种调度方式的 GPU 时间线（0–200 秒，示意数据）</div>
+<div class="ctrl" role="group" aria-label="调度方式"><button class="sg" data-gm="sync" aria-pressed="true">同步同卡</button><button class="sg" data-gm="async" aria-pressed="false">训推分离异步</button><button class="sg" data-gm="partial" aria-pressed="false">异步 + Partial Rollout</button></div>
+<div class="gantt" id="gantt"></div>
+<div class="key" id="gkey"></div>
+<div class="out" id="gout"></div>
+</figure>
+
+<h3 id="p3-async">3.2 两步改造：训推分离，然后 Partial Rollout</h3>
+<div class="def"><span class="t">Disaggregated Async RL<small>训推分离的异步 RL</small></span><p>把集群拆成两个常驻池：Rollout 池（推理节点）一直采样，Trainer 池（训练节点）一直更新，中间用一个 Data Buffer 衔接。Rollout 凑够一个 batch 就交给 Trainer；Trainer 每更新一版权重 θ<sub>k</sub> → θ<sub>k+1</sub>，就通过 NCCL/RDMA 异步广播给 Rollout 池。</p></div>
+<p>训推分离之后，一条 10 轮的视频长尾轨迹仍然会占着 rollout 槽位，要么阻塞权重刷新，要么产生极大的版本滞后。第二步是：</p>
+<div class="def"><span class="t">Partial Rollout<small>中断与续跑</small></span><p>给每个 rollout 周期设时间或数量预算。预算到了（或已完成的轨迹凑满一个 batch），就向推理引擎发送 abort，中断尚未跑完的长尾请求，把它们的半成品状态（历史消息、已生成 token、当前画布资产 ID）存回 Data Buffer；等推理节点刷新到新权重后，再把半成品捞出来原地续跑（KV Cache 可重算或复用），直到完整结束才送去打分和训练。</p></div>
+<p>对 GRPO 还有一个额外问题：它必须等同一组 G 条轨迹全部结束才能算组内 advantage。</p>
+<div class="def"><span class="t">Group Barrier 与动态组截断<small>dynamic group cutoff</small> <span class="tag c"></span></span><p>Group barrier 指“组内最慢的那条决定整组何时可用”。动态组截断的做法是：每组发射 8 条，只要最快完成的 6 条到齐并且触发软超时，就用这 6 条算组内 advantage 进入训练，剩下的长尾由 Partial Rollout 滞留或直接丢弃。6/8 是常见的示意比例，不是固定值。</p></div>
+
+<h3 id="p3-mismatch">3.3 异步的代价：两层训推不一致，必须分开治</h3>
+<div class="def"><span class="t">Train-Inference Mismatch<small>训推不一致</small></span><p>RL 更新需要计算“训练侧当前策略”与“采样时行为策略”的概率比值。只要两边算出的概率对不上，比值就失真，梯度会剧烈震荡甚至 NaN。常见误解是“这只是异步延迟导致的 off-policy”，实际上它有两个完全不同的根因。</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">维度</th><th>第一层：Policy Staleness（策略陈旧度）</th><th>第二层：引擎 / 精度 / MoE 路由漂移</th></tr></thead>
+<tbody>
+<tr><td><strong>怎么产生</strong></td><td>异步队列积压或 Partial Rollout 续跑：一条轨迹前 3 轮由 θ<sub>k−2</sub> 采、后 3 轮由 θ<sub>k−1</sub> 采，而训练时已经是 θ<sub>k</sub>。</td><td><strong>权重完全同步时依然存在</strong>：推理侧（vLLM/SGLang）常用 FP8、连续批处理、融合算子，训练侧（Megatron/FSDP）用 BF16 和另一套 kernel；在 MoE 上，微小的浮点误差会让同一个 token 在推理和训练时被路由到不同专家。</td></tr>
+<tr><td><strong>不处理的后果</strong></td><td>策略偏移过大，梯度方差升高，训练震荡或掉点。</td><td>比值 π<sub>train</sub>/π<sub>infer</sub> 在个别 token 上爆炸（大于 10 或趋近 0），引发 NaN 或直接训崩。</td></tr>
+<tr><td><strong>Infra 侧</strong></td><td>设最大陈旧度门槛（max staleness η，如落后超过 2–3 个版本的样本丢弃）；动态调整 Rollout 与 Trainer 卡数配比，让生产与消费速率平衡。</td><td><strong>MoE Routing Replay</strong>：推理时记录每个 token 选中的专家 ID，训练前向强制复用同一路由；训推算子与精度对齐；或在训练侧重算 logprob（但仍需修正行为策略偏差）。</td></tr>
+<tr><td><strong>算法侧</strong></td><td><strong>TIS</strong>（截断重要性采样，对比率设上界控方差）；AReaL 的 <strong>decoupled PPO objective</strong>（把行为策略 π<sub>behav</sub> 和近端锚点 π<sub>prox</sub> 解耦，安全容忍若干步的陈旧度）；DAPO Clip-Higher 保探索。</td><td><strong>GSPO</strong>（序列级几何平均，天然平滑单 token 漂移）；<strong>IcePop</strong>（计算 π<sub>train</sub>/π<sub>infer</sub>，把落在区间 [α, β] 之外的 token 直接 mask 掉，不参与更新）。</td></tr>
+</tbody></table></div>
+<figure class="fig" id="fig-ratio">
+<div class="fig-h">单 token 比率的尖刺，与序列级几何平均的平滑效果（示意数据，对数坐标）</div>
+<p class="fig-s">160 个 token 的训推概率比 π<sub>train</sub>/π<sub>infer</sub>。大部分在 1 附近小幅抖动，少数 token 因 MoE 路由翻转出现尖刺。阴影是 IcePop 的保留区间（示例取 [0.5, 2]）。</p>
+<div class="sx w560"><svg id="ratioSvg" viewBox="0 0 760 240" role="img" aria-label="token 级比率散点，多数接近 1，少数尖刺落在保留区间外被屏蔽"></svg></div>
+<div class="out" id="ratioOut"></div>
+</figure>
+<p>有资料还提到一个叫 KPop 的改进（用二元 KL 散度代替固定比值阈值，以免误杀低频创意词）<span class="tag u"></span>。它背后的观察是成立的——低概率 token 对微小扰动的比值方差天然更大，固定阈值会更多地屏蔽它们——但方法本身的出处我没能核实，面试时更稳妥的说法是讲清 TIS → GSPO → IcePop 这条线，再点出“固定阈值对低概率 token 不公平”这个问题。</p>
+
+<blockquote class="take why"><p>训推不一致有两个根因，必须分开治：权重版本不同是调度问题，同一权重下数值不同是实现问题。</p><cite>前者靠 max staleness、decoupled objective、TIS 控制“旧多少”；后者靠 routing replay、精度对齐、GSPO、IcePop 控制“偏多少”。把两者混成一句“异步导致 off-policy”，就会出现“已经把 staleness 设成 0 了为什么还 NaN”的困惑——答案是 MoE 路由在训推两侧本来就不一样。</cite></blockquote>
+
+<h3 id="p3-frame">3.4 框架：verl 与 slime 的设计哲学</h3>
+<p><strong>verl</strong>（字节开源，HybridFlow 论文）的核心是<strong>控制流与数据流分离</strong>：一个中心化的 Ray driver 进程按高层脚本编排 RL 循环（rollout → reward → advantage → actor update），算法研究员把 GRPO 改成 DAPO 或 GiGPO，只需要改几十行顶层 Python；每个模型角色（Actor/Ref/Critic/Rollout）封装为独立的 worker group，内部用 FSDP 或 Megatron 做并行，数据在 worker 之间点对点流转。两个标志性组件：<strong>3D-HybridEngine</strong>（同卡部署时，训练并行切分与推理 TP 切分不同，切换时零冗余重分片并卸载显存）；<strong>server-based async rollout 与 AgentLoop</strong>（推理引擎改为常驻异步服务，每条 prompt 一个异步协程，自行循环“请求生成 → 解析工具调用 → 异步调工具 → 拼装含图像的 observation → 继续生成”，把环境交互与推理调度解耦，支持 Qwen-VL 这类 VLM 的多轮工具训练）。</p>
+<p><strong>slime</strong>（THUDM / 智谱）是 SGLang 原生、直连 Megatron-LM 的轻量框架：训练主循环直接暴露在很短的 <code>train.py</code> 里，用 Ray 管理 GPU 与异步调度（官方说明里同步切异步几乎只需挪动一处 <code>ray.get()</code>）；Megatron 的并行参数与 SGLang 的优化参数（加 <code>--sglang-</code> 前缀）直接透传。三个模块：Megatron 训练引擎、SGLang rollout 引擎（server + router，支持 prefill-decode 分离、分桶权重更新、请求中止接口）、以及作为 Partial Rollout 中转站的 <strong>Data Buffer</strong>。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">对比维度</th><th>verl</th><th>slime</th></tr></thead>
+<tbody>
+<tr><td><strong>定位</strong></td><td>通用、高灵活度的 RL 框架，算法与后端统一抽象</td><td>轻量、追求性能的 Megatron + SGLang 原生 RL 引擎</td></tr>
+<tr><td><strong>后端</strong></td><td>训练：FSDP / FSDP2 / Megatron；推理：vLLM / SGLang / HF</td><td>深度绑定 Megatron-LM + SGLang，复用从预训练到线上推理的同一套栈</td></tr>
+<tr><td><strong>部署与异步</strong></td><td>同卡 3D-HybridEngine 见长，演进出 server-based async + AgentLoop</td><td>天生面向训推分离与 server-based rollout，支持 PD 分离</td></tr>
+<tr><td><strong>长尾与续跑</strong></td><td>异步 rollout 池 + AgentLoop 提升并发，支持动态采样与流式回传</td><td>Data Buffer + SGLang abort 接口，多轮 Partial Rollout 支持更直接</td></tr>
+<tr><td><strong>权重同步</strong></td><td>3D-HybridEngine 动态重分片，减少跨并行拓扑通信</td><td>针对 MoE 多并行做过 SGLang 侧优化，分桶参数更新</td></tr>
+<tr><td><strong>调试</strong></td><td>配置项与抽象层较多，适合多算法快速实验和团队统一底座</td><td>代码轻，有 <code>--debug-rollout-only</code>、<code>--debug-train-only</code> 独立压测</td></tr>
+</tbody></table></div>
+<div class="ans"><div class="h">如果被问“在即梦团队你会怎么选”</div><p>字节内部自然以 verl 为底座（与内部 Ray、Megatron/FSDP 和算力调度衔接，内部支持强）；但在多轮长尾视频场景，会重点吸收 slime 的三个实践：SGLang server + router 的粘性路由与 PD 分离；Data Buffer 驱动的 Partial Rollout 中断续跑；MoE 权重同步的分桶广播，以及配套的 GSPO/IcePop 训推对齐。</p></div>
+
+<h3 id="p3-tools">3.5 把即梦的多模态工具接进 RL Infra：四个具体问题</h3>
+<figure class="fig">
+<div class="fig-h">三类资源池物理隔离，Data Buffer 居中调度</div>
+<div class="sx w640"><svg viewBox="0 0 780 320" role="img" aria-label="Rollout 池异步调用工具与渲染池；完成和中断的轨迹进入 Data Buffer；裁判池流式打分；Trainer 从 Buffer 取 batch 并把新权重广播回 Rollout 池">
+<defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g style="color:var(--ink)" font-size="13">
+<rect x="14" y="112" width="190" height="86" rx="10" fill="var(--blue-s)" stroke="#0a5cff" stroke-width="1.5"/>
+<text x="109" y="140" text-anchor="middle" font-weight="800" font-size="14">Rollout 池</text><text x="109" y="161" text-anchor="middle" fill="var(--ink2)">SGLang / vLLM 常驻服务</text><text x="109" y="180" text-anchor="middle" fill="var(--ink2)">粘性路由 + RadixAttention</text>
+<rect x="296" y="14" width="210" height="72" rx="10" fill="var(--soft)" stroke="var(--line)"/>
+<text x="401" y="42" text-anchor="middle" font-weight="800" font-size="14">工具与渲染池</text><text x="401" y="64" text-anchor="middle" fill="var(--ink2)">Seedream / Seedance（快仿真或旗舰）</text>
+<rect x="296" y="122" width="210" height="66" rx="10" fill="var(--amber-s)" stroke="#ffb400" stroke-width="1.5"/>
+<text x="401" y="150" text-anchor="middle" font-weight="800" font-size="14">Data Buffer</text><text x="401" y="171" text-anchor="middle" fill="var(--ink2)">完成的轨迹 + 被中断的半成品</text>
+<rect x="296" y="226" width="210" height="66" rx="10" fill="var(--soft)" stroke="var(--line)"/>
+<text x="401" y="254" text-anchor="middle" font-weight="800" font-size="14">裁判池</text><text x="401" y="275" text-anchor="middle" fill="var(--ink2)">L1 规则 → 传感器 → VLM Judge</text>
+<rect x="598" y="112" width="168" height="86" rx="10" fill="var(--soft)" stroke="var(--line)"/>
+<text x="682" y="145" text-anchor="middle" font-weight="800" font-size="14">Trainer</text><text x="682" y="167" text-anchor="middle" fill="var(--ink2)">Megatron / FSDP</text>
+<path d="M170 112 L296 62" stroke="currentColor" stroke-width="1.5" fill="none" marker-end="url(#ah2)"/>
+<path d="M296 78 L190 118" stroke="var(--mute)" stroke-width="1.5" fill="none" marker-end="url(#ah2)"/>
+<text x="214" y="64" font-size="12" fill="var(--ink2)">异步调用，释放槽位</text>
+<text x="226" y="104" font-size="12" fill="var(--ink2)">返回资产 URI</text>
+<path d="M204 145 H296" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah2)"/>
+<path d="M296 170 H204" stroke="var(--mute)" stroke-width="1.5" marker-end="url(#ah2)"/>
+<text x="250" y="139" text-anchor="middle" font-size="12" fill="var(--ink2)">轨迹</text><text x="250" y="186" text-anchor="middle" font-size="12" fill="var(--ink2)">半成品续跑</text>
+<path d="M386 188 V226" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah2)"/><path d="M416 226 V188" stroke="var(--mute)" stroke-width="1.5" marker-end="url(#ah2)"/>
+<text x="378" y="212" text-anchor="end" font-size="12" fill="var(--ink2)">流式送审</text><text x="424" y="212" font-size="12" fill="var(--ink2)">分数</text>
+<path d="M506 155 H598" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah2)"/><text x="552" y="148" text-anchor="middle" font-size="12" fill="var(--ink2)">凑满 batch</text>
+<path d="M682 198 V306 H109 V198" stroke="#0a5cff" stroke-width="2" fill="none" marker-end="url(#ah2)"/><text x="560" y="300" text-anchor="middle" font-size="12" fill="var(--blue)">新权重 θ<tspan font-size="9" dy="3">k+1</tspan><tspan dy="-3">（分桶广播）</tspan></text>
+</g></svg></div>
+<figcaption>Actor 训练池、Agent 推理池、外部工具与裁判池三者各自扩缩容。控制面只传资产句柄（URI），不传像素。</figcaption>
+</figure>
+<h4>问题一：工具 IO 密集，耗时差几个数量级</h4>
+<p>Seedance 生成一段视频要几十秒，LLM 解码一轮不到一秒。如果在 rollout worker 里同步阻塞调用工具，推理 GPU 全部挂起等 HTTP 响应。正确做法是<strong>完全异步化</strong>：在 AgentLoop 里用 asyncio 并发挂起上千条轨迹；轨迹 #17 发出 <code>image_to_video</code> 后立即释放推理槽位（释放或换出 KV Cache）去解码其他轨迹，工具网关返回资产后再把 #17 插回推理队列。再加一层<strong>确定性缓存</strong>：对相同的 (tool_name, 归一化参数, seed) 直接命中；训练前期接低分辨率/蒸馏加速版渲染池，把单次工具时延压到 1–3 秒。</p>
+<h4>问题二：多轮画布的视觉前缀被重复 prefill</h4>
+<div class="def"><span class="t">Prefill 与 KV Cache<small>预填充与键值缓存</small></span><p>推理分两段：prefill 一次性处理输入的所有 token 并缓存每层的键值（KV Cache），decode 再逐个生成新 token。多轮对话里，如果上一轮的 KV Cache 还在，新一轮只需要 prefill 新增的部分。</p></div>
+<div class="def"><span class="t">RadixAttention 与粘性路由<small>sticky routing</small></span><p>RadixAttention 是 SGLang 的前缀树式 KV Cache 复用：只要新请求的前缀与缓存中某个请求字节级相同，就直接复用。粘性路由指 router 按 trajectory_id 或 prompt_group_id 做一致性哈希，让同一条轨迹（以及同一组共享初始画布的轨迹）总是打到同一台推理节点上，前缀缓存才有机会命中。</p></div>
+<p>一条 7 轮轨迹，第 1 轮传了 3 张参考图（约 4,500 个视觉 token），第 3 轮生 1 张关键帧（+1,500），第 5 轮又局部重绘 1 张（+1,500）。如果每轮随机发给一台推理机，历史视觉 token 每轮都要重新 prefill。用粘性路由 + RadixAttention 后有两重收益：同一轨迹的后续轮次只 prefill 新增的一张图和几十个文本 token；同一题的 G = 8 条轨迹共享同一张初始画布，<strong>初始画布的视觉 prefill 只算一次</strong>，树状分叉（6.2）时前几轮的图像也一起共享。</p>
+<h4>问题三：大载荷打爆控制面，ViT 被重复调用</h4>
+<p>一张高清图 3–5 MB，5 秒视频约 15 MB。把 Base64 塞进 messages JSON，在 AgentLoop、Data Buffer、Trainer、Judge 之间经 Ray object store 反复序列化，带宽和内存很快耗尽。做法是<strong>引用传递（pass-by-reference）</strong>：轨迹 JSON 和 Buffer 里只存 <code>tos://…/traj_0891/kf_001.png</code> 这样的 URI 或节点本地 NVMe/共享内存 key。同一张生成图在一个训练 step 里会被看三次（Agent 推理、Trainer 前向、Judge 打分）；如果推理与训练共享冻结或慢更新的视觉编码器，可以按 asset_id 缓存 ViT patch embedding（几百 KB 的 FP16 张量），避免重复解码和重复跑 ViT。</p>
+<h4>问题四：VLM 裁判太慢，拖住整个 step</h4>
+<p>一套 8 条细则，Judge 还要看 4 张图 + 6 帧视频并输出长 CoT，单条轨迹打分可能要 3–5 秒。两个手段：<strong>L1 规则前置短路</strong>——轨迹一结束先在 CPU 上做毫秒级的格式与资产完整性校验，格式崩坏或没产出视频直接判 0，跳过 VLM Judge，训练前期能省下相当一部分裁判算力；<strong>流式异步打分</strong>——不等整个 batch rollout 完才统一送审，每完成一条就推到独立 Judge 池，batch 最后一条跑完时，前面大部分轨迹早已出分，裁判延迟被隐藏在 rollout 过程里。</p>
+
+<blockquote class="take"><p>异步 Infra 用吞吐换来了 off-policy。GSPO、IcePop、decoupled objective 本质上都是在替 Infra 付这笔“数学税”。</p><cite>不做异步和 Partial Rollout，集群大部分时间在等长尾；做了，朴素 PPO 和 token 级 GRPO 的比率就会失真。所以在即梦这种场景里，算法选型不能脱离 Infra 讨论：只读同步设定下推导的论文，很难解释异步集群上的训练为什么发散。</cite></blockquote>
+</section>

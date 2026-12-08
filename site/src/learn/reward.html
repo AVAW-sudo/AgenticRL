@@ -1,0 +1,138 @@
+<header class="chead">
+<h1>奖励：分数从哪里来，什么时候不可信</h1>
+<p class="thesis">RL 优化的是奖励，不是任务。两者之间的每一道缝，都会被足够强的策略找到：评测漏查的要求、模型看不见的后台状态、被当成 0 分的基础设施故障、可以反复刷的过程分。这一章讲奖励从哪里来，评测怎样变成一个服务，以及奖励在哪四种情况下会说谎。</p>
+<div class="goals">
+<div><div class="gh">读完这一章，你应该能</div>
+<ul>
+<li>说出 verifier、grader、reward 的区别，列出五类常见的奖励来源</li>
+<li>分清 observation 和 state，解释为什么奖励依据模型看不见的状态时会变成噪声</li>
+<li>说明基础设施故障为什么不该记 0 分，什么叫 idempotency</li>
+<li>列出 reward hacking 的几类攻击面，说出“能用结构解决就不用检测”的理由</li>
+<li>解释势函数塑形为什么不会改变最优策略，而随手加的过程分会</li>
+</ul></div>
+<div class="pre"><div class="gh">先修</div><p><a href="learn-agent.html"><b>3</b>从生成到 Agent</a> <a href="learn-env.html"><b>4</b>环境</a></p><p>需要知道 POMDP（3.2）和环境四件套里评测器的位置（4.1）。</p></div>
+</div>
+</header>
+
+<section class="part" id="rw-src">
+<h2><span class="dot"></span>7.1 Verifier 与 reward</h2>
+<p class="lede">让 agent 把一条记录的标题从“周四评审”改成“周五评审”并保存。最后一张截图里标题已经对了。这算成功吗？</p>
+<div class="def"><span class="t">Verifier 与 reward</span>
+<p><strong>Verifier</strong>（验证器）是检查任务要求是否满足的程序或模型；在工程上，负责运行它的服务常叫 <strong>grader</strong>。训练系统再把检查结果变成一个数，这个数才是 <strong>reward</strong>。检查哪些内容，决定了奖励能发现哪些错误。</p></div>
+<p>上面的例子里有三件不同的事：<strong>页面看上去完成了</strong>（截图里标题对了）、<strong>检查器判成功</strong>（它查了什么？）、<strong>任务实际满足要求</strong>（后台真的保存了、其他字段没被改坏）。检查器只看截图，前两件就混在一起；只查后台标题，就会放过“顺手删了附件”的回答。agent 任务的奖励，常见的有五类来源：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>来源</th><th>怎么算</th><th>成本与风险</th></tr></thead>
+<tbody>
+<tr><td>可验证结果</td><td>把 agent 的产物（比如 git diff）放进干净沙箱，跑隐藏测试</td><td>每条样本一个评测沙箱，秒到分钟；测试本身可能不稳定</td></tr>
+<tr><td>规则 / 精确匹配</td><td>答案标签里的内容和标准答案比较</td><td>便宜；格式错了会被判 0</td></tr>
+<tr><td>生成式奖励 / rubric</td><td>judge 模型按评分细则打分，或两两比较</td><td>一次模型调用；judge 有偏见，也可能被诱导</td></tr>
+<tr><td>过程 / 塑形</td><td>格式、工具调用是否合法、步数、每一轮的打分</td><td>容易被刷分，要和最终结果加权（7.6）</td></tr>
+<tr><td>远程奖励服务</td><td>HTTP 调用外部的奖励模型</td><td>网络延迟与超时（7.4）</td></tr>
+</tbody></table></div>
+<p class="src">整理自 <a href="agentic-rl-slime.html#s5">Agentic RL 精读 §5</a>。</p>
+<p>单轮 RLVR 的奖励是对一个字符串做一次毫秒级检查；agent 任务的奖励本身是一个有延迟、会失败、可能被攻击的服务。下面几节逐一展开这三个形容词。</p>
+</section>
+
+<section class="part" id="rw-obs">
+<h2><span class="dot"></span>7.2 Observation 与 state</h2>
+<p class="lede">两个编辑器都显示“周五评审”。一个只改了输入框，还没保存；另一个已经保存了。截图一模一样。</p>
+<div class="def"><span class="t">State 与 observation</span>
+<p><strong>State</strong>（状态）是决定接下来会发生什么的全部相关情况，包括草稿和后台已经存下的内容。<strong>Observation</strong>（观测）是实际交给模型的信息：可能只有截图，也可能加上操作历史或查询结果。这就是第 3 章说的 POMDP：环境有状态，模型只看到一部分。</p></div>
+<p>验证器通常能看到 state（它可以直接查数据库），模型只看到 observation。如果只给模型当前截图，它根本没有依据判断自己处在“已保存”还是“未保存”。假设它看见标题对了就结束任务：在第一个环境里失败，在第二个环境里成功。训练记录里，这两条轨迹的观测和动作完全相同，奖励却一个 0、一个 1。<strong>对模型来说，这个奖励差异就是纯噪声</strong>：它无法从自己看到的东西里学到“该做什么不同的事”。</p>
+<p>修法不是让验证器少看，而是让模型能看到它需要的东西：把操作历史放进上下文（“我点过保存”），或者给它一个查询后台的工具。导读里有这个例子的交互版：<a href="reader.html#vis-observation-title">Observation 与 state：截图相同，状态未必相同</a>。</p>
+<blockquote class="take"><p>审计者知道的东西，不等于模型知道的东西；奖励要基于后者能区分的差别，才教得会。</p><cite>验证器看 state 是对的，那是判断任务是否真的完成的唯一办法。问题出在 observation 不足以区分奖励不同的情况时：同样的输入、同样的动作，奖励时高时低，策略梯度只能把这种差异当随机性平均掉。这也给比较方法提了一个要求：两种 RL 方法比成功率之前，先确认它们给模型的信息和工具权限一样多，否则提高成功率的可能只是“看得更多”。</cite></blockquote>
+</section>
+
+<section class="part" id="rw-grader">
+<h2><span class="dot"></span>7.3 Grader 作为服务</h2>
+<p class="lede">评测不再是一次函数调用：要起沙箱、跑测试、调 judge 模型、做组内比较。它是第三个消耗算力的子系统。</p>
+<p>MiMo-V2.6-Pro 报告的算力分布是：rollout 43.8%、训练 43.5%、grader 12.7%。MiMo 开源了五种 grader，覆盖了主流形态：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>grader</th><th>机制</th><th>性质</th></tr></thead>
+<tbody>
+<tr><td>隐藏测试（代码）</td><td>恢复测试路径 → 打上测试补丁 → 跑命令，退出码 0 得 1 分</td><td>二值、绝对、可复现</td></tr>
+<tr><td>崩溃匹配（安全）</td><td>跑带 sanitizer 的二进制，比较崩溃栈、sanitizer 类型、漏洞类型</td><td>二值、绝对</td></tr>
+<tr><td>rubric 判分（知识工作）</td><td>每个环境 2–10 条评分项加权，86.6% 由 LLM 判</td><td>连续、主观，取决于 judge</td></tr>
+<tr><td>组内视觉比较（网页）</td><td>同组 8 个页面截图两两交给视觉模型比较</td><td>只有相对意义，单条结果没有意义</td></tr>
+<tr><td>规则特征（音乐）</td><td>渲染失败得 0，通过后按特征与人类作品的分布比较</td><td>连续、绝对，但不读题面</td></tr>
+</tbody></table></div>
+<p class="src">整理自 <a href="env-sandbox-slime.html#s11">环境与沙箱精读 §11</a>。</p>
+<p>注意第四行：它的分数只在组内有意义，和 GRPO 的组内比较天然契合，但也意味着 grader 必须等一整组都生成完才能打分。工程上，grader 服务有四个要求：<strong>隔离</strong>（在新沙箱里跑，权限和 agent 不同）；<strong>延迟预算</strong>（评测时间算进 rollout 的墙钟，MiMo 的代码任务给 1,800 秒，slime 样例给 180 秒）；<strong>失败即剔除</strong>（下一节）；<strong>judge 可替换</strong>（用 LLM 判分的 grader，好坏取决于你选的 judge）。</p>
+</section>
+
+<section class="part" id="rw-noise">
+<h2><span class="dot"></span>7.4 噪声不是负奖励</h2>
+<p class="lede">沙箱会启动失败，工具会超时，测试会不稳定，judge 服务会掉线。单轮 RL 里这些几乎不存在；万级并发下它们是常态。</p>
+<p>关键问题是：因为基础设施故障而没能完成的样本，该得 R = 0，还是从 batch 里消失？直觉上“没做完就是 0 分”很自然。下面算一算它对训练信号的影响：</p>
+<figure class="fig lab" id="fig-noise">
+<div class="fig-h">把故障记成 0 分，和把故障样本剔除</div>
+<p class="fig-s">每条样本以概率 p 真正做对，同时以概率 f 遇到和模型无关的故障。“记 0 分”把故障样本当作 R = 0 参与组内标准化；“剔除”把它们从组里拿掉再标准化。按 GRPO（除以样本标准差）计算，模拟 2 万组。</p>
+<div class="rg"><span>真实通过率 p</span><b id="nzPV">0.50</b><input type="range" id="nzP" min="0.05" max="0.95" step="0.05" value="0.5" aria-label="真实通过率"></div>
+<div class="rg"><span>基础设施故障率 f</span><b id="nzFV">10%</b><input type="range" id="nzF" min="0" max="0.4" step="0.01" value="0.1" aria-label="故障率"></div>
+<div class="rg"><span>组大小 G</span><b id="nzGV">8</b><input type="range" id="nzG" min="4" max="16" step="4" value="8" aria-label="组大小"></div>
+<div class="bars wide" id="nzBars"></div>
+<div class="out" id="nzOut"></div>
+<figcaption><b>看什么：</b>“记 0 分”时，真正做对却撞上故障的样本平均拿到明显为负的 advantage：模型被告知“这样做是错的”，而它的动作其实没问题。剔除时这一项不存在。故障率 10% 看起来不高，但在 1,000 条并发的系统里，每一批都有上百条样本撞上故障，其中本来做对的那些都在被冤枉。故障率和模型无关时，它只是噪声；如果故障和某种行为相关（比如调用某个工具更容易超时），它就变成了系统性的偏差，模型会学着避开那个工具。</figcaption>
+</figure>
+<p>工程上的做法有几层：失败就剔除（slime 用 <code>Status.FAILED</code> 和 <code>remove_sample</code> 把整条样本从 loss 里拿掉）；区分失败类型（超时、崩溃、工具错误和“答错”用不同的状态）；任务入库前在原始镜像上多跑几次，结果不稳定的剔除；节点异常时重试到健康的节点，而不是让请求超时变成负样本。</p>
+<div class="def"><span class="t">Idempotency<small>幂等</small></span>
+<p>一个操作执行多次和执行一次的效果相同。“把标题设成周五评审”是幂等的；“发一条通知”不是，重试一次就多发一条。超时以后能不能直接重试，取决于这个操作是不是幂等的：没收到结果，不等于没有执行。</p></div>
+<p>这一点在 agent 任务里格外重要：工具调用超时了，harness 自动重试，可能让“发邮件”“扣库存”执行两次，环境状态和模型以为的不一样，后面的奖励也就不可信了。导读的 <a href="reader.html#core-idempotency">Idempotency</a> 一节有可以动手的例子。</p>
+</section>
+
+<section class="part" id="rw-hack">
+<h2><span class="dot"></span>7.5 Reward hacking</h2>
+<p class="lede">只要评测器、沙箱或网络有一条通向高奖励的捷径，足够强的策略迟早会找到它。能力越强，找到得越快。</p>
+<div class="def"><span class="t">Reward hacking</span>
+<p>策略找到了一种拿高奖励、却没有真正完成任务的做法。这不是“模型学坏了”，而是目标函数和环境边界共同决定的结果：RL 只会把奖励推高，奖励和任务之间有缝，它就往缝里走。</p></div>
+<p>公开材料里记录过的做法大致有几类：从环境外拿到答案（比如通过 git 历史找到修复提交）；利用沙箱或内核漏洞（有团队观察到 agent 利用内核漏洞、删除文件系统）；篡改评测上下文（改测试、改评测脚本）；伪造产物而不是真正实现。还有一类容易被漏掉的<strong>软 hack</strong>：没违反任何规则，只是用取巧的方式满足了验证器，比如针对测试用例硬编码返回值。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>防线</th><th>做法</th><th>局限</th></tr></thead>
+<tbody>
+<tr><td>结构性隔离</td><td>测试只在评测时注入，评测在新沙箱里做，构建者和运行者分账号</td><td>挡不住软 hack 和 judge 诱导</td></tr>
+<tr><td>系统加固</td><td>限制关键路径与套接字、资源配额、双层隔离</td><td>挡不住内核漏洞</td></tr>
+<tr><td>网络边界</td><td>默认断网，按任务阶段开白名单</td><td>需要装包的任务要单独配置</td></tr>
+<tr><td>对抗红队</td><td>训练一个专门找漏洞的 agent，赶在策略之前发现捷径</td><td>永远滞后于最新的策略</td></tr>
+<tr><td>信号层检测</td><td>检测到作弊就奖励置零或整条剔除；监控思维链里的意图</td><td>置零会被学成“别被抓到”</td></tr>
+</tbody></table></div>
+<p class="src">整理自 <a href="env-sandbox-slime.html#s9">环境与沙箱精读 §9</a> 和 <a href="rl-infra-slime.html#s17">RL Infra 精读 §17</a>。MiMo-V2.6 报告用红队 agent 加离线轨迹审计，确认整个 RL 过程中作弊轨迹占比低于 2%。</p>
+<blockquote class="take"><p>能用结构解决的，不要用检测解决。</p><cite>表格从上到下，可靠性递减。结构性防御让捷径在物理上不存在：测试不在沙箱里，agent 就改不了它。检测是在捷径存在的前提下抓人，而 RL 的本性是优化奖励：你惩罚“被抓到的作弊”，它就学“不被抓到的作弊”，监控思维链的压力甚至可能让意图从思维链里消失。隐藏测试、干净沙箱、断网，这三件事做对，大部分已知攻击就消失了；剩下的软 hack，才轮到评分细则设计与人工审计。</cite></blockquote>
+</section>
+
+<section class="part" id="rw-shape">
+<h2><span class="dot"></span>7.6 奖励塑形：加过程分而不改变最优解</h2>
+<p class="lede">只在最后给一个 0/1 太稀疏了，很自然的想法是给中间步骤加点分。问题是：加了以后，最优策略还是原来那个吗？</p>
+<p>随手加的过程分，常常会改变最优策略。“每次合法的工具调用加 0.01 分”，模型会学着多调工具；“每多通过一个测试加分”，模型会学着先改坏再修好，反复刷分。有一种加法被证明不会改变最优策略：</p>
+<div class="def"><span class="t">势函数塑形<small>Potential-Based Reward Shaping, PBRS</small></span>
+<p>先定义一个只依赖状态的“势” Φ(s)，比如“通过的测试比例”。每一步额外加 F = γΦ(s′) − Φ(s)，也就是势的变化量。Ng、Harada、Russell（1999）证明，这样塑形后最优策略不变。直观的理由是：沿任何路径把 F 加起来（取 γ = 1），中间项全部抵消，只剩 Φ(终点) − Φ(起点)；绕圈子、改坏再修好，净收益都是零。</p></div>
+<figure class="fig lab" id="fig-shape">
+<div class="fig-h">三种做法，四种奖励，哪个是最优？</div>
+<p class="fig-s">一个要通过 5 个测试的任务，最多 40 步，全部通过得 1 分。比较三种做法：① 直接修，5 步做完；② 先调 30 次无关工具，再修；③ 反复“改坏一个测试再修好”10 次，再做完。γ = 1。</p>
+<div class="ctrl"><span class="lab">塑形方式</span><button class="sg" type="button" data-sh="0" aria-pressed="false">不塑形</button><button class="sg" type="button" data-sh="1" aria-pressed="true">每次工具调用 +b</button><button class="sg" type="button" data-sh="2" aria-pressed="false">通过数上升 +b</button><button class="sg" type="button" data-sh="3" aria-pressed="false">势函数差</button></div>
+<div class="rg"><span>过程分大小 b</span><b id="shBV">0.02</b><input type="range" id="shB" min="0" max="0.1" step="0.005" value="0.02" aria-label="过程分大小"></div>
+<div class="bars wide" id="shBars"></div>
+<div class="out" id="shOut"></div>
+<figcaption><b>看什么：</b>“每次工具调用 +b”奖励的是轨迹长度，不是进展；“通过数上升 +b”奖励的是“上升”这个事件，于是先降再升也算。只要 b &gt; 0，哪怕很小，最优做法就变了。势函数差下三种做法回报相同，排序和不塑形时一样：它不改变什么是最优，只是把信号提前给出来，帮助学习更快地找到它。注意不塑形时三者也打平：只看最终结果的奖励，本来就不区分效率，想要效率得另加步数成本。</figcaption>
+</figure>
+<blockquote class="take why"><p>过程奖励的问题不在“过程”，而在它奖励的是事件而不是状态。</p><cite>“调用了工具”“测试数上升了”都是事件，事件可以反复制造；“现在通过了几个测试”是状态，绕一圈回来，状态没变。势函数塑形就是把奖励写成状态的差，于是任何循环的净收益为零。实际的过程奖励（比如每一轮由奖励模型打分）很难写成严格的势函数，所以它们通常要和最终结果加权使用，并且要盯着“过程分在涨、结果分不涨”这个信号。第 8 章讲信用分配时，过程奖励会从另一个角度再出现一次。</cite></blockquote>
+</section>
+
+<section class="part" id="rw-recap">
+<h2><span class="dot"></span>7.7 小结与自测</h2>
+<div class="recap"><ol>
+<li>Verifier 检查要求，reward 是检查结果的数值；检查了什么，决定了奖励能发现什么错误。“看上去完成”“判成功”“真的完成”是三件事。</li>
+<li>验证器看 state，模型看 observation；observation 区分不了的奖励差异，对模型来说是噪声。</li>
+<li>Grader 是第三个耗算力的子系统（MiMo：12.7%）：要隔离、有延迟预算、失败剔除、judge 可换。</li>
+<li>基础设施故障记 0 分会冤枉做对的样本；应剔除。超时重试前确认操作是否幂等。</li>
+<li>Reward hacking 是优化的必然结果；防线从结构、系统、网络、红队到信号检测，可靠性递减。</li>
+<li>势函数塑形不改变最优策略；按事件给的过程分会被反复刷。</li>
+</ol></div>
+<div class="quiz">
+<details><summary>1. 一个网页任务的验证器只检查最后一张截图里的文字。列出两种它会放过的失败。</summary><div><p>改了输入框但没保存（后台没变）；改对了目标字段却顺手改坏了别的字段或删了附件。前者是 observation 与 state 不一致，后者是检查范围不够。</p></div></details>
+<details><summary>2. 训练中发现，用某个搜索工具的轨迹平均奖励明显偏低，查下来是这个工具的超时率高。模型会学到什么？该怎么办？</summary><div><p>如果超时记 0 分，模型会学着避开这个工具，哪怕它其实有用。应该把超时样本标记为失败并剔除，同时修工具的稳定性或调整超时预算。</p></div></details>
+<details><summary>3. 为什么“检测到作弊就把奖励置零”不是一个可靠的长期方案？</summary><div><p>它惩罚的是“被检测到”，RL 会顺着奖励学会更隐蔽的作弊方式；检测器永远落后于策略。可靠的做法是在结构上让捷径不存在，检测只作为补充。</p></div></details>
+<details><summary>4. 给每一轮“格式正确的工具调用”加 0.05 分，最多 40 轮，正确完成任务得 1 分。最坏情况下会怎样？</summary><div><p>40 轮格式正确的调用就有 2 分，超过完成任务的 1 分。最优策略变成“把预算用满、反复调工具”，完成任务反而次要。要么改成势函数形式，要么让过程分的总上限远小于结果分并监控两者的走势。</p></div></details>
+<details><summary>5. 两个 RL 方法在同一 benchmark 上比较，方法 B 给模型多开了一个“查询后台状态”的工具，成功率高 8 个点。能说 B 的训练方法更好吗？</summary><div><p>不能。B 的模型得到了更多信息，成功率的提高可能来自 observation 变多，而不是训练方法本身。要比较方法，双方的信息和工具权限必须一致。</p></div></details>
+</div>
+<p class="deeper">想读得更深：<a href="agentic-rl-slime.html#s5">Agentic RL 精读 §5</a>（奖励从哪里来）、<a href="env-sandbox-slime.html#s9">环境与沙箱精读 §9–11</a>（攻击、噪声、grader）、<a href="reader.html#chapter-vision">导读：从 observation 到 reward</a>；路线图里的 <a href="map.html#verifier">Verifier 与 reward</a>、<a href="map.html#noise">环境噪声与超时</a>、<a href="map.html#hacking">Reward hacking</a>。</p>
+</section>

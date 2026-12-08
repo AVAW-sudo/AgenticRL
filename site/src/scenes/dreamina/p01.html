@@ -1,0 +1,231 @@
+
+<!-- ============================ 1 SFT ============================ -->
+<section class="part" id="p1" style="--lc:#0a5cff">
+<h2><span class="dot"></span>1. Agentic SFT：先让模型“能被训练”</h2>
+<p class="lede">结论先行：SFT 负责把动作空间搭干净——工具调用协议、画布状态格式、多图指代、遇到报错或画坏时“有哪些修复手段”。它不负责把分数刷到最高；训过头反而会让下一阶段的 RL 训不动。</p>
+
+<div class="def"><span class="t">SFT<small>Supervised Fine-Tuning，监督微调</small></span><p>拿一批“标准答案式”的轨迹，用交叉熵损失让模型逐 token 模仿。它只有一个方向的梯度：提高示范中每个 token 的概率。这一点决定了后面所有关于 loss mask 的讨论——SFT 没办法“惩罚”一个错误，只能选择学或不学它。</p></div>
+
+<h3 id="p1-role">1.1 SFT 和 RL 的边界怎么划</h3>
+<p>面试最常见的收口追问是：“你把纠错、审片、成本控制都塞进 SFT 了，那 RL 还干什么？”答案是两者解决的问题性质不同：</p>
+<div class="grid2">
+<div class="card"><h5>SFT：从 0 到 1，构建行为空间（prior shaping）</h5><p>教会模型合法的工具 JSON、多图参考句柄的传递规则、局部重绘的调用链、风控报错后怎么改写。没有 SFT，让基座模型在 RL 沙盒里随机探索，几百万步也凑不出一条合法的 <code>inpaint_image</code> 调用。</p></div>
+<div class="card"><h5>RL：从 60 分到 95 分，优化决策边界（policy optimization）</h5><p>SFT 的上限是 Teacher 模型，且只见过静态数据分布。RL 让模型在真实环境里自己试，用 Rubric 打分和成本惩罚学出“什么时候果断重抽、什么时候局部微调、Prompt 怎么写才能让 Seedance 出片超过 Teacher”。</p></div>
+</div>
+<div class="def"><span class="t">Exposure Bias<small>暴露偏差</small></span><p>SFT 训练时模型总是接着“标准前缀”往下写，从没见过自己犯错后的状态；上线后一旦走偏，就进入训练中从未出现过的分布。这是 SFT 无法单独解决、必须靠 RL（让模型在自己产生的状态上学习）来补的根本原因。</p></div>
+
+<h3 id="p1-mask">1.2 Loss mask：哪些 token 该学，哪些不该学</h3>
+<div class="def"><span class="t">Loss Mask<small>损失掩码</small></span><p>训练时多轮对话、图像编码和工具返回会被拼成一条长 token 序列。每个位置有一个 0/1 标记：<code>loss_mask = 1</code> 表示这个 token 参与交叉熵计算、会被学习；<code>0</code> 表示只作为上下文让模型“看懂”，不学着去生成它。实现上通常把对应位置的 label 设为 <code>-100</code>，让损失函数忽略。</p></div>
+<p>最基础的规则只有一句：<strong>System、User、工具返回、所有图像/视频编码 token 一律为 0；Assistant 自己生成的内容为 1。</strong>知道这一句只是及格线，真正决定训练成败的是下面四个边界。先看这条 7 轮轨迹在 SFT 和 RL 两种模式下的 mask 有什么不同：</p>
+
+<figure class="fig" id="fig-mask">
+<div class="fig-h">同一条轨迹，SFT 和 RL 的 loss mask 只在一处不同：T2</div>
+<p class="fig-s">色块宽度大致按 token 数比例。灰色不算 loss；蓝色算 loss；红色算 loss 且 advantage 为负（只在 RL 出现）。</p>
+<div class="ctrl" role="group" aria-label="训练模式"><span class="lab">训练模式</span><button class="sg" data-mm="sft" aria-pressed="true">SFT（最大似然）</button><button class="sg" data-mm="rl" aria-pressed="false">RL（策略梯度）</button></div>
+<div class="strip" id="maskStrip"></div>
+<div class="key"><span><i style="background:var(--grey-s)"></i>mask = 0</span><span><i style="background:#0a5cff"></i>mask = 1</span><span><i style="background:#e6261f"></i>mask = 1，负 advantage</span></div>
+<div class="out" id="maskOut"></div>
+</figure>
+
+<h4>细节一：特殊控制 token 的边界（最容易写错的 bug）</h4>
+<p>把 JSON 轨迹按 chat template 序列化成 token 后，每一轮 Assistant 的起止边界必须精确：</p>
+<div class="code"><pre><code>[MASK=0] &lt;|im_start|&gt;assistant\n
+[LOSS=1] &lt;thought&gt;...&lt;/thought&gt;&lt;tool_call&gt;{"name": "generate_keyframe", ...}&lt;/tool_call&gt;&lt;|im_end|&gt;
+[MASK=0] \n&lt;|im_start|&gt;tool\n{"status": "success", ...}&lt;|im_end|&gt;\n</code></pre></div>
+<ul>
+<li><strong>角色前缀 <code>&lt;|im_start|&gt;assistant\n</code> 为 0</strong>：它由推理框架注入，不需要模型预测。</li>
+<li><strong>Assistant 末尾的 <code>&lt;|im_end|&gt;</code> 必须为 1</strong>：这个结束符就是模型“说完了、把控制权交还给环境”的信号。如果误 mask 掉，模型发出工具调用后不知道停，会接着把工具返回的 JSON 自己编下去——上线后表现为自问自答、幻觉出不存在的工具结果。</li>
+</ul>
+
+<h4>细节二：为什么 T2 遮掉，T3 保留？</h4>
+<p>面试官常问：“T3 生成的图也画坏了（6 根手指），为什么不像 T2 一样 mask 掉？”关键在于<strong>错误是谁造成的</strong>：</p>
+<ul>
+<li><strong>T2 是策略本身的坏动作</strong>（违反工具 Schema 传了 21:9）。SFT 只有“提高概率”一个方向，如果对 T2 算 loss，就是在教模型“先传错参数，再改回来”。所以 T2 必须为 0，只学 T3 的纠正动作。</li>
+<li><strong>T3 的参数和 Prompt 完全合法</strong>，6 根手指是下游扩散模型的随机采样瑕疵，不是 Agent 的决策错误。保留 T3 的 loss，才能保证“正常调用生图工具”这个分布不被破坏。</li>
+</ul>
+<p>同理，下游风控拦截、超时、画坏这类<strong>外部随机失败之前的那一轮</strong>，只要动作本身正确，都保持为 1；只把返回坏结果的工具 observation 置 0。</p>
+
+<h4>细节三：图像 token 与历史折叠必须训推一致</h4>
+<ul>
+<li><strong>所有 <code>&lt;image&gt;</code> / <code>&lt;video&gt;</code> 编码 token 永远为 0</strong>。在“理解 + 调工具”的 Agent 架构里，图像由外部生成模型产出，Agent 只负责看图决策，不对视觉 patch 计算文本交叉熵。</li>
+<li><strong>历史视觉折叠</strong>：一张高清图编码后约 1,000–2,000 个 token。线上 Harness 为了控制显存和首字时延，通常只保留最近 1–2 张高分辨率原图，更早的图降采样或替换成“asset_id + 一句话摘要”。<strong>SFT 数据拼装时必须按同样的规则折叠</strong>，否则训练时模型看着原图学、上线时看着摘要用，条件分布对不上。</li>
+</ul>
+<div class="def"><span class="t">Observation Folding<small>历史观测折叠</small></span><p>把上下文中较早的图像/视频观测，替换为低分辨率缩略图或“asset_id + 文字摘要”，以控制上下文长度。需要时模型可以调用 <code>inspect_canvas_node(asset_id)</code> 重新查看原图。折叠是可逆的——资产本身不删，只是不再以高清 token 的形式留在上下文里。</p></div>
+<p>问题在于，一次前向传播（single forward）里，T2 的图一旦以原图形式进入序列，就没法在计算到 T6 时“突然变小”。工程上两种处理：</p>
+<ol>
+<li><strong>静态分级分辨率</strong>：整条轨迹里，早期参考图统一用低/中分辨率，正在审片的当前图用高分辨率。</li>
+<li><strong>按折叠点切分样本（trajectory splitting）</strong>：假设一条 8 轮轨迹在 T5 触发折叠，就切成两条训练样本——样本 A 含 T1–4（原图），对 T1–4 的 Assistant 算 loss；样本 B 含“T1–4 折叠后的摘要 + T5–8 原图”，<strong>T1–4 的 Assistant 全部置 0</strong>（防止重复计算），只对 T5–8 算 loss。再用 sequence packing 把切出来的短样本拼满显存。</li>
+</ol>
+<div class="def"><span class="t">Sequence Packing<small>序列打包</small></span><p>把多条较短的训练样本首尾拼进同一个长序列，配合 FlashAttention 的变长接口（varlen，即块对角 attention mask）保证样本之间互相看不见。目的是减少 padding 浪费。</p></div>
+<p>这个“按折叠点切样本”的做法到 RL 阶段还会再出现一次，而且更严格（见 7.1）。</p>
+
+<h4>细节四：&lt;thought&gt; 要算 loss，但要过滤“说一套做一套”</h4>
+<p><code>&lt;thought&gt;</code> 必须为 1：它承载视觉自检（指出哪只手多指、哪里乱码）和长链路规划，是模型推理能力的载体。但数据清洗时要剔除<strong>不忠实的推理</strong>：</p>
+<div class="def"><span class="t">Unfaithful CoT<small>不忠实的思维链</small></span><p>推理文字与紧随其后的动作自相矛盾，例如 <code>&lt;thought&gt;</code> 写“图像一切正常”，下一步却调用了 <code>inpaint_image</code>；或者说要并行调两个工具，实际只调了一个。这类样本会教模型“推理和行动脱钩”，必须用规则加 VLM 校验器过滤。</p></div>
+
+<details><summary>展开：这条 7 轮轨迹的完整 SFT 样本（含字段级 loss_mask 标注）</summary>
+<div class="code"><button class="cp" type="button">复制</button><pre><code>{
+  "trajectory_id": "dreamina_sft_2026_00891",
+  "meta": {"task_type": "cyberpunk_short_video_with_error_recovery",
+           "context_policy": "sliding_window_keep_last_2_highres"},
+  "messages": [
+    {"role": "system", "loss_mask": 0, "mask_reason": "系统指令与工具 Schema",
+     "content": "你是即梦视频创作 Agent。可用工具：[generate_character_ref, generate_bgm, generate_keyframe, inpaint_image, image_to_video, render_timeline]。每次调用前在 &lt;thought&gt; 中完成规划或视觉审片。"},
+    {"role": "user", "loss_mask": 0,
+     "content": "帮我做一个10秒的国风赛博朋克短片：穿机甲汉服的少女在雨夜霓虹街巷回眸，画面高级、主角脸别崩，配点悬疑氛围音乐。"},
+    {"role": "assistant", "turn_id": 1, "loss_mask": 1, "mask_reason": "意图拆解 + 并行工具调用",
+     "content": "&lt;thought&gt;核心约束：机甲汉服少女、雨夜霓虹、回眸、人脸一致、悬疑BGM。为保证人脸一致，先锁定角色参考资产；BGM 与画面无依赖，可并行调用以缩短等待。&lt;/thought&gt;",
+     "tool_calls": [
+       {"id": "call_01", "name": "generate_character_ref",
+        "arguments": {"prompt": "中国少女，黑色高马尾，白色碳纤维与青色霓虹纹路结合的机甲汉服，正面半身定妆照，冷峻眼神，写实电影质感", "aspect_ratio": "1:1"}},
+       {"id": "call_02", "name": "generate_bgm",
+        "arguments": {"style": "cyberpunk_guzheng_suspense", "duration_sec": 10, "tempo": "slow_tension"}}]},
+    {"role": "tool", "tool_call_id": "call_01", "loss_mask": 0, "mask_reason": "工具返回与视觉 token 不算 loss",
+     "content": [{"type": "text", "text": "{\"status\": \"success\", \"asset_id\": \"char_001\"}"},
+                 {"type": "image", "asset_id": "char_001", "resolution_tier": "folded_to_lowres_at_turn_4"}]},
+    {"role": "tool", "tool_call_id": "call_02", "loss_mask": 0,
+     "content": "{\"status\": \"success\", \"asset_id\": \"bgm_001\", \"duration\": 10.0}"},
+    {"role": "assistant", "turn_id": 2, "loss_mask": 0,
+     "mask_reason": "Agent 自身调用违规（21:9 不在枚举内），遮掉以免抬高犯错概率",
+     "content": "&lt;thought&gt;角色资产 char_001 脸部清晰，BGM 已就绪。用宽银幕 21:9 生成雨夜霓虹街巷回眸关键帧。&lt;/thought&gt;",
+     "tool_calls": [{"id": "call_03", "name": "generate_keyframe",
+        "arguments": {"prompt": "雨夜赛博朋克古风霓虹街巷，少女侧身回眸，湿漉漉青石板反射青红霓虹光，电影景深",
+                      "character_ref_id": "char_001", "aspect_ratio": "21:9"}}]},
+    {"role": "tool", "tool_call_id": "call_03", "loss_mask": 0, "mask_reason": "报错只作为下一轮的条件",
+     "content": "{\"status\": \"error\", \"error_code\": \"INVALID_PARAM\", \"message\": \"aspect_ratio '21:9' is unsupported. Allowed values: ['16:9', '9:16', '1:1'].\"}"},
+    {"role": "assistant", "turn_id": 3, "loss_mask": 1,
+     "mask_reason": "从错误状态恢复；本次调用合法，即使后续出图有瑕疵也算 loss",
+     "content": "&lt;thought&gt;generate_keyframe 不支持 21:9。改为 16:9，并在 prompt 中补充宽画幅构图描述后重试。&lt;/thought&gt;",
+     "tool_calls": [{"id": "call_04", "name": "generate_keyframe",
+        "arguments": {"prompt": "雨夜赛博朋克古风霓虹街巷，少女侧身回眸，湿漉漉青石板反射青红霓虹光，电影宽屏构图，浅景深",
+                      "character_ref_id": "char_001", "aspect_ratio": "16:9"}}]},
+    {"role": "tool", "tool_call_id": "call_04", "loss_mask": 0,
+     "mask_reason": "返回带瑕疵的图像：右手 6 根手指，背景招牌汉字乱码",
+     "content": [{"type": "text", "text": "{\"status\": \"success\", \"asset_id\": \"kf_001\"}"},
+                 {"type": "image", "asset_id": "kf_001", "resolution_tier": "high_res"}]},
+    {"role": "assistant", "turn_id": 4, "loss_mask": 1, "mask_reason": "视觉审片定位缺陷 + 选择低成本局部重绘",
+     "content": "&lt;thought&gt;视觉自检 kf_001：五官与 char_001 一致，光影与服装质感达标；两处瑕疵：前景右手 6 指，右上霓虹招牌乱码。全图重抽会破坏已对齐的构图与人脸，因此只对这两个区域做局部修复。&lt;/thought&gt;",
+     "tool_calls": [{"id": "call_05", "name": "inpaint_image",
+        "arguments": {"image_id": "kf_001",
+                      "edit_regions": [{"target": "girl's right hand", "instruction": "自然五指姿态，手持透明发光雨伞柄"},
+                                       {"target": "upper right neon signboard", "instruction": "替换为清晰的发光繁体中文招牌'醉梦阁'"}],
+                      "preserve_identity": true}}]},
+    {"role": "tool", "tool_call_id": "call_05", "loss_mask": 0,
+     "content": [{"type": "text", "text": "{\"status\": \"success\", \"asset_id\": \"kf_001_fixed\"}"},
+                 {"type": "image", "asset_id": "kf_001_fixed", "resolution_tier": "high_res"}]},
+    {"role": "assistant", "turn_id": 5, "loss_mask": 1, "mask_reason": "复检通过，推进图生视频",
+     "content": "&lt;thought&gt;复检 kf_001_fixed：右手五指自然，招牌'醉梦阁'清晰，脸部未漂移。进入图生视频：缓慢推近 + 细雨 + 回眸微表情。&lt;/thought&gt;",
+     "tool_calls": [{"id": "call_06", "name": "image_to_video",
+        "arguments": {"start_frame_id": "kf_001_fixed",
+                      "motion_prompt": "镜头缓慢推近，细雨持续斜落，霓虹灯光在水面轻微闪烁，少女缓缓转头回眸看向镜头，发丝微动",
+                      "duration_sec": 10, "camera_motion": "slow_push_in"}}]},
+    {"role": "tool", "tool_call_id": "call_06", "loss_mask": 0, "mask_reason": "视频抽帧 observation",
+     "content": [{"type": "text", "text": "{\"status\": \"success\", \"asset_id\": \"vid_001\", \"fps\": 24, \"duration\": 10.0}"},
+                 {"type": "video_keyframes", "asset_id": "vid_001", "sampled_frames": 4}]},
+    {"role": "assistant", "turn_id": 6, "loss_mask": 1, "mask_reason": "抽帧一致性检验通过，执行合成",
+     "content": "&lt;thought&gt;vid_001 的 4 张抽帧（0s/3s/6s/9s）：回眸流畅，面部跨帧无崩坏，雨丝与倒影连贯。合成悬疑 BGM 并输出。&lt;/thought&gt;",
+     "tool_calls": [{"id": "call_07", "name": "render_timeline",
+        "arguments": {"video_clip_id": "vid_001", "audio_clip_id": "bgm_001",
+                      "audio_fade_in_sec": 0.5, "audio_fade_out_sec": 1.0, "export_resolution": "1080p"}}]},
+    {"role": "tool", "tool_call_id": "call_07", "loss_mask": 0,
+     "content": "{\"status\": \"success\", \"output_url\": \"https://dreamina.cdn/render/final_00891.mp4\"}"},
+    {"role": "assistant", "turn_id": 7, "loss_mask": 1, "mask_reason": "最终交付回复",
+     "content": "&lt;thought&gt;成片已导出，简洁交付并说明关键处理。&lt;/thought&gt;你的10秒国风赛博朋克短片已生成（final_00891.mp4）：16:9 电影构图，先锁定了角色特征以保证回眸不崩脸，配乐是古筝融合悬疑电音。需要调整节奏、加字幕或微调色调，随时告诉我。"}
+  ]
+}</code></pre></div>
+</details>
+
+<blockquote class="take why"><p>Loss mask 回答的只有一个问题：这个 token 是不是策略自己做出的、值得被强化的决策？</p><cite>按这个标准，系统提示、用户输入、工具返回、图像 token 都不是策略的决策，所以为 0；结束符是“交还控制权”这个决策，所以为 1；T2 是策略的决策但不值得强化——SFT 只会模仿，所以只能遮掉；到了 RL，策略梯度可以对它施加负号，它就必须留下（见 7.4）。</cite></blockquote>
+
+<h3 id="p1-data">1.3 四类 SFT 数据分别怎么合成</h3>
+<p>“拿强模型跑一遍采样”只能合成最普通的正向轨迹。不同能力需要完全不同的合成手段，尤其是报错恢复和视觉纠错——它们在正常采样里很少出现，却是线上最常用到的能力。</p>
+<div class="def"><span class="t">Teacher 模型 / Best-of-N<small>拒绝采样</small></span><p>Teacher 指用来生成示范轨迹的更强模型（顶级闭源 VLM，或内部已对齐的多 Agent 工作流）。Best-of-N（也叫 rejection sampling）是对同一个任务采样 N 条轨迹，只保留评分最好的一条或几条作为训练数据。</p></div>
+
+<figure class="fig" id="fig-synth">
+<div class="fig-h">五条合成管线：从哪里起步、靠什么手段、教会模型什么</div>
+<p class="fig-s">正常采样只能拿到第一条。后四条针对的都是“线上常用、但正常采样里很少出现”的能力，需要人为制造现场。</p>
+<div class="pipe">
+<div class="pr ph"><span>管线</span><span>起点</span><span></span><span>关键手段</span><span></span><span>教会模型什么</span></div>
+<div class="pr"><span class="pl"><i style="background:#0a5cff"></i>① 正向创作</span><span class="pb">脱敏线上需求；或从素材库抽 1–4 张图，让 VLM 反推指令</span><span class="pa" aria-hidden="true">→</span><span class="pb">Teacher 在真实工具接口上跑 N = 4–8 条，按“质量 − λ·成本”挑选</span><span class="pa" aria-hidden="true">→</span><span class="pb o">规划与路由，带成本意识地完成任务</span></div>
+<div class="pr"><span class="pl"><i style="background:#e6261f"></i>② 报错恢复</span><span class="pb">已跑通的正向轨迹；第一版 SFT 模型在沙盒里的真实失败</span><span class="pa" aria-hidden="true">→</span><span class="pb">故障注入伪造线上报错；或截断到出错那一轮，由 Teacher 接管跑通</span><span class="pa" aria-hidden="true">→</span><span class="pb o">读懂报错码、合规改写、有限重试与降级</span></div>
+<div class="pr"><span class="pl"><i style="background:#ffb400"></i>③ 视觉纠错</span><span class="pb">轨迹里的生图步骤</span><span class="pa" aria-hidden="true">→</span><span class="pb">把好图换成瑕疵图池里的坏图；缺陷标签作为特权信息只给 Teacher</span><span class="pa" aria-hidden="true">→</span><span class="pb o">审片定位瑕疵，局部修复而不是推倒重来</span></div>
+<div class="pr"><span class="pl"><i style="background:#00a05a"></i>④ 主动澄清</span><span class="pb">约束清晰的完整指令</span><span class="pa" aria-hidden="true">→</span><span class="pb">信息剥离删掉关键槽位；用户模拟器在第 2 轮补回</span><span class="pa" aria-hidden="true">→</span><span class="pb o">高成本动作之前先问；占比控制在 5%–8%</span></div>
+<div class="pr"><span class="pl"><i style="background:var(--ink2)"></i>⑤ 长尾工作流</span><span class="pb">类型兼容的工具有向图</span><span class="pa" aria-hidden="true">→</span><span class="pb">随机游走出 4–6 步合法工具链，沙盒跑出成片后反推用户需求</span><span class="pa" aria-hidden="true">→</span><span class="pb o">线上日志里很少出现的冷门工具组合</span></div>
+</div>
+<figcaption><b>五条管线的分工</b>：② ③ 人为制造失败现场（硬报错靠伪造返回，软报错靠替换坏图），④ 人为制造信息缺口，⑤ 人为制造冷门需求。合成管线的工作量主要花在这四条上。</figcaption>
+</figure>
+<h4>① 正向创作轨迹：构造起点 → 沙盒 rollout → 带成本的 Best-of-N</h4>
+<ol>
+<li><strong>构造逼真的起点</strong>：即梦的输入不是纯文本，而是“当前画布状态 + 用户指令”。来源有两个：脱敏后的线上高频需求（电商海报、IP 表情包套图、多帧漫剧），用 LLM 按难度分级；或从素材库随机抽 1–4 张图注入画布并附元数据（img_1 人物半身照、img_2 机甲服装、img_3 咖啡店海报排版），让 VLM 反推一条合理的多图融合指令。</li>
+<li><strong>在真实工具接口上 rollout</strong>：Teacher 对每个起点跑 N=4–8 条完整轨迹。为控制成本，底层 Seedream/Seedance 可以先用低分辨率或蒸馏加速版，但返回的数据结构、画幅和语义必须与线上一致。</li>
+<li><strong>按“质量 − λ·成本”挑选</strong>：不是随便挑一条跑通的，而是挑最终视觉评分高、且工具调用步数与积分消耗少的那条。</li>
+</ol>
+
+<h4>② 报错恢复轨迹：硬报错用故障注入 + 真实失败回收</h4>
+<p>硬报错指工具明确返回 error：参数越界、引用了被删的资产、超时、风控拦截。即梦线上一个非常高频的情况是：<strong>Agent 帮用户扩写 Prompt 时加了敏感修饰词，触发底层模型的安全拦截</strong>，然后退化成“只回文字不出图”。</p>
+<div class="def"><span class="t">Fault Injection<small>故障注入</small></span><p>拿一条已跑通的正向轨迹，在中间某一步用拦截器<strong>伪造</strong>一个真实的线上报错（不真正发请求），然后把“前缀 + 假报错”交给 Teacher，让它从出错状态接着跑到成功。成本低、覆盖面全。</p></div>
+<div class="code"><pre><code>[原轨迹 Turn 1]   Agent 扩写了一段很长的 Prompt，调用 seedream_t2i
+[故障注入器拦截]  伪造返回：{"status": "error", "code": "SAFETY_BLOCKED",
+                             "detail": "prompt contains sensitive/violent terms: 'bloody blade'"}
+[Teacher 接管 T2] &lt;thought&gt;用户要暗黑武侠风，我扩写时加了“带血刀刃”触发风控。保留冷峻暗黑氛围，
+                  把血腥词改为“寒光凛冽的玄铁长刀”和“红色飘带”作为视觉替代。&lt;/thought&gt;
+                  → 重新调用 seedream_t2i（这次放行真实调用并成功）</code></pre></div>
+<p>同理可以批量注入 <code>INVALID_ASPECT_RATIO</code>、<code>ASSET_ID_NOT_FOUND</code>（引用了画布上已删的图）、<code>SERVICE_TIMEOUT</code>（教模型重试一次或降级到备用模型，而不是无限重试）。</p>
+<div class="def"><span class="t">On-Policy Failure Harvesting<small>真实失败回收</small></span><p>人为注入的错误是“工程师以为模型会犯的错”，模型上线后真正爱犯的错可能完全不同（比如经常搞混两张参考图的 asset_id）。做法是先用第一版 SFT 模型在沙盒里跑几千条任务，把真实失败的轨迹截断到出错那一轮，交给 Teacher（必要时配人工写的修复提示）接管跑通。这类数据解决的正是分布偏移，对提分最直接。</p></div>
+
+<h4>③ 视觉纠错轨迹：软报错要主动“造坏图”</h4>
+<p>软报错指工具返回 <code>status: success</code>，但图画坏了：多指、人脸漂移、海报汉字乱码、构图切头。Teacher 正常调用好模型很少撞见坏图，所以必须主动构造：</p>
+<div class="def"><span class="t">Degraded Observation Injection<small>劣化观测注入</small></span><p>在轨迹的生图步骤，把工具返回的好图替换成“瑕疵图池”里的坏图，逼 Teacher 写出视觉诊断和修复动作。瑕疵图池有三个来源：线上用户点“踩/重绘”沉淀的真实坏例；故意用很少推理步数（如 4 步未收敛）或旧版弱模型生成的畸变图；程序化合成的瑕疵（贴乱码文字、轻度人脸变形）。</p></div>
+<div class="def"><span class="t">Privileged Information<small>特权信息</small></span><p>只给 Teacher、不进入最终训练样本的额外信息。这里是“这张图的已知缺陷标签”：附给 Teacher 确保它不看走眼，但要求它用“自己看出来”的口吻写 <code>&lt;thought&gt;</code>，否则学生模型学到的是“凭空知道缺陷”。</p></div>
+<p>合成目标是“精准定位 + 低成本修复”，而不是推倒重来。例如海报主标题“中秋团圆”写成乱码、背景月饼构图很好时，Teacher 应写出“标题区域笔画粘连，无需全图重画”，并调用 <code>inpaint_text(bbox=…, text="中秋团圆")</code> 只修标题。</p>
+
+<h4>④ 主动澄清轨迹：信息剥离法</h4>
+<p>生视频很贵。用户只说“帮我做个高级感视频”就直接调 5 次 Seedance，既烧积分又大概率不合预期。</p>
+<div class="def"><span class="t">Constraint Stripping<small>信息剥离</small></span><p>取一条约束清晰的指令（“一套 4 张 9:16 竖版、新中式水墨风的茉莉花茶小红书封面”），用 LLM 故意删掉画幅、风格等关键槽位，降级成“帮我做几张茶的封面”。再构造双轮对话：第 1 轮 Agent 不调高成本工具，只列出 2–3 个最影响结果的选项（或先低成本出 2 张草图方向）；第 2 轮由用户模拟器补回被删的槽位，Agent 再正式开工。</p></div>
+<p>这类数据占比通常控制在 <strong>5%–8%</strong>。占比过高，模型会变成什么简单需求都要先反问的“复读机”，体验更差。</p>
+
+<h4>⑤ 长尾工作流：在工具图上随机游走，反推需求</h4>
+<p>“抠图去背 → 扩图补场景 → 局部重绘改光影 → 作为首帧生成运镜视频”这类冷门组合，线上日志很少。做法是把所有工具抽象成一张<strong>类型兼容的有向图</strong>（节点是工具，边表示输出类型能作为下一个工具的输入，如 Image → Mask → Image → Video），在图上随机游走采出一条 4–6 步的合法工具链，先在沙盒里跑出中间资产和成片，再让强 VLM 看着成片和过程<strong>反推一条自然的用户需求</strong>，最后格式化成标准正向轨迹。</p>
+
+<h3 id="p1-clean">1.4 清洗：10 万条合成轨迹，通常只留 1–2 万条</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">漏斗层级</th><th style="width:30%">检测什么</th><th>怎么实现</th></tr></thead>
+<tbody>
+<tr><td><strong>L1 规则与状态机校验</strong></td><td>JSON 语法错、参数越界、引用不存在的 asset_id、无意义死循环</td><td>Schema/AST 校验脚本；维护轨迹内的 <code>valid_assets</code> 集合，检查每次调用的输入 ID 是否在集合内；剔除连续超过 2 次完全相同参数调用的轨迹。</td></tr>
+<tr><td><strong>L2 思维链与动作一致性</strong></td><td>“嘴上说一套、手上做另一套”（unfaithful CoT）</td><td>用轻量 judge 模型逐轮比对 (observation, thought, tool_call) 三元组，过滤自相矛盾的样本。</td></tr>
+<tr><td><strong>L3 质量与成本双筛</strong></td><td>跑通了但成片很丑；或绕了远路浪费积分</td><td>多维 VLM judge 给最终资产打分（指令遵循、主体一致、文字清晰、美学）；同一任务的多条成功轨迹按 Score − λ·StepCost 只保留帕累托最优。</td></tr>
+<tr><td><strong>L4 分布配平</strong></td><td>简单文生图占 80%，长链路和纠错样本被淹没；中英文失衡</td><td>按“任务桶 × 轮数区间 × 语种（即梦中文 / Dreamina 英文）”分层采样；混入 15%–25% 通用多模态问答与推理数据，防止底座的视觉理解能力退化。</td></tr>
+</tbody></table></div>
+<p>L4 的语种配平不只是翻译：国内高频的是网感、电商和国风词汇（“高级感”“小红书爆款封面”“新中式”），海外用户习惯摄影和影视术语（cinematic lighting、brand campaign、editorial style）；中文海报考汉字字效排版，英文海报考字体层次。</p>
+
+<figure class="fig" id="fig-funnel">
+<div class="fig-h">四级漏斗：每一级剔除的是不同性质的坏样本</div>
+<p class="fig-s">各级留存量为示意，量级与本节标题的“10 万留 1–2 万”一致。</p>
+<div class="fun">
+<div class="r"><span class="l">合成轨迹</span><div class="tr"><i style="width:100%;opacity:0.35"></i></div><span class="v">100,000</span><span class="d"></span></div>
+<div class="r"><span class="l">L1 规则与状态机</span><div class="tr"><i style="width:72%;opacity:0.5"></i></div><span class="v">72,000</span><span class="d">格式错、ID 不存在、死循环</span></div>
+<div class="r"><span class="l">L2 CoT 一致性</span><div class="tr"><i style="width:55%;opacity:0.65"></i></div><span class="v">55,000</span><span class="d">想的和做的不一致</span></div>
+<div class="r"><span class="l">L3 质量与成本</span><div class="tr"><i style="width:26%;opacity:0.82"></i></div><span class="v">26,000</span><span class="d">成片差、绕远路的非帕累托样本</span></div>
+<div class="r"><span class="l">L4 分布配平</span><div class="tr"><i style="width:15%;opacity:1"></i></div><span class="v">15,000</span><span class="d">过多的简单文生图被降采样</span></div>
+</div>
+<figcaption><b>越往下，检测越贵、越主观</b>：L1 是脚本，L2 用轻量 judge，L3 要多维 VLM judge 看成片。按这个顺序排列，贵的检测只跑在已经通过便宜检测的样本上。L4 不是质量过滤而是重采样，减掉的是“太多”的样本，不是“坏”的样本。</figcaption>
+</figure>
+<h3 id="p1-train">1.5 训练侧最容易出事的地方：熵</h3>
+<p>mask 边界和折叠对齐在 1.2 已经讲过，这里讲第三个、也是对 RL 影响最大的坑：训过头。</p>
+<div class="def"><span class="t">Entropy 与 Entropy Collapse<small>策略熵与熵坍缩</small></span><p>策略熵衡量模型面对同一个输入时，输出分布有多“分散”——直观上是它敢不敢尝试不同的思路。Entropy Collapse 指熵在训练中快速降到很低，模型对每个问题都只会输出几乎同一个答案。</p></div>
+<div class="def"><span class="t">Pass@k</span>
+<p>对同一道题采样 k 次，至少有一次成功的比例。Pass@1 衡量“单次可靠性”，Pass@8 衡量“采 8 次能覆盖到正确解的能力”，后者直接决定 RL 有没有东西可学。</p></div>
+<p>因果链是这样的：SFT 训 5 个 epoch，loss 降得很漂亮，但策略分布已经坍缩到 Teacher 的固定模板上（熵骤降）→ 进入 GRPO 阶段后，同一道题采 8 条轨迹几乎一模一样 → 组内 reward 方差为 0 → advantage 全是 0 → <strong>RL 根本没有梯度</strong>。所以：</p>
+<ul>
+<li><strong>SFT 通常控制在 1–3 个 epoch</strong>，早停看的不是 loss，而是验证集上 Pass@1（保下限）与 Pass@8（保探索覆盖）的平衡。</li>
+<li><strong>Schema augmentation</strong>：每条样本的 System Prompt 动态增强——随机打乱工具顺序、混入 10–15 个用不到的干扰工具、偶尔同义改写参数描述。逼模型读文档泛化，而不是死记工具名和位置。</li>
+</ul>
+<figure class="fig" id="fig-passk">
+<div class="fig-h">SFT 训多久：Pass@1 一路上涨，Pass@8 先涨后跌</div>
+<p class="fig-s">示意曲线，不是实测数据。横轴是 SFT epoch，策略熵按初始值归一化。</p>
+<div class="sx w560"><svg id="pkSvg" viewBox="0 0 760 256" role="img" aria-label="SFT epoch 与 Pass@1、Pass@8、策略熵的示意曲线"></svg></div>
+<figcaption><b>早停点选在 Pass@8 的峰值附近（图中约第 2 个 epoch），而不是 loss 最低处。</b>继续训下去，Pass@1 还在缓慢上涨（模型更稳定地复现 Teacher 的模板），但熵持续下降，8 次采样越来越像同一条轨迹，Pass@8 回落。到第 5 个 epoch，Pass@8 已经低于第 1 个 epoch：组内能拿到不同分数的题变少，RL 阶段可学的题也跟着变少。</figcaption>
+</figure>
+
+<blockquote class="take"><p>SFT 的 loss 曲线越漂亮，RL 越可能训不动。</p><cite>Loss 低意味着模型对示范轨迹的每个 token 都很确定，也就是熵很低；而 GRPO 这类算法的全部学习信号来自“同一道题的几次尝试之间有差异”。SFT 阶段该优化的不是 loss，而是“Pass@8 还留着多少探索空间”。</cite></blockquote>
+</section>

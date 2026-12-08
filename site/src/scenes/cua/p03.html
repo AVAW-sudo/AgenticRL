@@ -1,0 +1,120 @@
+
+<!-- ============================ 3 ============================ -->
+<section class="part" id="p3" style="--lc:#0a5cff">
+<h2><span class="dot"></span>3. RL Infra：上千台虚拟机怎么跑</h2>
+<p class="lede">这一部分的骨架是一条因果链：CUA 的 rollout 大部分时间在等环境 → 推理必须服务化，一个推理服务同时带几百台虚拟机 → 任务长短差别大，同步训练浪费严重 → 改成异步 + Partial Rollout → 引入训推不一致，其中有一类是 CUA 特有的（截图预处理不一致）→ 算法侧用 GSPO、IcePop 兜底。最后讲把虚拟机接进 RL Infra 的四个具体问题。</p>
+
+<h3 id="p3-step">3.1 一步之内，时间花在哪里</h3>
+<p>文本 Agent 的一步通常是“生成 → 调一个毫秒级工具 → 继续生成”，GPU 几乎一直在忙。CUA 的一步不一样：动作执行之后，界面需要时间响应（打开菜单、加载页面、弹出对话框），Harness 要等界面稳定再截图，否则模型看到的是半渲染的画面。</p>
+<figure class="fig" id="fig-steptime">
+<div class="fig-h">一步约 3.8 秒，其中 GPU 在忙的不到一半</div>
+<p class="fig-s">示意数据，桌面应用的典型量级。蓝色是 GPU 上的工作，灰色是环境侧的工作。</p>
+<div class="sx w640"><svg viewBox="0 0 860 214" role="img" aria-label="单步耗时分解示意">
+<g font-size="12">
+<rect x="20" y="40" width="300" height="40" rx="4" fill="var(--grey-s)"/><text x="30" y="65" fill="var(--ink)">等待界面稳定 1.5 s</text>
+<rect x="322" y="40" width="58" height="40" rx="4" fill="var(--grey-s)"/><text x="328" y="65" fill="var(--ink)">截图 0.3</text>
+<rect x="382" y="40" width="80" height="40" rx="4" fill="#7aa7ff"/><text x="388" y="58" fill="#06215c">编码 + prefill</text><text x="388" y="74" fill="#06215c">0.4 s</text>
+<rect x="464" y="40" width="240" height="40" rx="4" fill="#0a5cff"/><text x="474" y="65" fill="#fff">解码 thought + 动作（约 80 token）1.2 s</text>
+<rect x="706" y="40" width="10" height="40" rx="2" fill="var(--amber-s)" stroke="#ffb400"/>
+<rect x="718" y="40" width="60" height="40" rx="4" fill="var(--grey-s)"/><text x="724" y="65" fill="var(--ink)">执行 0.3</text>
+</g>
+<text x="711" y="30" font-size="11" fill="var(--amber)" text-anchor="middle">解析与守卫 0.05</text>
+<line x1="20" x2="780" y1="96" y2="96" stroke="var(--ink)"/>
+<g font-size="11.5" fill="var(--mute)" text-anchor="middle"><text x="20" y="112">0 s</text><text x="220" y="112">1</text><text x="420" y="112">2</text><text x="620" y="112">3</text><text x="780" y="112">3.8 s</text></g>
+<rect x="20" y="132" width="16" height="12" rx="2" fill="#0a5cff"/><text x="42" y="143" font-size="12" fill="var(--ink2)">GPU：约 1.6 s（42%）</text>
+<rect x="200" y="132" width="16" height="12" rx="2" fill="var(--grey-s)"/><text x="222" y="143" font-size="12" fill="var(--ink2)">环境：约 2.2 s（58%）</text>
+<text x="20" y="176" font-size="12.5" fill="var(--ink)" font-weight="700">每条轨迹另有一次性开销：快照恢复 10–30 s，验证脚本 2–10 s。</text>
+<text x="20" y="198" font-size="12.5" fill="var(--ink2)">一条 50 步的轨迹，从一台虚拟机的角度看要占用 3–4 分钟；从 GPU 的角度看，真正属于它的计算只有其中四成左右。</text>
+</svg></div>
+<figcaption><b>结论是 rollout 必须“推理服务化”</b>：推理引擎作为常驻服务，用连续批处理（continuous batching）同时处理几百台虚拟机发来的请求；每台虚拟机由一个独立的环境 worker 驱动，在“截图 → 请求推理 → 执行”之间循环。GPU 的利用率取决于同时在跑的虚拟机数量，而不是单条轨迹有多快。</figcaption>
+</figure>
+<div class="def"><span class="t">Continuous Batching<small>连续批处理</small></span><p>推理引擎不等一个 batch 的所有请求都生成完再开始下一批，而是在每一个解码步动态地加入新请求、移出已完成的请求。vLLM、SGLang 等推理引擎都以此为基础。对 CUA rollout 来说，它让“几百台虚拟机各自在不同时刻发来请求”这件事可以高效地合并到 GPU 上。</p></div>
+
+<h3 id="p3-sync">3.2 长尾：为什么同步训练浪费大部分虚拟机和 GPU</h3>
+<div class="def"><span class="t">Colocated Sync RL<small>同卡同步 RL</small></span><p>数学、代码类单轮 RL 常用的方式：同一批 GPU 先切到推理引擎跑完整个 batch 的 rollout，全部完成后切到训练引擎做梯度更新，如此交替。</p></div>
+<div class="def"><span class="t">Straggler<small>长尾轨迹</small></span><p>同步训练必须等 batch 里最慢的那条轨迹结束才能开始更新。CUA 任务的时长差别极大：改一个系统设置 5 步、1 分钟；跨应用整理数据 60 步、15 分钟；还有一类是卡在死循环里、一直跑到步数上限的失败轨迹，它们恰恰最长。</p></div>
+<figure class="fig" id="fig-gantt">
+<div class="fig-h">8 台虚拟机，三种调度方式（0–40 分钟，示意数据）</div>
+<div class="ctrl"><span class="lab">调度方式</span><button class="sg" type="button" data-gm="sync" aria-pressed="true">同步</button><button class="sg" type="button" data-gm="async" aria-pressed="false">训推分离异步</button><button class="sg" type="button" data-gm="partial" aria-pressed="false">异步 + Partial Rollout</button></div>
+<div class="gantt" id="gantt"></div>
+<div class="key" id="gkey"></div>
+<div class="out" id="gout" aria-live="polite"></div>
+</figure>
+<div class="def"><span class="t">Disaggregated Async RL 与 Partial Rollout<small>训推分离异步与中断续跑</small></span><p>把集群拆成常驻的推理池和训练池，中间用 Data Buffer 衔接：推理池一直采样，训练池凑够一个 batch 就更新，每次更新后把新权重广播给推理池。Partial Rollout 则在每次权重更新时，让还没跑完的轨迹换上新权重继续跑，把一条长轨迹切成几段、每段都用当时最新的权重，避免它全程用一份越来越旧的权重。</p></div>
+<p>CUA 的 Partial Rollout 有一个比文本场景简单的地方：<strong>中断点天然落在步与步之间</strong>。每一步之后都要等环境，权重更新插在任意两步之间即可，不需要中断一个正在生成的 token 序列，也不需要处理“半句 thought 换了权重”的问题。代价在环境侧：被暂停的轨迹要一直占着它的虚拟机，或者先打快照、释放虚拟机，续跑时再恢复。</p>
+<div class="def"><span class="t">Policy Staleness<small>策略陈旧度</small></span><p>一条数据采样时用的策略版本，落后于训练侧当前版本的步数。常见做法是设一个上限 η（例如 2），超过的数据丢弃或降权。</p></div>
+
+<h3 id="p3-mismatch">3.3 异步的代价：三层训推不一致</h3>
+<p>重要性比率 π<sub>θ</sub>/π<sub>old</sub> 成立的前提，是训练侧能精确算出“采样那一刻，行为策略给这个 token 的概率”。CUA 的异步 RL 里，有三件事会破坏这个前提：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">不一致</th><th>来源</th><th style="width:34%">怎么治</th></tr></thead>
+<tbody>
+<tr><td><strong>版本不一致</strong></td><td>异步和 Partial Rollout 让一条轨迹由多个策略版本拼成，经验回放（2.5）的数据更旧。</td><td>每个生成事件记录策略版本和推理侧 logprob（4.8）；用这些 logprob 作为 π<sub>old</sub>，而不是在训练侧重算。</td></tr>
+<tr><td><strong>引擎不一致</strong></td><td>推理引擎（vLLM / SGLang）与训练引擎（FSDP / Megatron）的算子、精度不同；MoE 模型同一个 token 在两侧路由到不同专家；推理侧量化。</td><td>序列级比率（GSPO，2.6）；IcePop 屏蔽比率越界的 token。</td></tr>
+<tr><td><strong>截图预处理不一致</strong></td><td>推理服务和训练数据管线各自读图、缩放、压缩：一边用 JPEG 质量 90 传输，另一边读原始 PNG；两边的缩放插值算法不同。视觉 token 不同，算出来的概率就不是同一个条件分布。</td><td>日志里保存推理引擎实际吃进去的图像字节（或预处理后张量的哈希），训练侧从这份字节、用同一份代码重新预处理；上线前抽样比对两侧的 logprob。</td></tr>
+</tbody></table></div>
+<div class="def"><span class="t">IcePop</span><p>对训推概率比 π<sub>train</sub>/π<sub>infer</sub> 设一个保留区间（例如 [0.5, 2]），区间外的 token 直接不参与梯度，而不是像 PPO 那样裁剪后仍保留。目的是让少数数值失配严重的 token 不污染整批更新。</p></div>
+<p>第三层不一致很少被提到，但在 CUA 场景里最常见、最隐蔽：它不会让训练崩溃，只会让比率的方差悄悄变大，表现为“异步之后收敛变慢”，很容易被归因到陈旧度上。一个简单有效的监控是<strong>训推 logprob 差</strong>：对同一批样本，比较推理侧记录的 logprob 和训练侧重算的 logprob，在不更新参数的前提下，它应该接近 0。</p>
+<blockquote class="take why"><p>CUA 的训推一致，不只是两个引擎算出同一个数，而是两边看到同一张图。</p><cite>文本 token 是离散的，两边拿到的输入天然一致；截图要经过编码、传输、解码、缩放，每一步都可能在两边走不同的代码路径。像素差一点，视觉 token 就不同，比率就失去意义，而这个误差在任何一个 loss 曲线上都不会单独显示出来。</cite></blockquote>
+
+<h3 id="p3-frame">3.4 框架：训练框架与环境服务是两层</h3>
+<p>训练框架这一层，verl（字节开源，HybridFlow 论文）和 slime（THUDM）都已支持多轮 Agent 的异步 rollout：verl 的 AgentLoop 为每条轨迹起一个异步协程，自行循环“请求生成 → 解析动作 → 调用环境 → 拼装含图像的观测”，支持 Qwen-VL 这类 VLM；slime 以 SGLang 服务加 Data Buffer 为核心，对 Partial Rollout 的中断续跑支持更直接。两者在多轮多模态上的选择，与创作类 Agent 的考虑基本相同。</p>
+<p>CUA 多出来的是<strong>环境服务</strong>这一层，它在训练框架之外，单独负责虚拟机的生命周期：</p>
+<ul>
+<li><strong>虚拟机池管理</strong>：在 Kubernetes 上调度桌面虚拟机（KVM/QEMU）、安卓模拟器、无头浏览器，按平台和应用镜像分池。</li>
+<li><strong>快照与重置</strong>：每道题对应一个初始快照；轨迹结束后从快照恢复，而不是重启。</li>
+<li><strong>健康检查</strong>：检测卡死的虚拟机、崩溃的应用、断开的连接，把“环境坏了”和“Agent 做错了”区分开。</li>
+<li><strong>验证执行</strong>：在虚拟机回收前跑完验证脚本。</li>
+</ul>
+<p>UI-TARS-2 的报告把这一层做成了统一的沙盒平台，同时支持纯界面环境和带文件系统、终端的混合环境，用于大规模 rollout<span class="tag u"></span>。</p>
+
+<h3 id="p3-env">3.5 把虚拟机接进 RL Infra：四个具体问题</h3>
+<figure class="fig" id="fig-infra">
+<div class="fig-h">CUA RL 的系统结构：推理服务、环境池、验证器、训练器</div>
+<p class="fig-s">实线是数据流，虚线是控制流。截图走对象存储，不走 RPC 控制面。</p>
+<div class="sx w720"><svg viewBox="0 0 860 300" role="img" aria-label="CUA 强化学习系统结构示意">
+<defs><marker id="ifA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<rect x="20" y="30" width="220" height="110" rx="10" fill="var(--soft)" stroke="var(--line)"/>
+<text x="34" y="54" font-size="14" font-weight="800" fill="var(--ink)">环境池</text>
+<text x="34" y="74" font-size="12" fill="var(--ink2)">桌面 VM · 安卓模拟器 · 浏览器</text>
+<g fill="var(--paper)" stroke="var(--mute)"><rect x="34" y="86" width="30" height="22" rx="3"/><rect x="70" y="86" width="30" height="22" rx="3"/><rect x="106" y="86" width="30" height="22" rx="3"/><rect x="142" y="86" width="30" height="22" rx="3"/><rect x="178" y="86" width="30" height="22" rx="3"/></g>
+<text x="34" y="128" font-size="11.5" fill="var(--mute)">预热池 + 快照恢复</text>
+<rect x="320" y="30" width="220" height="110" rx="10" fill="#0a5cff"/>
+<text x="334" y="56" font-size="14" font-weight="800" fill="#fff">推理服务（rollout 池）</text>
+<text x="334" y="78" font-size="12" fill="#dbe6ff">连续批处理 · 前缀缓存</text>
+<text x="334" y="98" font-size="12" fill="#dbe6ff">粘性路由：同一轨迹 → 同一节点</text>
+<text x="334" y="118" font-size="12" fill="#dbe6ff">记录 logprob 与策略版本</text>
+<rect x="620" y="30" width="220" height="110" rx="10" fill="var(--ink)"/>
+<text x="634" y="56" font-size="14" font-weight="800" fill="var(--bg)">训练器</text>
+<text x="634" y="78" font-size="12" fill="var(--bg)" opacity=".8">切段 · mask · 信用分配</text>
+<text x="634" y="98" font-size="12" fill="var(--bg)" opacity=".8">GSPO / IcePop</text>
+<rect x="20" y="200" width="220" height="70" rx="10" fill="var(--green-s)" stroke="var(--line)"/>
+<text x="34" y="226" font-size="14" font-weight="800" fill="var(--ink)">验证器</text>
+<text x="34" y="248" font-size="12" fill="var(--ink2)">在 VM 回收前异步执行</text>
+<rect x="320" y="200" width="220" height="70" rx="10" fill="var(--amber-s)" stroke="var(--line)"/>
+<text x="334" y="226" font-size="14" font-weight="800" fill="var(--ink)">Data Buffer</text>
+<text x="334" y="248" font-size="12" fill="var(--ink2)">完整轨迹 · 暂停的半成品</text>
+<rect x="620" y="200" width="220" height="70" rx="10" fill="var(--grey-s)" stroke="var(--line)"/>
+<text x="634" y="226" font-size="14" font-weight="800" fill="var(--ink)">对象存储</text>
+<text x="634" y="248" font-size="12" fill="var(--ink2)">原始截图字节 · 事件日志</text>
+<g fill="none" stroke="var(--ink2)" stroke-width="1.8" marker-end="url(#ifA)">
+<path d="M240 70 H316"/><path d="M320 100 H244"/>
+<path d="M130 140 V196"/><path d="M240 235 H316"/><path d="M540 235 H616" stroke-dasharray="5 4"/>
+<path d="M540 220 C580 220,600 160,640 144"/>
+</g>
+<path d="M620 70 H544" fill="none" stroke="var(--ink2)" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#ifA)"/>
+<text x="278" y="62" font-size="11.5" fill="var(--ink2)" text-anchor="middle">截图</text><text x="282" y="116" font-size="11.5" fill="var(--ink2)" text-anchor="middle">动作</text>
+<text x="138" y="172" font-size="11.5" fill="var(--ink2)">终局状态</text><text x="278" y="228" font-size="11.5" fill="var(--ink2)" text-anchor="middle">R</text>
+<text x="582" y="62" font-size="11.5" fill="var(--ink2)" text-anchor="middle">新权重</text><text x="606" y="180" font-size="11.5" fill="var(--ink2)">batch</text><text x="578" y="254" font-size="11.5" fill="var(--ink2)" text-anchor="middle">引用</text>
+</svg></div>
+</figure>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">问题</th><th>为什么难</th><th style="width:38%">常见做法</th></tr></thead>
+<tbody>
+<tr><td><strong>① 启动与重置</strong></td><td>冷启动一台桌面虚拟机要几十秒到几分钟；每条轨迹结束都要回到初始状态；同一组 8 条轨迹需要 8 份完全相同的初始状态。</td><td>预热池常驻一批已开机的虚拟机；用内存快照恢复代替重启，通常快一个数量级；同一虚拟机跑完一条轨迹后恢复快照复用，而不是销毁重建。</td></tr>
+<tr><td><strong>② 截图大载荷</strong></td><td>每步一张 1–3 MB 的截图，几百台虚拟机同时发；放进 RPC 控制面会把调度打爆；同组 8 条轨迹的首张截图完全相同，视觉编码被重复计算。</td><td>截图写入对象存储或共享内存，消息里只传引用；同组轨迹粘性路由到同一推理节点，复用首屏的视觉 KV；预处理与训练侧完全一致（3.3）。</td></tr>
+<tr><td><strong>③ 验证执行</strong></td><td>验证脚本要在虚拟机里读文件、查数据库，必须在回收虚拟机前跑完；脚本自身会超时、报异常。</td><td>异步执行，不阻塞下一条轨迹的启动；<strong>脚本出错返回“无效”而不是 0 分</strong>，这条轨迹不进训练，否则环境的故障会被当成策略的失败来惩罚。</td></tr>
+<tr><td><strong>④ 隔离与安全</strong></td><td>Agent 在训练中会尝试各种操作，包括你没想到的；网页任务如果连真实网站，内容每天在变，且可能产生真实副作用。</td><td>训练虚拟机不接触真实账号与生产网络，出站网络白名单；网页任务用自托管的网站镜像（WebArena 的做法）；文件系统里放验证脚本依赖的文件要做权限隔离，防止 Agent 改到它（5.4）。</td></tr>
+</tbody></table></div>
+<blockquote class="take"><p>CUA RL 在 rollout 阶段的账单里，最贵的往往不是 GPU，而是虚拟机的时间。</p><cite>按 3.1 的量级，一条 50 步的轨迹占用一台虚拟机 3–4 分钟，而一个推理节点用连续批处理可以同时服务几百台虚拟机。要让 GPU 吃饱，就需要成百上千台虚拟机同时在线。所以 CUA Infra 的优化重点在环境侧：快照恢复快一点、等待策略准一点、死循环早一点熔断，省下的都是成倍的虚拟机时间。</cite></blockquote>
+</section>

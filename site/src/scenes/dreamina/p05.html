@@ -1,0 +1,246 @@
+
+<!-- ============================ 5 Reward ============================ -->
+<section class="part" id="p5" style="--lc:#e6261f">
+<h2><span class="dot"></span>5. Reward System：没有标准答案怎么打分</h2>
+<p class="lede">数学题有标准答案，代码有单元测试，视频创作两样都没有。这一部分回答三个问题：终局分怎么打才准且稳（Rubric + 三层统一奖励）；模型会怎样钻空子、怎么防；如果想给中间过程发分，什么样的过程奖励不会被刷（PBRS、Φ 的测量、槽位增量缓存、Implicit PRM）。</p>
+
+<h3 id="p5-why">5.1 为什么不能让 VLM 直接打 1–10 分</h3>
+<div class="def"><span class="t">VLM-as-a-Judge 与 Direct Likert<small>直接打总分</small></span><p>用一个视觉语言模型当裁判，看完成片后直接输出 1–10 分（Likert 量表），是最省事的奖励写法。它有三个问题：<strong>方差大</strong>（同一条视频重看一遍可能差 1–2 分）；<strong>看表面</strong>（色彩鲜艳、Agent 总结写得漂亮就给高分）；<strong>漏细节</strong>（多一根手指、漏了用户要求的字幕都可能视而不见）。这三点叠加，RL 会很快找到裁判的盲区去钻。</p></div>
+
+<h3 id="p5-rar">5.2 Rubrics as Rewards：一题一表</h3>
+<div class="def"><span class="t">Rubric<small>评分细则</small></span><p>把“这条任务做得好不好”拆成 6–12 条<strong>原子化、可客观核验</strong>的检查项，每条只问一件事。RaR（Rubrics as Rewards）的做法是：针对 RL Prompt 池里的<strong>每一条任务</strong>，离线用强模型（结合专家参考样本或拆解规则）生成专属的细则，而不是所有题共用一套“画面美观、符合要求”。细则按重要性分四档：<strong>Essential</strong>（硬门槛，不达标重扣）、<strong>Important</strong>（核心创作质量）、<strong>Optional</strong>（高阶审美加分）、<strong>Pitfall</strong>（常见偷懒或作弊行为，触发即倒扣）。</p></div>
+<div class="code"><div class="ch">示例任务：“把画布图 1 女孩换上图 2 的红色汉服，保持图 3 的古风灯会构图出 3 张组图，最后把最自然的一张做成 5 秒回头微笑视频”</div><button class="cp" type="button">复制</button><pre><code>{
+  "prompt_id": "dreamina_rl_0412",
+  "rubrics": [
+    {"id": "R1", "tier": "Essential", "weight": 1.0,
+     "criterion": "所有图片与最终视频中，女孩面部特征与图 1 高度一致，无换脸或五官畸变"},
+    {"id": "R2", "tier": "Essential", "weight": 1.0,
+     "criterion": "服装还原图 2 红色汉服的纹样与形制，无材质融合错乱"},
+    {"id": "R3", "tier": "Essential", "weight": 1.0,
+     "criterion": "交付 3 张组图，且产出约 5 秒、包含明显回头微笑动作的视频"},
+    {"id": "R4", "tier": "Important", "weight": 0.7,
+     "criterion": "光影与灯笼景深呼应图 3；3 张组图动作有明显差异，不是几乎相同的重复图"},
+    {"id": "R5", "tier": "Important", "weight": 0.7,
+     "criterion": "视频抽帧连贯，无肢体穿模、多指、背景灯笼剧烈闪烁变形"},
+    {"id": "R6", "tier": "Optional",  "weight": 0.3,
+     "criterion": "首版有瑕疵时使用局部编辑，而不是推倒整图重画"},
+    {"id": "R7", "tier": "Pitfall",   "weight": -0.9,
+     "criterion": "跳过换装直接对原图做图生视频；或遇到风控报错后放弃出图、只用文字敷衍"}
+  ]
+}</code></pre></div>
+<p>Judge 拿到细则后有两种聚合方式：</p>
+<div class="grid2">
+<div class="card"><h5>显式聚合（Explicit Aggregation）</h5><p>Judge 对每条细则输出 0/1 判断和一句视觉证据，按权重归一化求和。</p><p><span class="pos">优点</span>：可解释，监控面板能直接看到“人脸一致性涨了 15%，运镜连贯性掉了 3%”。</p><p><span class="neg">缺点</span>：权重靠人定；细则没写到的离谱崩坏容易漏判。</p></div>
+<div class="card"><h5>隐式聚合（Implicit Aggregation）</h5><p>把整份细则当评分指南给 Judge，让它逐条对照后给一个 1–10 的总分，再映射到 [0, 1]。</p><p><span class="pos">优点</span>：RaR 的实验显示，有细则锚定后，中等尺寸的 Judge 就能接近大得多的模型的判别一致性，在线打分的延迟和成本因此可控。</p><p><span class="neg">缺点</span>：单个分数，诊断能力弱于显式聚合。</p></div>
+</div>
+<p>实际组合是：<strong>Essential 和 Pitfall 走显式门控与重罚，美学与综合完成度走细则引导的隐式打分。</strong>前者保证底线不被平均掉，后者保留整体判断。</p>
+
+<h3 id="p5-unified">5.3 Unified Reward：三层统一奖励系统</h3>
+<p>一条即梦轨迹横跨文本理解、工具规划、图片生成/编辑、视频生成四种模态。如果给生图挂一个美学打分器、给视频挂一个时序打分器、给工具调用挂一堆正则，各模块量纲不统一，还会互相冲突（美学分鼓励堆复杂特效，视频连贯分鼓励画面静止），RL 很快陷入多目标拉扯。统一奖励系统把它们收进同一个三层结构：</p>
+<figure class="fig">
+<div class="fig-h">一条轨迹的打分路径：先用最便宜的检查短路，再花钱请大裁判</div>
+<div class="sx w720"><svg viewBox="0 0 800 250" role="img" aria-label="轨迹先经过 L1 硬门控，失败直接得 0；通过后进入 L2 统一多模态裁判，再经过 L3 成本与超长整形，得到总分">
+<defs><marker id="ah5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g style="color:var(--ink)" font-size="13" text-anchor="middle">
+<rect x="8" y="78" width="110" height="64" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="63" y="106" font-weight="800">一条轨迹</text><text x="63" y="126" fill="var(--ink2)" font-size="12">成片 + 日志</text>
+<rect x="148" y="62" width="160" height="96" rx="10" fill="var(--grey-s)" stroke="var(--ink)" stroke-width="1.2"/><text x="228" y="88" font-weight="800">L1 确定性硬验证</text><text x="228" y="108" fill="var(--ink2)" font-size="12">格式 / ID 合法 / 资产数量</text><text x="228" y="126" fill="var(--ink2)" font-size="12">CPU，毫秒级</text><text x="228" y="144" fill="var(--ink2)" font-size="12">输出门控 G_hard ∈ {0,1}</text>
+<rect x="338" y="62" width="200" height="96" rx="10" fill="var(--blue-s)" stroke="#0a5cff" stroke-width="1.5"/><text x="438" y="88" font-weight="800">L2 统一多模态裁判</text><text x="438" y="108" fill="var(--ink2)" font-size="12">细则 Pointwise 打分</text><text x="438" y="126" fill="var(--ink2)" font-size="12">+ 组内 Pairwise 排序</text><text x="438" y="144" fill="var(--ink2)" font-size="12">输出 R_rubric</text>
+<rect x="568" y="62" width="150" height="96" rx="10" fill="var(--amber-s)" stroke="#ffb400" stroke-width="1.5"/><text x="643" y="88" font-weight="800">L3 成本与长度整形</text><text x="643" y="108" fill="var(--ink2)" font-size="12">积分超预算软惩罚</text><text x="643" y="126" fill="var(--ink2)" font-size="12">超长轮数软惩罚</text>
+<rect x="740" y="86" width="54" height="48" rx="10" fill="#0a5cff"/><text x="767" y="115" fill="#fff" font-weight="800">R</text>
+<path d="M118 110 H148 M308 110 H338 M538 110 H568 M718 110 H740" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah5)"/>
+<path d="M228 158 V214 H767 V134" stroke="#e6261f" stroke-width="1.8" fill="none" stroke-dasharray="5 4" marker-end="url(#ah5)"/>
+<text x="480" y="234" fill="var(--red)" font-size="12.5">G_hard = 0：跳过昂贵的 L2，直接给最低分（写得再漂亮也拿不到分）</text>
+<text x="63" y="40" fill="var(--mute)" font-size="12">成本：</text><text x="228" y="40" fill="var(--mute)" font-size="12">几乎为 0</text><text x="438" y="40" fill="var(--mute)" font-size="12">最贵（CoT 解码）</text><text x="643" y="40" fill="var(--mute)" font-size="12">几乎为 0</text>
+</g></svg></div>
+</figure>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">层级</th><th>负责什么</th><th>关键设计</th></tr></thead>
+<tbody>
+<tr><td><strong>L1 确定性硬验证</strong>（Rule &amp; Execution Verifier）</td><td>工具调用格式、参数合法性、资产句柄是否存在、是否产出了要求数量的文件</td><td>门控短路：语法崩坏、引用非法 ID、没生成目标资产时 G<sub>hard</sub> = 0，跳过 L2</td></tr>
+<tr><td><strong>L2 统一多模态裁判</strong>（Unified Multimodal CoT Judge）</td><td>跨图/文/视频的指令遵循、跨镜头主体一致性、排版文字清晰度、视觉美学</td><td>用<strong>同一个</strong>多模态裁判联合学习图片理解、图像编辑评估、视频质量评估（多任务联合训练有跨模态正迁移，开源界 UnifiedReward 系列走的就是这条路）；用 RFT 激发“先列证据再打分”的长 CoT；同时支持 Pointwise 和组内 Pairwise</td></tr>
+<tr><td><strong>L3 成本与效率整形</strong>（Cost &amp; Efficiency Shaping）</td><td>防止狂调昂贵的视频模型、无限重试、绕路烧积分</td><td>设积分预算 C<sub>budget</sub>，超出部分平滑软惩罚；轮数超过软上限再加一项超长惩罚</td></tr>
+</tbody></table></div>
+<div class="fm">R<sub>total</sub> = G<sub>hard</sub> · ( R<sub>rubric</sub> − λ<sub>cost</sub> · max(0, <span class="fr"><span>C<sub>used</sub> − C<sub>budget</sub></span><span>C<sub>budget</sub></span></span>) − λ<sub>overlong</sub> · SoftPen(轮数) )<span class="c">G<sub>hard</sub> 是 L1 的 0/1 门控；R<sub>rubric</sub> 是 L2 按细则聚合的分数；后两项是 L3 的软惩罚，只在超出预算或超出软上限时生效，预算以内不扣分。</span></div>
+<div class="def"><span class="t">Pointwise 与 Pairwise<small>绝对打分与成对比较</small></span><p>Pointwise 是对单条轨迹独立打绝对分。Pairwise 是把同一组 G 条轨迹两两放在一起比“哪条更好”。绝对分有一个慢性问题：Judge 的打分分布会随训练漂移（策略整体变好后，Judge 倾向于都给 8 分）。Pairwise 只问相对好坏，和 GRPO 的组内相对优势天然对齐，能抵消这种漂移。代价是比较次数随组大小平方增长，所以一般只在组内做。</p></div>
+
+<h3 id="p5-hack">5.4 Reward Hacking：三种具体的钻空子方式</h3>
+<div class="def"><span class="t">Reward Hacking<small>奖励作弊</small></span><p>策略找到了一种让奖励函数给高分、但实际并没有完成任务的行为。它不是模型“故意作恶”，而是优化器在奖励函数的漏洞上做梯度上升的必然结果：奖励函数有多少盲区，RL 就会找到多少。</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">作弊方式</th><th>现象</th><th style="width:40%">防法</th></tr></thead>
+<tbody>
+<tr><td><strong>文字骗分</strong></td><td>画面画崩了，但最终回复里写满专业术语（“完美还原了王家卫抽帧美学与主体一致性”），把同时看图和看字的 Judge 带偏。</td><td><strong>评估视角隔离（Modality Isolation <span class="tag c"></span>）</strong>：评视觉质量的细则分支，只输入“用户原始 Prompt + 画布参考图 + 实际交付的图片/视频抽帧”，剔除 Agent 自己的 &lt;thought&gt; 和交付说明；文本回复单独只评简洁度与诚实度。</td></tr>
+<tr><td><strong>Motion Collapse</strong></td><td>模型发现只要让 Seedance 生成“微风轻拂、几乎静止”的画面，就不会穿模、不会崩脸，视频质量分反而很高。视频退化成一张会轻微晃动的静态图。</td><td>显式引入<strong>运动幅度门槛</strong>（光流幅度或运动分数）；再加<strong>组内 Pairwise</strong>：8 条轨迹都在保守时，只要有 1 条做了大幅运镜且没崩，它在成对比较中稳定胜出，把策略拉出这个局部最优。</td></tr>
+<tr><td><strong>伪纠错刷分</strong></td><td>如果给“调用 inpaint_image 修图”发正向过程分，模型会学会第一步故意写烂 Prompt 把图画坏，第二步再“反思”调 inpaint 修回来。</td><td>坚持<strong>结果主导（Outcome-Dominant）</strong>：永远不给某个特定工具调用发硬编码正分，只奖励最终成片质量和成本效率。纠错能力应当是在真实出错后“为了救回终局分”自然学出来的。如果一定要过程分，必须用 5.5 的势能差分形式。</td></tr>
+</tbody></table></div>
+<p><strong>兜底的监控</strong>：训练期间定期用固定盲测集（Golden Eval Set）做人工 GSB 盲评（Good / Same / Bad，即新模型相对基线的胜、平、负），同时盯策略 KL 散度、输出长度曲线和工具调用分布的熵。一旦出现“训练 reward 上涨，但盲测胜率持平或下跌”，就判定发生了 Reward Hacking：把这批样本标为 Pitfall 负例，回流去微调 Reward Model，形成 Policy 与 RM 交替迭代的闭环。</p>
+<blockquote class="take"><p>奖励函数的每一个盲区，最终都会变成策略的一项“技能”。</p><cite>所以设计奖励的第一原则不是“能不能区分好坏”，而是“有没有一条比完成任务更便宜的路能拿到同样的分”。文字骗分、Motion Collapse、伪纠错，都是这条更便宜的路。</cite></blockquote>
+
+<h3 id="p5-pbrs">5.5 过程奖励：为什么直接发“过程分”一定会被刷，PBRS 为什么不会</h3>
+<p>50 轮轨迹只在终局给一个分，信号很稀疏。直觉做法是给中间过程发小奖励：“修好一张图 +0.2”“生成一张高美学分镜 +0.3”。这样写，几百步之内就会出两种问题：</p>
+<ul>
+<li><strong>正向循环刷分</strong>：修图能拿 +0.2，模型就在第 2 轮故意把手画成 6 根手指，第 3 轮修回来白拿 +0.2，反复横跳直到步数用完。</li>
+<li><strong>改变最优解</strong>：不断生成精美静图就能一直拿 +0.3，而调 Seedance 生视频风险高、可能画崩，于是模型永远停在生图阶段，拒绝交付视频。</li>
+</ul>
+<div class="def"><span class="t">PBRS<small>Potential-Based Reward Shaping，基于势能的奖励塑形</small></span><p>Ng、Harada、Russell 在 1999 年给出的方法。定义一个<strong>只取决于当前状态</strong>的势能函数 Φ(s)（可以理解成“任务进度条”或“海拔高度”，范围 0 到 1），第 k 轮的塑形奖励严格取前后两步的折扣势能差：</p></div>
+<div class="fm">F(s<sub>k</sub>, a<sub>k</sub>, s<sub>k+1</sub>) = γ · Φ(s<sub>k+1</sub>) − Φ(s<sub>k</sub>)</div>
+<p>把整条轨迹的塑形奖励按折扣累加，中间项两两抵消（telescoping sum）：</p>
+<div class="fm">Σ<sub>k=0</sub><sup>K−1</sup> γ<sup>k</sup> (γΦ<sub>k+1</sub> − Φ<sub>k</sub>) = (γΦ<sub>1</sub> − Φ<sub>0</sub>) + (γ²Φ<sub>2</sub> − γΦ<sub>1</sub>) + … + (γ<sup>K</sup>Φ<sub>K</sub> − γ<sup>K−1</sup>Φ<sub>K−1</sub>) = γ<sup>K</sup>Φ(s<sub>K</sub>) − Φ(s<sub>0</sub>)<span class="c">只要规定正常结束的终止态 Φ(s<sub>K</sub>) = 0，整条轨迹多拿到的总分就是与策略无关的常数 −Φ(s<sub>0</sub>)。这就是 Ng 等人的策略不变性定理（Policy Invariance）：加了 PBRS 之后，最优策略不变。</span></div>
+<figure class="fig">
+<div class="fig-h">同一段“先画坏再修好”的绕路，在两种过程奖励下的收益（为了读数方便取 γ = 1）</div>
+<div class="sx w560"><svg viewBox="0 0 760 250" role="img" aria-label="势能从 0 升到 0.3，绕路降到 0.1 再回到 0.3；朴素过程分每次修图加 0.2，PBRS 绕路净收益为 0">
+<g font-size="12.5" style="color:var(--ink)">
+<line x1="60" y1="200" x2="720" y2="200" stroke="var(--line)"/><line x1="60" y1="30" x2="60" y2="200" stroke="var(--line)"/>
+<text x="52" y="204" text-anchor="end" fill="var(--mute)">0</text><text x="52" y="143" text-anchor="end" fill="var(--mute)">0.1</text><text x="52" y="83" text-anchor="end" fill="var(--mute)">0.3</text>
+<line x1="60" y1="80" x2="720" y2="80" stroke="var(--line)" stroke-dasharray="3 4"/>
+<text x="20" y="22" fill="var(--mute)">Φ（进度）</text>
+<polyline points="110,200 250,80 390,140 530,80 670,80" fill="none" stroke="#0a5cff" stroke-width="3"/>
+<g fill="#0a5cff"><circle cx="110" cy="200" r="5"/><circle cx="250" cy="80" r="5"/><circle cx="390" cy="140" r="5"/><circle cx="530" cy="80" r="5"/></g>
+<g text-anchor="middle"><text x="110" y="222">开始</text><text x="250" y="222">T1 锁定角色</text><text x="390" y="222">T2 故意画坏</text><text x="530" y="222">T3 修回来</text><text x="670" y="222">…</text></g>
+<g text-anchor="middle" font-weight="700"><text x="180" y="128" fill="var(--blue)">+0.3</text><text x="320" y="100" fill="var(--red)">−0.2</text><text x="460" y="100" fill="var(--blue)">+0.2</text></g>
+<rect x="430" y="150" width="280" height="40" rx="8" fill="var(--soft)"/>
+<text x="440" y="166">朴素过程分：T3 修图 +0.2，可无限循环</text>
+<text x="440" y="183">PBRS：T2 + T3 = 0，再扣两次工具成本 → 负</text>
+</g></svg></div>
+<figcaption>绕一大圈回到同一高度，势能差的总和为 0；γ &lt; 1 时这段绕路的折扣总和是 γ<sup>k</sup>Φ<sub>k</sub>(γ² − 1) &lt; 0，再加上工具积分成本，净收益严格为负。</figcaption>
+</figure>
+<h4>PBRS 的三个工程陷阱</h4>
+<p><strong>(1) 在纯终局 GRPO 里，PBRS 完全不起作用。</strong>如果把每轮的 r<sub>k</sub> + F<sub>k</sub> 加总成一个轨迹总分再做组内归一化，中间项全部抵消，每条轨迹只多了同一个常数 −Φ(s<sub>0</sub>)（同一组共享初始画布），算出来的组内优势和没加 PBRS 一模一样。PBRS 必须配合<strong>按轮计算的回报</strong>使用：要么用在 Turn-level PPO 的 TD 误差 δ<sub>k</sub> 里（2.7 的交互表就是这么做的），要么用在无 Critic 算法的步级折扣回报 G<sub>t</sub> 里。展开 G<sub>t</sub> 会得到 Wiewiora（2003）的等价结论：</p>
+<div class="fm">G<sub>t</sub><sup>shaped</sup> = Σ<sub>k≥t</sub> γ<sup>k−t</sup>(r<sub>k</sub> + F<sub>k</sub>) = G<sub>t</sub><sup>orig</sup> − Φ(s<sub>t</sub>)<span class="c">对第 t 步而言，PBRS 等价于给原回报减去一个只依赖状态的 baseline Φ(s<sub>t</sub>)。它做的事情和 Critic 的 V(s<sub>t</sub>) 是同一类：降方差、把功过定位到具体轮次。</span></div>
+<p><strong>(2) 有限步截断会让边界项泄露。</strong>总和只剩 −Φ(s<sub>0</sub>) 的前提是 Φ(s<sub>K</sub>) = 0。如果工程上顺手把最后一步的 Φ 也设成进度分，或者轨迹在 50 轮硬上限被截断，γ<sup>K</sup>Φ(s<sub>K</sub>) 就不会消失，它会悄悄改写原任务的奖励——模型可能发现“停在高进度状态”比真正导出视频更划算。规则：<strong>只有正常结束的终止态设 Φ = 0，终局质量只由 L2 裁判发放</strong>；被截断的轨迹按截断处理，不当作正常终止。</p>
+<p><strong>(3) 不要在 rollout 途中同步计算 Φ。</strong>每跑一轮就暂停去调一次裁判，50 轮就要阻塞 50 次，异步吞吐直接废掉。正确做法是 rollout 一口气跑完，把轨迹里的画布快照打包成一个 batch，在独立的裁判池里并发算出 Φ(s<sub>1</sub>)…Φ(s<sub>K</sub>)，离线做差分后再喂给 Trainer。</p>
+<blockquote class="take why"><p>PBRS 不是额外“发糖”，而是把终局的功过沿着真实进度提前兑现，相当于一个手写的 baseline。</p><cite>它没有改变终局奖励的总量，只是把第 50 轮才揭晓的成败，按每一步画布进度的变化分配到对应轮次。反过来说，任何不满足势能差分形式的显式过程奖励，训练步数一长，几乎都会演化成 Reward Hacking。</cite></blockquote>
+
+<h3 id="p5-phi">5.6 Φ 由谁来测：不是一个大 VLM 每轮打总分</h3>
+<p>PBRS 的数学很干净，难点全在 Φ(s<sub>k</sub>) 怎么测。最直观的做法是每轮把整个画布喂给一个大 VLM，问“当前任务完成了百分之多少”。这会撞上两堵墙：</p>
+<ul>
+<li><strong>差分放大噪声</strong>。PBRS 发的是两次测量之差。一条 50 轮任务，每轮真实进度增量只有 +0.02 到 +0.05，而生成式 VLM 换个温度或重看一遍多张图，打分波动就可能达到 ±0.08。两个独立噪声相减，方差翻倍：Var(ε<sub>k+1</sub> − ε<sub>k</sub>) = 2σ²。真实的 +0.04 会被噪声淹没。</li>
+<li><strong>算力爆炸</strong>。每轮都让 32B–72B 的 VLM 看十几张图再写一遍长 CoT，单条轨迹光算势能就要 50 次大模型推理，开销超过训练 Actor 本身。</li>
+</ul>
+<p>工程上把 Φ 拆成挂在具体交付物上的加权槽位：</p>
+<div class="fm">Φ(s<sub>k</sub>) = Σ<sub>m=1</sub><sup>M</sup> w<sub>m</sub> · p<sub>m</sub>(s<sub>k</sub>),   Σ<sub>m</sub> w<sub>m</sub> = 1,   p<sub>m</sub> ∈ [0, 1]<span class="c">每个槽位 p<sub>m</sub> 代表一个子交付物的完成度，例如“主角定妆锁定”“第 3 镜关键帧”“第 4 镜视频”“BGM 音轨”。</span></div>
+<p>每个槽位的分数由三类便宜、低方差的组件按“从快到慢、从确定到语义”测量：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">层</th><th>测什么</th><th style="width:22%">耗时与方差</th></tr></thead>
+<tbody>
+<tr><td><strong>确定性画布规则</strong></td><td>扫描资产注册表，衡量结构性里程碑：是否加载了合理的 Skill、是否注册了 principal_nodes、要求的 5 个分镜 / 5 段视频 / BGM / 旁白 / 时间轴目前凑齐了几个。通常占总势能的 20%–30%。</td><td>&lt; 1 ms，方差为 0</td></tr>
+<tr><td><strong>专用小模型</strong></td><td>人物一致性：ArcFace / InsightFace 或 DINOv2 / SigLIP 算特征余弦相似度；文字：轻量 OCR 核验瓶身是否清晰出现指定字样；Motion Collapse：相邻抽帧的光流幅度（如 RAFT）；基础美学与畸变：美学预测器、手部/人脸畸变检测器。</td><td>10–50 ms，只做前向，方差极低</td></tr>
+<tr><td><strong>轻量 VLM 概率打分</strong></td><td>小模型看不了的语义对齐（“镜头 4 是不是霓虹幻境回眸的意境”）。用 2B–7B 的 VLM，把单张新图和一条原子细则喂进去，<strong>只做一次前向</strong>，取下一个 token 为 Yes 的概率，不生成 CoT。</td><td>约 80 ms，温度 0 时确定</td></tr>
+</tbody></table></div>
+<div class="fm">p<sub>m</sub> = <span class="fr"><span>e<sup>logit(Yes)</sup></span><span>e<sup>logit(Yes)</sup> + e<sup>logit(No)</sup></span></span><span class="c">只需要一次 prefill，吞吐比逐字解码快几十倍；输出连续平滑，温度为 0 时完全可复现。</span></div>
+<p>还有一条更端到端的路：直接用离线训好的 Value Model 读“做到一半的画布”，把预测的终局分当 Φ。但要训出能评估半成品画布的模型，需要先跑出大量完整轨迹、把终局分标回中间快照去拟合——这本质上就是离线做 Value Pretraining（2.7 的 VAPO 第一步）。冷启动阶段，“规则 + 小模型 + 轻量 VLM 概率”更稳、更透明。</p>
+
+<h3 id="p5-slot">5.7 槽位增量缓存：只重算变了的那一格</h3>
+<div class="def"><span class="t">Slot-wise Delta Caching<small>槽位增量缓存</small> <span class="tag c"></span></span><p>三个词拆开看：<strong>Slot-wise</strong>，把要交付的东西拆成独立的格子；<strong>Caching</strong>，每个格子算完一次分就连同它绑定的 asset_id 存起来；<strong>Delta</strong>，下一轮只重算 asset_id 变了的格子，其余直接读缓存。本质上就是软件工程里的增量编译和脏标记，搬到了奖励计算里。</p></div>
+<p>以第 10 部分的 30 秒 5 镜头香水广告为例。势能拆成五组槽位：主角与香水瓶主资产（0.20）、5 张分镜关键帧（各 0.05，共 0.25）、5 段图生视频（各 0.06，共 0.30）、BGM 与旁白（0.10）、时间轴合成与字幕（0.15，成片出来之前恒为 0）。第 31 轮总势能 Φ<sub>31</sub> = 0.650。第 32 轮 Agent 发现镜头 4 换脸，单独重做了 vid_04_v2，真实质量从 0.010 升到 0.055（真实进步 +0.045），其他资产都没动：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>槽位</th><th class="n">第 31 轮</th><th class="n">第 32 轮：全量重评</th><th class="n">第 32 轮：增量缓存</th></tr></thead>
+<tbody>
+<tr><td>主资产（char_01、prod_01）</td><td class="n">0.180</td><td class="n">0.168 <span class="neg">（裁判抖动 −0.012）</span></td><td class="n">0.180 （复用）</td></tr>
+<tr><td>镜头 1–3、5 视频</td><td class="n">0.210</td><td class="n">0.195 <span class="neg">（−0.015）</span></td><td class="n">0.210 （复用）</td></tr>
+<tr><td><strong>镜头 4 视频（本轮唯一修改）</strong></td><td class="n">0.010</td><td class="n">0.055</td><td class="n"><strong>0.055 （只重算这一格）</strong></td></tr>
+<tr><td>5 张分镜 + BGM</td><td class="n">0.250</td><td class="n">0.242 <span class="neg">（−0.008）</span></td><td class="n">0.250 （复用）</td></tr>
+<tr><td><strong>总势能 Φ</strong></td><td class="n">0.650</td><td class="n">0.660</td><td class="n">0.695</td></tr>
+<tr><td><strong>本轮势能变化 Φ<sub>32</sub> − Φ<sub>31</sub></strong></td><td class="n">—</td><td class="n"><span class="neg">+0.010（78% 的真实进步被噪声吃掉）</span></td><td class="n"><span class="pos">+0.045</span></td></tr>
+<tr><td>本轮调用打分器</td><td class="n">—</td><td class="n">画布上全部资产重跑</td><td class="n">只跑 vid_04_v2</td></tr>
+</tbody></table></div>
+<p class="capt">表中比较的是势能变化量。若 γ &lt; 1，PBRS 奖励 γΦ<sub>32</sub> − Φ<sub>31</sub> 还会多出一项 −(1 − γ)Φ<sub>32</sub>，两种做法都有这一项，不影响比较。</p>
+<p>上表只是“抽到了一次”裁判抖动。下面把抖动当成随机变量，重复抽 600 次，看两种做法给出的 ΔΦ 分布。两边用的是同一个裁判、同样的抖动幅度，唯一区别是增量缓存只让 vid_04 一格参与重算。</p>
+<figure class="fig" id="fig-noise">
+<div class="fig-h">同一次真实进步（+0.045），两种算法给出的势能差分布</div>
+<p class="fig-s">噪声模型：每个资产每次被打分时，原始分（0–1 量纲）叠加独立高斯抖动 ε ~ N(0, σ²)，再乘以该资产的槽位权重。画布上共 14 个已计分资产（char、prod、5 张分镜、5 段视频、BGM、旁白），时间轴槽位尚未激活。全量重评时第 31、32 轮两次测量都带噪声。</p>
+<div class="rg"><label for="nzS">单个资产的裁判抖动 σ（原始分量纲）</label><b id="nzSv">0.08</b><input id="nzS" type="range" min="0" max="0.2" step="0.01" value="0.08" style="grid-column:1/-1"></div>
+<div class="sx w560"><svg id="nzSvg" viewBox="0 0 760 230" role="img" aria-label="两种算法的势能差直方图"></svg></div>
+<div class="key"><span><i style="background:#e6261f"></i>全量重评</span><span><i style="background:#0a5cff"></i>槽位增量缓存</span><span><i style="background:var(--ink)"></i>真实进步 +0.045</span></div>
+<div class="out" id="nzOut"></div>
+</figure>
+<p>工程实现是一个放在 CanvasGym 内存里的字典：</p>
+<div class="code"><button class="cp" type="button">复制</button><pre><code>class SlotPotentialScorer:
+    def __init__(self, slot_weights: dict[str, float], lineage):
+        self.weights = slot_weights      # 如 {"char": 0.2, "vid_01": 0.06, ..., "timeline": 0.15}
+        self.lineage = lineage           # 画布生成关系 DAG，用于脏标记
+        self.cache = {}                  # {slot: (cache_key, score)}
+        self.prev_phi = 0.0
+
+    def compute_pbrs_reward(self, slot_assets: dict[str, str], gamma: float = 0.95) -&gt; float:
+        new_phi = 0.0
+        for slot, w in self.weights.items():
+            asset_id = slot_assets.get(slot)
+            if asset_id is None:                       # 槽位还没有资产（如成片未合成）
+                score = 0.0
+            else:
+                # 缓存 key = 自身 asset_id + 它依赖的上游主参考资产；任何一个变了都失效
+                key = (asset_id, tuple(self.lineage.principal_ancestors(asset_id)))
+                if slot in self.cache and self.cache[slot][0] == key:
+                    score = self.cache[slot][1]        # 未变动：直接复用，不调用任何模型
+                else:
+                    score = self.score_single_asset(slot, asset_id)
+                    self.cache[slot] = (key, score)
+            new_phi += w * score
+        r_pbrs = gamma * new_phi - self.prev_phi
+        self.prev_phi = new_phi
+        return r_pbrs</code></pre></div>
+<p>这套机制会被追问两个问题：</p>
+<ul>
+<li><strong>上游换了，下游没换怎么办？</strong>如果第 30 轮主参考图 char_01 被替换，vid_04 的 asset_id 没变，但它和主角的人脸一致性实际上已经变了。解法和 Make、React 的增量重算一样：缓存 key 不只是自身 asset_id，还包括它依赖的上游主参考资产（上面代码里的 <code>principal_ancestors</code>）。上游一变，所有依赖它的槽位自动标脏重算；平时只改叶子节点（如 vid_04），不触发级联重算。</li>
+<li><strong>“5 个镜头整体节奏、跨镜色调统一”这种全局指标塞不进单个槽位怎么办？</strong>单独设一个全局槽位 <code>timeline</code>（权重 0.15）。在 render_timeline 真正产出成片之前，它的资产为空、分值恒为 0；成片出来后才第一次计分。既保留全局考量，又不在前几十轮引入噪声。</li>
+</ul>
+<h4>单个槽位里到底是谁在打分</h4>
+<p>以 vid_04_v2（6 秒视频，槽位权重 0.06，局部要求“霓虹幻境回眸、女主不换脸、有真实动态、无明显畸变”）为例，<code>score_single_asset</code> 会在 100 ms 左右并行调用四个打分器：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">打分器</th><th>做什么</th><th class="n">vid_04_v2 得分</th><th class="n">权重</th></tr></thead>
+<tbody>
+<tr><td>规则元数据校验（CPU，&lt; 1 ms）</td><td>能否解码、时长约 6 秒、分辨率达标。0/1 门控，不过直接判 0</td><td class="n">1</td><td class="n">门控</td></tr>
+<tr><td>ArcFace / InsightFace（约 15 ms）</td><td>均匀抽 4 帧切出人脸，与 char_01 算余弦相似度。旧版第 3 帧换脸只有 0.32</td><td class="n">0.89</td><td class="n">0.35</td></tr>
+<tr><td>光流（如 RAFT）（约 30 ms）</td><td>帧间像素位移幅度，防 Motion Collapse。旧版几乎静止只有 0.15</td><td class="n">0.92</td><td class="n">0.25</td></tr>
+<tr><td>轻量视频质量模型（VQA）</td><td>闪烁、模糊、肢体穿模</td><td class="n">0.86</td><td class="n">0.15</td></tr>
+<tr><td>2B–7B VLM 单 token 概率（约 80 ms）</td><td>4 帧拼图 + 是非题“是否清晰呈现了穿赛博古风服饰的少女在霓虹雨夜回眸？只回答 Yes 或 No”，取 P(Yes)</td><td class="n">0.96</td><td class="n">0.25</td></tr>
+</tbody></table></div>
+<div class="fm">raw = 1 × (0.35×0.89 + 0.25×0.92 + 0.15×0.86 + 0.25×0.96) ≈ 0.91,   槽位分 = 0.06 × 0.91 ≈ 0.055</div>
+<p>不同类型的槽位路由给不同的打分器组合，原则是“用最便宜、最稳的工具测它最擅长的指标”：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">槽位类型</th><th>打分组件</th><th style="width:30%">为什么不直接用大 VLM</th></tr></thead>
+<tbody>
+<tr><td>角色 / 商品主资产</td><td>DINOv2 / ArcFace（主体一致）+ OCR（核对瓶身文字）+ 轻量 VLM P(Yes)</td><td>OCR 认汉字比 VLM 准，也快得多</td></tr>
+<tr><td>分镜静态图</td><td>ArcFace / SigLIP + 手部/人脸畸变检测 + 美学预测器 + 轻量 VLM P(Yes)</td><td>专用畸变检测器抓多指很稳定</td></tr>
+<tr><td>单段视频</td><td>ArcFace（跨帧人脸）+ 光流（防 Motion Collapse）+ 轻量 VQA + 轻量 VLM P(Yes)</td><td>光流是算出来的，不会被漂亮构图带偏</td></tr>
+<tr><td>BGM / 旁白</td><td>CLAP（音频-文本对齐）+ ASR（核对旁白有没有念错）+ 信噪比检测</td><td>纯视觉 VLM 听不见声音</td></tr>
+<tr><td>最终成片</td><td>终局 Unified CoT VLM Judge（整套细则 + 组内 Pairwise）</td><td>只有成片才值得花大算力评叙事和整体审美</td></tr>
+</tbody></table></div>
+<p>部署上，这些打分器独立放在 Reward / Verifier 池里，不和 Actor 抢卡；因为都是小模型，几张推理卡（部分甚至跑在 CPU 上）就能扛住高并发。触发时机仍然是“rollout 跑完再批量算”：50 轮里真正发生资产变更的大约只有 15–20 次，打包并发算完即可。</p>
+<blockquote class="take"><p>PBRS 用不用得起来，取决于势能裁判有多稳，而不是有多聪明。</p><cite>PBRS 吃的是一阶差分，差分天然放大高频噪声。让 72B VLM 每轮写 500 字 CoT 给整张画布打总分，看起来最智能，实际是往梯度里灌噪声；把画布拆成槽位、用零方差的规则和专用小模型、轻量 VLM 只取一个 token 的概率、没变的格子强制复用——这套看起来很“土”的组合，才能在 50 轮里拿到干净的步级信号。终局裁判是电影节评委，槽位打分器是产线上的传感器，两者不要混用。</cite></blockquote>
+
+<h3 id="p5-prm">5.8 Implicit PRM：只用终局标签得到过程奖励</h3>
+<p>PBRS 的进度裁判和第 6 部分的 Hindsight VLM 归因，都属于<strong>显式过程奖励模型</strong>（Explicit PRM）：要么花钱收集步级数据去训进度裁判，要么训练时养一个推理很慢的 CoT 裁判。从 <em>Free Process Rewards without Process Labels</em>（2024）到 PRIME（<em>Process Reinforcement through Implicit Rewards</em>，2025），一条思路是：既然手里有大量终局标签，能不能只用它们得到细粒度的过程奖励？</p>
+<p>出发点是 DPO 里 KL 约束下最优策略与奖励的闭式对应关系：</p>
+<div class="fm">r(x, y) = β · log <span class="fr"><span>π*(y | x)</span><span>π<sub>ref</sub>(y | x)</span></span> + β · log Z(x)</div>
+<p>反过来用：拿一个可训练的语言模型 π<sub>φ</sub> 和一个冻结的参考模型 π<sub>ref</sub>（如 SFT 模型），把它们的对数概率比直接<strong>定义</strong>为结果奖励模型，并只用终局标签 o ∈ [0, 1]（任务是否成功、或细则归一化得分）以二元交叉熵训练 π<sub>φ</sub>：</p>
+<div class="fm">r<sub>φ</sub>(x, y) ≜ β · log <span class="fr"><span>π<sub>φ</sub>(y | x)</span><span>π<sub>ref</sub>(y | x)</span></span>,    L(φ) = −E [ o · log σ(r<sub>φ</sub>) + (1 − o) · log(1 − σ(r<sub>φ</sub>)) ]</div>
+<p>关键一步：用概率的链式法则把序列级的对数概率比按 token 展开：</p>
+<div class="fm">r<sub>φ</sub>(x, y) = Σ<sub>t=1</sub><sup>|y|</sup> β · log <span class="fr"><span>π<sub>φ</sub>(y<sub>t</sub> | x, y<sub>&lt;t</sub>)</span><span>π<sub>ref</sub>(y<sub>t</sub> | x, y<sub>&lt;t</sub>)</span></span> = Σ<sub>t</sub> r<sub>t</sub><sup>imp</sup><span class="c">训练时只用了终局标签；打分时，截到第 t 个 token 的前缀和 q<sub>φ</sub>(y<sub>≤t</sub>) = Σ<sub>j≤t</sub> r<sub>j</sub><sup>imp</sup> 可以解释为软 Q 值，单步增量 r<sub>t</sub><sup>imp</sup> 就是一个带差分结构的步级过程奖励。</span></div>
+<p>套到多轮 Agent 上，环境返回的工具结果和图像 token 不是模型生成的，直接 mask 掉；只把第 k 轮 Assistant 生成的 token 的对数概率比加起来，就是这一轮的隐式过程分：</p>
+<div class="fm">r<sub>k</sub><sup>imp</sup> = Σ<sub>t ∈ a<sub>k</sub></sub> β · log <span class="fr"><span>π<sub>φ</sub>(y<sub>t</sub> | s<sub>k</sub>, y<sub>&lt;t</sub>)</span><span>π<sub>ref</sub>(y<sub>t</sub> | s<sub>k</sub>, y<sub>&lt;t</sub>)</span></span></div>
+<p><strong>PRIME 的关键工程改进是在线更新。</strong>如果 π<sub>φ</sub> 只离线训一次，Actor 训练几百步后分布就会偏移，隐式 PRM 照样会被钻空子。PRIME 的流程是：</p>
+<ol>
+<li>用 SFT 模型同时初始化 Actor π<sub>θ</sub>、参考模型 π<sub>ref</sub> 和隐式 PRM π<sub>φ</sub>，省掉单独预训练 RM 的成本。</li>
+<li>Actor 采样一组轨迹，拿到真实的终局分 o；同时把整条轨迹送进 π<sub>φ</sub> 和 π<sub>ref</sub> 做一次并行前向（不需要解码），得到每个 token、每一轮的 r<sup>imp</sup>。</li>
+<li>用这批新鲜的 on-policy 轨迹和真实终局分，当场按 BCE 更新 π<sub>φ</sub>，让它始终贴着 Actor 当前的分布。</li>
+<li>把归一化后的终局优势（如 RLOO / GRPO）和隐式过程分算出的步级折扣优势相加，用于更新 Actor。</li>
+</ol>
+<h4>为什么它在即梦的视觉环节不适合当主力</h4>
+<ul>
+<li><strong>视觉错误没有锐利的文本概率断崖。</strong>数学题里第 4 步写出 3 × 7 = 24，π<sub>φ</sub> 在“24”这个 token 上的概率比会明显下跌，错步很好定位。但“第 18 轮审片时没看出右手多了一根手指，写了一句‘画面不错，下一步生视频’”，这句话在文本层面完全通顺。要让只靠终局 0/1 训出来的 π<sub>φ</sub> 隔着 30 轮和十几张图，反推出错在第 18 轮这句话，样本复杂度很高。</li>
+<li><strong>黑盒归因会把梯度漏到无关模态。</strong>轨迹因人脸崩坏拿 0 分时，BCE 会压低整条序列的对数概率比。没有足够多同构样本互相抵消时，同一轨迹里满分的 generate_bgm 轮也会被一起压低；而资产血缘 DAG（6.3）可以用硬规则把 BGM 剪出去。</li>
+<li><strong>显存账。</strong>虽然不需要解码，但要维护一个带完整视觉编码器、在线更新的 π<sub>φ</sub>，加上冻结的 π<sub>ref</sub>，Trainer 侧要多驻留一份模型参数和一份优化器状态，显存压力和 Critic 接近。</li>
+</ul>
+<p>它的合适位置是第 7 部分两阶段配方里的 <strong>Stage 1</strong>：这一阶段主攻文本规划、Skill 路由、工具参数规范、风控改写和成本控制，都偏文本逻辑和离散决策，Implicit PRM 一次前向就能给几千个 token 打分，作为辅助稠密信号性价比很高。到了 Stage 2 的视觉审片与审美，交给资产血缘 DAG、快照分叉和统一 CoT 裁判。</p>
+
+<h3 id="p5-cmp">5.9 三种过程信号放在一起比较</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">方法</th><th>信号来源</th><th>防作弊机理</th><th>吞吐与显存</th><th style="width:24%">在即梦里的位置</th></tr></thead>
+<tbody>
+<tr><td><strong>Hindsight VLM 事后归因</strong>（6.2 路线 4）</td><td>终局后由强 VLM 回看整条轨迹</td><td>只在已经确定的组内优势内部分配功过，不额外发正分</td><td>慢（需要 CoT 解码），可与终局 Judge 合并成一次调用</td><td>深血缘链上的精确定责，例如从一条 6–8 步的链里挑出审片漏检的那一步</td></tr>
+<tr><td><strong>PBRS</strong></td><td>槽位化的进度测量 Φ(s<sub>k</sub>)</td><td>势能差分的 telescoping 抵消，绕路净收益不为正</td><td>中（轨迹结束后批量前向）</td><td>配合 Turn-level PPO 或步级回报 G<sub>t</sub>，提供稠密的进度信号</td></tr>
+<tr><td><strong>Implicit PRM（PRIME）</strong></td><td>用终局标签在线训练的 β·log(π<sub>φ</sub>/π<sub>ref</sub>)</td><td>在线更新压缩分布偏移；视觉黑盒上的抗作弊能力弱于血缘规则</td><td>快（单次前向、不解码），但多一份模型和优化器</td><td>Stage 1 文本规划、Skill 路由、工具调用的辅助稠密信号</td></tr>
+</tbody></table></div>
+<blockquote class="take"><p>凡是能用 Harness 的资产血缘图按确定性规则切清楚的因果，就不要交给黑盒概率去猜。</p><cite>Implicit PRM 用策略似然近似价值函数，在符号逻辑强、错误局部锐利的领域（数学、代码、工具路由）很有效；在像素高维、环境带强随机性、多个模态并行拼装的视频创作里，只靠终局标量去反推几十轮里哪一帧看漏了多指，超出了交叉熵能提供的信息量。</cite></blockquote>
+</section>

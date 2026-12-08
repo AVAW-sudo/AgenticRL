@@ -1,0 +1,171 @@
+
+<!-- ============================ 2 RL 算法 ============================ -->
+<section class="part" id="p2" style="--lc:#0a5cff">
+<h2><span class="dot"></span>2. RL 算法：从 PPO 到 GRPO 族，每一步修了什么</h2>
+<p class="lede">读算法演进不要背公式，要看一条因果链：训练中出现了什么现象 → 数学上根因在哪 → 目标函数改了哪一项。本部分先把 PPO 的基本零件讲清楚，再逐个看 GRPO、Dr.GRPO、DAPO、GSPO、GiGPO 各修了什么，最后单独讲多轮场景下的 Turn-level PPO。</p>
+
+<h3 id="p2-basic">2.1 先把 PPO 的四个零件讲清楚</h3>
+<div class="def"><span class="t">Policy Gradient<small>策略梯度</small></span><p>RL 更新的基本形式：对每个生成的 token，按 advantage 的正负提高或降低它的对数概率，即梯度方向为 A·∇log π<sub>θ</sub>(token)。advantage 为正的 token 概率被推高，为负的被压低。</p></div>
+<div class="def"><span class="t">Importance Sampling Ratio<small>重要性采样比率</small></span><p>数据是旧策略 π<sub>old</sub> 采的，但要更新的是当前策略 π<sub>θ</sub>。用比率 ρ = π<sub>θ</sub>(y<sub>t</sub>)/π<sub>old</sub>(y<sub>t</sub>) 修正两者的差异。ρ 偏离 1 越远，说明当前策略离采样时越远，这批数据越“过时”。</p></div>
+<div class="def"><span class="t">Clipping<small>裁剪</small></span><p>PPO 把 ρ 限制在 [1−ε, 1+ε]（通常 ε = 0.2）以内计算目标，超出部分不再提供梯度，防止一次更新把策略推得太远。</p></div>
+<div class="fm">L<sup>PPO</sup>(θ) = E<sub>t</sub>[ min( ρ<sub>t</sub>(θ)·A<sub>t</sub> , clip(ρ<sub>t</sub>(θ), 1−ε, 1+ε)·A<sub>t</sub> ) ]<span class="c">min 的作用：对正 advantage，概率最多涨到 1+ε 倍就不再奖励；对负 advantage，最多降到 1−ε 倍就不再惩罚。</span></div>
+<div class="def"><span class="t">Critic / Value Function 与 GAE<small>价值函数与广义优势估计</small></span><p>Critic 是另一个网络 V<sub>φ</sub>(s)，预测“从状态 s 出发，按当前策略最终能拿多少分”。有了它，每一步的 advantage 可以写成“实际得到的 − 预测的”，即 TD 误差 δ<sub>t</sub> = r<sub>t</sub> + γV(s<sub>t+1</sub>) − V(s<sub>t</sub>)。GAE 把未来若干步的 δ 按 (γλ) 衰减加权求和：γ 控制“多看重远期回报”，λ 在“信 Critic 的估计（偏差大、方差小）”和“信真实回报（无偏、方差大）”之间折中。</p></div>
+<p>PPO 在即梦场景的问题不在原理，而在 Critic：它需要和 Actor 同等规模，而这里的 Actor 是带视觉编码器的大 VLM，多挂一个同规模的多模态 Critic，训练显存接近翻倍；更麻烦的是环境高度非平稳（扩散模型随机出图、不同题目审美尺度不同），Critic 冷启动很难训准，估偏了就会持续往 Actor 里注入错误梯度。</p>
+
+<h3 id="p2-grpo">2.2 GRPO：用“同组平均分”代替 Critic</h3>
+<p>GRPO（Group Relative Policy Optimization）的思路是：对同一个 prompt x 采样一组 G 条轨迹 {y<sub>1</sub>, …, y<sub>G</sub>}，直接用组内相对分数当 advantage，不再需要 Critic：</p>
+<div class="fm">Â<sub>i</sub> = <span class="fr"><span>r(x, y<sub>i</sub>) − mean({r<sub>j</sub>}<sub>j=1..G</sub>)</span><span>std({r<sub>j</sub>}<sub>j=1..G</sub>)</span></span><span class="c">整条轨迹 y<sub>i</sub> 里所有由模型生成的 token 共享同一个 Â<sub>i</sub>。多轮轨迹中工具返回和视觉 token 同样必须 mask 掉，不进策略梯度。</span></div>
+<figure class="fig" id="fig-grpo">
+<div class="fig-h">同一个 prompt 的 8 条轨迹：组内归一化后，每条轨迹拿到一个优势</div>
+<p class="fig-s">8 个终局分是示意数据。切换按钮对比 GRPO（除以组内标准差）与 Dr.GRPO（只减均值，见 2.4）。</p>
+<div class="ctrl"><span class="lab">优势算法</span><button class="sg" type="button" data-gr="grpo" aria-pressed="true">GRPO：(r − 均值) / 标准差</button><button class="sg" type="button" data-gr="dr" aria-pressed="false">Dr.GRPO：r − 均值</button></div>
+<div class="bars" id="grpoBars"></div>
+<div class="out" id="grpoOut" aria-live="polite"></div>
+</figure>
+<p>“同组平均分”是一个天然的基线：同一个 prompt、同一张初始画布、同一份评分细则，题目本身的难度和裁判对这类题的打分偏好在组内被抵消掉了。这一点在主观审美任务里尤其重要，第 8 部分选路线时会再回到它。但朴素 GRPO 在多轮 Agent 里很快暴露出三个问题。</p>
+
+<h3 id="p2-flaws">2.3 朴素 GRPO 的三个问题</h3>
+<h4>问题一：长度偏置（Length Bias）</h4>
+<p>标准 GRPO 先对每条样本按自身长度 |y<sub>i</sub>| 求平均，再对组内求平均。后果是每个 token 分到的权重是 Â<sub>i</sub>/|y<sub>i</sub>|：<strong>正样本越短，每个 token 奖励越大；负样本越长，每个 token 的惩罚反而越小</strong>。模型一旦学歪，就倾向于在失败时输出更长的无效循环和废话来稀释惩罚。</p>
+<figure class="fig">
+<div class="fig-h">同样是 Â = −1 的失败轨迹，越长的轨迹每个 token 挨的罚越轻</div>
+<div class="fig-s">右侧数值是每个 token 分到的权重 Â / |y|。</div>
+<div class="bars" id="lenBias"></div>
+<figcaption>按样本先平均（朴素 GRPO）时，4,000 token 的失败轨迹每个 token 的惩罚只有 200 token 轨迹的 1/20。DAPO 的 token-level loss 改为按全 batch 有效 token 统一平均，每个 token 权重相同。</figcaption>
+</figure>
+<h4>问题二：难度偏置（Difficulty Bias）</h4>
+<p>除以组内标准差，会把组内分差很小的题（太简单或太难，std 接近 0）的梯度放大，反而压低了中等难度、最有学习价值的题目的相对权重。</p>
+<h4>问题三：对称裁剪导致 Entropy Collapse</h4>
+<p>对称区间 [0.8, 1.2] 对高概率 token 很宽松，对低概率 token 却很苛刻：</p>
+<div class="tw"><table>
+<thead><tr><th>token 原概率 p<sub>old</sub></th><th class="n">ε<sub>high</sub> = 0.20 时最多涨到</th><th class="n">ε<sub>high</sub> = 0.28 时最多涨到</th><th>例子</th></tr></thead>
+<tbody>
+<tr><td class="n" style="text-align:left">0.80</td><td class="n">0.96</td><td class="n">1.00（封顶）</td><td>常规词，如“缓慢推近”</td></tr>
+<tr><td class="n" style="text-align:left">0.30</td><td class="n">0.36</td><td class="n">0.384</td><td>次常见的构图描述</td></tr>
+<tr><td class="n" style="text-align:left">0.05</td><td class="n">0.06</td><td class="n">0.064</td><td>小众运镜参数、新颖构图词</td></tr>
+</tbody></table></div>
+<p>一个好的低概率创意 token，一次更新最多只能从 0.05 涨到 0.06，很快就被上限卡住；而高概率常规词持续被强化。训几百步后策略熵骤降，即梦 Agent 写出的分镜 Prompt 和构图全部趋同。</p>
+
+<h3 id="p2-dapo">2.4 Dr.GRPO 与 DAPO：把三个问题逐项修掉</h3>
+<p><strong>Dr.GRPO</strong> 的做法最直接：去掉 GRPO 里的两处除法——不再除以序列长度 |y<sub>i</sub>|（改用固定常数归一化），计算 advantage 时不再除以 std（直接用 r<sub>i</sub> − mean）。分别对应修掉长度偏置和难度偏置。</p>
+<p><strong>DAPO</strong>（字节 Seed 团队）做了四项更工程化的改进，是字节系 RL 面试的高频内容：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">改进</th><th>做法</th><th style="width:28%">修的是什么</th></tr></thead>
+<tbody>
+<tr><td><strong>Clip-Higher</strong></td><td>裁剪区间改为非对称的 [1−ε<sub>low</sub>, 1+ε<sub>high</sub>]，如 ε<sub>low</sub> = 0.20、ε<sub>high</sub> = 0.28。</td><td>给低概率探索 token 更多上涨空间，缓解 Entropy Collapse。</td></tr>
+<tr><td><strong>Dynamic Sampling</strong></td><td>一组 G 条轨迹全对或全错（组内 advantage 全为 0）时，丢弃这一组并继续补采，直到凑满有效 batch。</td><td>零梯度样本不再稀释有效学习率、浪费算力。</td></tr>
+<tr><td><strong>Token-Level PG Loss</strong></td><td>样本级平均 <span style="white-space:nowrap">(1/G)Σ<sub>i</sub>(1/|y<sub>i</sub>|)Σ<sub>t</sub></span> 改为全局 token 级平均 <span style="white-space:nowrap">(1/Σ<sub>i</sub>|y<sub>i</sub>|)Σ<sub>i</sub>Σ<sub>t</sub></span>。</td><td>长度偏置：长轨迹里每个有效决策和每句废话都得到公平的权重。</td></tr>
+<tr><td><strong>Overlong Reward Shaping</strong></td><td>超出最大轮数或上下文被截断时，不直接给 −1，而是设一个缓冲区间，随超长程度平滑扣分。</td><td>避免误杀“逻辑正确、只差一步导出成片”的长轨迹。</td></tr>
+</tbody></table></div>
+<figure class="fig" id="fig-clip">
+<div class="fig-h">Clip-Higher：只放宽正优势一侧的上界</div>
+<p class="fig-s">纵轴是单个 token 的裁剪后目标 min(ρA, clip(ρ)·A)：斜线段有梯度，水平段没有。灰色虚线是对称裁剪 ε = 0.2，蓝色实线是 DAPO 的 ε<sub>low</sub> = 0.20、ε<sub>high</sub> = 0.28。</p>
+<div class="sx w640"><svg id="clipSvg" viewBox="0 0 860 270" role="img" aria-label="对称裁剪与非对称裁剪下的单 token 目标"></svg></div>
+<figcaption><b>为什么只放宽上界就能保住熵</b>：上界限制的是比率，换算成概率是“这一步最多涨到 p<sub>old</sub> × (1 + ε)”。p<sub>old</sub> = 0.9 的高概率 token 本来就没多少上涨空间；p<sub>old</sub> = 0.01 的探索 token，ε = 0.2 时一步最多涨到 0.012，ε<sub>high</sub> = 0.28 时能到 0.0128。被上界卡住的主要是低概率 token，所以对称裁剪会系统性地抑制新思路被强化，熵越训越低。下界不动，是因为放宽下界会让负优势 token 的概率一步被压到接近 0，同样在消灭探索。</figcaption>
+</figure>
+
+<h3 id="p2-gspo">2.5 GSPO：把比率从 token 级提到序列级</h3>
+<p>GRPO 的重要性比率是 token 级的。在三种情况下，个别 token 的比率会剧烈抖动：异步训练（数据来自几步之前的旧策略）、MoE 模型（训练和推理时同一个 token 被路由到不同专家）、推理侧开 FP8 量化。这些极端值沿着几千个 token 累积，导致大量 token 被错误裁剪甚至梯度爆炸。</p>
+<p>Qwen 团队提出的 <strong>GSPO（Group Sequence Policy Optimization）</strong>的逻辑很干净：既然 reward 是给整条序列的，重要性比率和裁剪也应该在序列级别做。它用长度归一化的几何平均定义序列级比率：</p>
+<div class="fm">s<sub>i</sub>(θ) = ( <span class="fr"><span>π<sub>θ</sub>(y<sub>i</sub>|x)</span><span>π<sub>old</sub>(y<sub>i</sub>|x)</span></span> )<sup>1/|y<sub>i</sub>|</sup> = exp( <span class="fr"><span>1</span><span>|y<sub>i</sub>|</span></span> Σ<sub>t</sub> log <span class="fr"><span>π<sub>θ</sub>(y<sub>i,t</sub>|x, y<sub>i,&lt;t</sub>)</span><span>π<sub>old</sub>(y<sub>i,t</sub>|x, y<sub>i,&lt;t</sub>)</span></span> )</div>
+<div class="fm">J<sub>GSPO</sub>(θ) = E[ <span class="fr"><span>1</span><span>G</span></span> Σ<sub>i</sub> min( s<sub>i</sub>(θ)·Â<sub>i</sub> , clip(s<sub>i</sub>(θ), 1−ε, 1+ε)·Â<sub>i</sub> ) ]</div>
+<p>几何平均对单个 token 的数值误差不敏感：一个 token 的比率是 6，在 2,000 个 token 的序列里只让 s<sub>i</sub> 变化不到 0.1%。这给 Infra 带来很大的余地——推理引擎（vLLM/SGLang）和训练引擎（FSDP/Megatron）之间的数值漂移被大幅缓解，天然适配 Partial Rollout、多轮异步 RL 和 MoE。第 3 部分会看到，这正是异步 Infra 需要的性质。</p>
+<p>一个容易忽略的细节是裁剪范围。几何平均比率天然离 1 很近，GSPO 原论文用的裁剪范围在 10<sup>−4</sup> 量级，比 token 级 PPO 常用的 0.2 小三个数量级左右。把 DAPO 的 ε<sub>low</sub> = 0.20、ε<sub>high</sub> = 0.28 直接套到序列级比率上，等于几乎不裁剪；Clip-Higher “上界放宽”的思路可以保留，但数值要按序列级比率重新设定。</p>
+
+<h3 id="p2-gigpo">2.6 GiGPO：专门解决多轮轨迹的“一锅端”</h3>
+<p>到这里所有算法都有一个共同点：<strong>一条轨迹里所有 token 共享同一个 advantage</strong>。设想一条 7 轮视频任务，前 4 轮锁角色、出关键帧、局部修手都做得很好，只有第 5 轮运镜 Prompt 写得太激烈导致人物崩坏，成片得 0.2 分。GRPO/DAPO/GSPO 算出的 Â 是负数，前 4 轮的好动作被一起惩罚。这就是 <strong>coarse credit assignment</strong>（信用分配过粗）。</p>
+<p><strong>GiGPO（Group-in-Group Policy Optimization）</strong>在不引入 Critic、不额外 rollout 的前提下构造两层相对优势：</p>
+<ol>
+<li><strong>轨迹层</strong>：和 GRPO 一样，同一 prompt 的 G 条轨迹做组内归一化，得到 A<sub>i</sub><sup>ep</sup>。</li>
+<li><strong>步骤层</strong>：rollout 结束后，离线扫描这 G 条轨迹中<strong>重复出现的中间状态</strong>（anchor state），把从同一个 anchor state 出发的不同动作聚成一个小组，用每个动作之后的折扣回报 G<sub>i,t</sub> = Σ<sub>k≥t</sub> γ<sup>k−t</sup>r<sub>i,k</sub> 做组内归一化，得到 A<sub>i,t</sub><sup>step</sup>。</li>
+</ol>
+<div class="fm">A<sub>i,t</sub><sup>GiGPO</sup> = A<sub>i</sub><sup>ep</sup> + ω · A<sub>i,t</sub><sup>step</sup></div>
+<figure class="fig" id="fig-gigpo">
+<div class="fig-h">GiGPO 的步骤层小组从哪里来：不同轨迹经过同一个中间状态</div>
+<p class="fig-s">每行是一条轨迹，圆点是每一步之后的环境状态，黄色是被多条轨迹共享的锚点状态。</p>
+<div class="sx w720"><svg viewBox="0 0 860 276" role="img" aria-label="GiGPO 锚点状态示意"><text x="0" y="22" font-size="13" font-weight="800" fill="var(--ink)">文本环境（ALFWorld / WebShop）：不同轨迹会走到同一个状态</text><text x="0" y="74" font-size="13" font-weight="700" fill="var(--ink2)">τ1</text><line x1="56" x2="304" y1="70" y2="70" stroke="var(--line)" stroke-width="2.5"/><circle cx="56" cy="70" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="118" cy="70" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="180" cy="70" r="9" fill="#ffb400" stroke="#b37e00" stroke-width="1.5"/><circle cx="242" cy="70" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="304" cy="70" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><text x="318" y="74" font-size="12" font-weight="700" fill="var(--green)">R = 1</text><text x="0" y="116" font-size="13" font-weight="700" fill="var(--ink2)">τ2</text><line x1="56" x2="242" y1="112" y2="112" stroke="var(--line)" stroke-width="2.5"/><circle cx="56" cy="112" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="118" cy="112" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="180" cy="112" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="242" cy="112" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><text x="256" y="116" font-size="12" font-weight="700" fill="var(--red)">R = 0</text><text x="0" y="158" font-size="13" font-weight="700" fill="var(--ink2)">τ3</text><line x1="56" x2="304" y1="154" y2="154" stroke="var(--line)" stroke-width="2.5"/><circle cx="56" cy="154" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="118" cy="154" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="180" cy="154" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="242" cy="154" r="9" fill="#ffb400" stroke="#b37e00" stroke-width="1.5"/><circle cx="304" cy="154" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><text x="318" y="158" font-size="12" font-weight="700" fill="var(--green)">R = 1</text><text x="0" y="200" font-size="13" font-weight="700" fill="var(--ink2)">τ4</text><line x1="56" x2="242" y1="196" y2="196" stroke="var(--line)" stroke-width="2.5"/><circle cx="56" cy="196" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="118" cy="196" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="180" cy="196" r="9" fill="#ffb400" stroke="#b37e00" stroke-width="1.5"/><circle cx="242" cy="196" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><text x="256" y="200" font-size="12" font-weight="700" fill="var(--red)">R = 0</text><path d="M180 79 L196 226" stroke="#ffb400" stroke-width="1.6" stroke-dasharray="4 3" fill="none"/><path d="M242 163 L210 226" stroke="#ffb400" stroke-width="1.6" stroke-dasharray="4 3" fill="none"/><path d="M180 205 L196 226" stroke="#ffb400" stroke-width="1.6" stroke-dasharray="4 3" fill="none"/><rect x="40" y="226" width="340" height="40" rx="8" fill="var(--amber-s)" stroke="#ffb400"/><text x="52" y="251" font-size="12" fill="var(--ink)">锚点 s*：τ1、τ3、τ4 从这里各走了一步 → 步骤层小组有 3 个样本</text><text x="450" y="22" font-size="13" font-weight="800" fill="var(--ink)">即梦：同样的 Prompt，两次出图像素不同</text><text x="450" y="74" font-size="13" font-weight="700" fill="var(--ink2)">τ1</text><line x1="506" x2="754" y1="70" y2="70" stroke="var(--line)" stroke-width="2.5"/><circle cx="506" cy="70" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="568" cy="70" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="630" cy="70" r="7" fill="var(--blue-s)" stroke="#0a5cff" stroke-width="1.5"/><circle cx="692" cy="70" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="754" cy="70" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><text x="768" y="74" font-size="12" font-weight="700" fill="var(--green)">R = 1</text><text x="450" y="116" font-size="13" font-weight="700" fill="var(--ink2)">τ2</text><line x1="506" x2="692" y1="112" y2="112" stroke="var(--line)" stroke-width="2.5"/><circle cx="506" cy="112" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="568" cy="112" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="630" cy="112" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="692" cy="112" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><text x="706" y="116" font-size="12" font-weight="700" fill="var(--red)">R = 0</text><text x="450" y="158" font-size="13" font-weight="700" fill="var(--ink2)">τ3</text><line x1="506" x2="754" y1="154" y2="154" stroke="var(--line)" stroke-width="2.5"/><circle cx="506" cy="154" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="568" cy="154" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="630" cy="154" r="7" fill="var(--blue-s)" stroke="#0a5cff" stroke-width="1.5"/><circle cx="692" cy="154" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="754" cy="154" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><text x="768" y="158" font-size="12" font-weight="700" fill="var(--green)">R = 1</text><text x="450" y="200" font-size="13" font-weight="700" fill="var(--ink2)">τ4</text><line x1="506" x2="692" y1="196" y2="196" stroke="var(--line)" stroke-width="2.5"/><circle cx="506" cy="196" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="568" cy="196" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="630" cy="196" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><circle cx="692" cy="196" r="7" fill="var(--grey-s)" stroke="var(--mute)" stroke-width="1.5"/><text x="706" y="200" font-size="12" font-weight="700" fill="var(--red)">R = 0</text><text x="642" y="98" font-size="11.5" fill="var(--blue)">kf_001（像素 A）</text><text x="642" y="182" font-size="11.5" fill="var(--blue)">kf_001（像素 B）</text><text x="626" y="138" font-size="22" font-weight="800" fill="var(--red)" text-anchor="middle">≠</text><rect x="490" y="226" width="350" height="40" rx="8" fill="var(--red-s)" stroke="#e6261f"/><text x="502" y="251" font-size="12" fill="var(--ink)">状态互不相同 → 每个步骤小组只有 1 个样本 → 退化为 GRPO</text></svg></div>
+<figcaption><b>步骤层优势比较的是“同一状态下不同动作的后果”</b>：τ1 和 τ3 在 s* 之后成功，τ4 失败，于是 τ4 在 s* 处的那一步拿到负的 A<sup>step</sup>，τ1、τ3 拿到正的，而它们在 s* 之前的步骤不受影响。右图说明了它在即梦里为什么失效：轨迹在同一个逻辑位置上（都刚生成了 kf_001），但状态是两张不同的图，无法按“完全相同”聚组。</figcaption>
+</figure>
+<p>GiGPO 在 ALFWorld、WebShop 这类离散文本环境里效果很好，因为不同轨迹确实会经过“同一个网页”“同一个房间”。但在即梦里，两次调用 Seedream 哪怕 Prompt 完全一样，出图像素也不同——<strong>独立采样的轨迹之间几乎不会撞到相同状态</strong>，步骤层小组里永远只有 1 条样本，GiGPO 退化成普通 GRPO。怎么修，是第 6 部分的主题。</p>
+
+<h3 id="p2-turnppo">2.7 Turn-level PPO：把 PPO 的时间单位从 token 改成轮次</h3>
+<p>先排除一个误区：Turn-level PPO 不是把单轮 RLHF 的 token 级 PPO 直接拿来跑多轮对话，而是把 MDP 的决策步、Critic 的预测位置、GAE 的传播和比率裁剪全部改到“轮次”粒度。</p>
+<h4>为什么 token 级 PPO 在多轮画布里会失效</h4>
+<ol>
+<li><strong>两种状态转移混在一条序列里</strong>：生成 &lt;thought&gt; 时，每个 token 只是确定性地改变语义；发出 &lt;/tool_call&gt; 后，环境返回的是高度随机的新图或报错。让一个 Critic 逐 token 预测价值，它会在工具返回的边界剧烈跳变，最后退化成回归一个模糊的均值。</li>
+<li><strong>γ 和 λ 的时间尺度不对</strong>：即梦一条 5–15 轮的轨迹有 6,000–12,000 个 token。在 token 级 GAE 里，γ = 0.99 经过 1,000 个 token 后折扣因子是 0.99<sup>1000</sup> ≈ 4.3×10<sup>−5</sup>，早期规划轮几乎收不到终局信号。实践中只好把 γ、λ 锁死在 1.0，等于退化成高方差的蒙特卡洛回报，GAE 失去调节偏差-方差的作用。</li>
+<li><strong>token 级比率放大多轮漂移</strong>：几千个 token 逐个裁剪，个别低频词或视觉边界 token 的波动就能拉爆梯度范数。</li>
+</ol>
+<h4>轮级 MDP 的定义</h4>
+<ul>
+<li><strong>轮级状态 s<sub>k</sub></strong>：第 k 轮生成开始前，模型真实看到的全部多模态上下文（冻结前缀 + 历史轮次或其折叠摘要 + 已加载的 Skill 文档 + 最新工具返回和画布变化）。</li>
+<li><strong>轮级动作 a<sub>k</sub></strong>：第 k 轮 Assistant 生成的完整 token 序列，含 &lt;thought&gt;、动作和结束符。</li>
+<li><strong>轮级奖励 r<sub>k</sub></strong>：环境执行完这一轮后返回的反馈——前 K−1 轮是过程塑形和合规项，第 K 轮叠加终局成片分。</li>
+</ul>
+<h4>面试必考：Critic 从哪个 token 位置读出 V(s<sub>k</sub>)</h4>
+<figure class="fig">
+<div class="fig-h">V(s<sub>k</sub>) 取自第 k 轮 Assistant 开始前的最后一个输入 token</div>
+<div class="sx w640"><svg viewBox="0 0 780 200" role="img" aria-label="Critic 在每轮 assistant 角色前缀的最后一个 token 处读取隐藏状态，预测该轮状态价值">
+<defs><marker id="ah1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g style="color:var(--ink)">
+<rect x="10" y="70" width="150" height="40" rx="6" fill="var(--grey-s)"/><text x="85" y="95" text-anchor="middle" font-size="13" fill="var(--ink2)">工具返回 + 新图像</text>
+<rect x="165" y="70" width="140" height="40" rx="6" fill="var(--grey-s)"/><text x="230" y="95" text-anchor="middle" font-size="12" class="mono" fill="var(--ink2)">&lt;|im_start|&gt;assistant</text>
+<rect x="292" y="70" width="13" height="40" rx="2" fill="#e6261f"/>
+<rect x="310" y="70" width="190" height="40" rx="6" fill="#0a5cff"/><text x="405" y="95" text-anchor="middle" font-size="13" fill="#fff">动作 a<tspan font-size="10" dy="3">k</tspan><tspan dy="-3">：thought + 调用 + 结束符</tspan></text>
+<rect x="505" y="70" width="120" height="40" rx="6" fill="var(--grey-s)"/><text x="565" y="95" text-anchor="middle" font-size="13" fill="var(--ink2)">工具返回</text>
+<rect x="630" y="70" width="140" height="40" rx="6" fill="var(--grey-s)"/><text x="695" y="95" text-anchor="middle" font-size="12" class="mono" fill="var(--ink2)">&lt;|im_start|&gt;assistant</text>
+<rect x="757" y="70" width="13" height="40" rx="2" fill="#e6261f"/>
+<path d="M10 52 H305" stroke="var(--mute)" stroke-width="1.5" fill="none"/><path d="M10 46 V58 M305 46 V58" stroke="var(--mute)" stroke-width="1.5"/>
+<text x="157" y="40" text-anchor="middle" font-size="13" fill="var(--ink2)">因果注意力下，这个位置能看到的全部内容 = 状态 s<tspan font-size="10" dy="3">k</tspan></text>
+<line x1="298" y1="112" x2="298" y2="150" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah1)"/>
+<text x="298" y="172" text-anchor="middle" font-size="14" font-weight="700">V(s<tspan font-size="10" dy="3">k</tspan><tspan dy="-3">)</tspan></text>
+<text x="298" y="190" text-anchor="middle" font-size="12" fill="var(--ink2)">turn_start_idx[k] − 1</text>
+<line x1="763" y1="112" x2="763" y2="150" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah1)"/>
+<text x="740" y="172" text-anchor="middle" font-size="14" font-weight="700">V(s<tspan font-size="10" dy="3">k+1</tspan><tspan dy="-3">)</tspan></text>
+</g></svg></div>
+<figcaption>红色小格是角色前缀的最后一个 token（换行符）。在因果注意力下，它恰好聚合了状态 s<sub>k</sub> 的全部信息（刚看完最新生图和画布状态），又还没看到本轮动作 a<sub>k</sub> 的任何 token，严格符合 V(s<sub>k</sub>) 的定义。取错一个位置——往右一格就泄露了动作，往左一格就漏掉了角色前缀——是常见的 off-by-one bug。</figcaption>
+</figure>
+<p>一条 10 轮、8,000 token 的轨迹，Critic 只在 10 个锚点读出 10 个标量，其余 7,990 个位置（含所有图像 patch 和工具输出）都不参与 value loss。如果中途发生了视觉折叠，就沿用 1.2 的切样本方法：折叠前的段里取 V(s<sub>1</sub>)…V(s<sub>4</sub>)，折叠后的段里取 V(s<sub>5</sub>)…，保证 Critic 看到的上下文与推理时一致。</p>
+
+<h4>轮级 GAE，以及两种映射回 token 的方式</h4>
+<div class="fm">δ<sub>k</sub> = r<sub>k</sub> + γ·V<sub>φ</sub>(s<sub>k+1</sub>) − V<sub>φ</sub>(s<sub>k</sub>) &nbsp;&nbsp;&nbsp; A<sub>k</sub><sup>turn</sup> = δ<sub>k</sub> + γλ·A<sub>k+1</sub><sup>turn</sup><span class="c">K = 5–15 轮时，γ = 0.95、λ = 0.90 就很合理：10 轮后折扣因子仍有 0.95<sup>10</sup> ≈ 0.60。γ 和 λ 重新变成可以调的旋钮。</span></div>
+<ol>
+<li><strong>Turn-PPO（轮级比率）</strong>：第 k 轮内所有有效 token 共享 A<sub>k</sub><sup>turn</sup>，比率也聚合成轮级几何平均 ρ<sub>k</sub>(θ) = exp((1/|a<sub>k</sub>|)Σ<sub>t</sub> log π<sub>θ</sub>/π<sub>old</sub>)，每轮只裁剪一次。它同时拿到了 PPO 的低方差信用分配和 GSPO 式的抗漂移能力。</li>
+<li><strong>Bi-Level GAE（VAGEN 的做法）</strong>：先在轮间算出 A<sub>k</sub><sup>turn</sup>，再把它作为该轮末尾的信号，在轮内 token 级用 γ<sub>token</sub> = 1.0、λ<sub>token</sub> ∈ [0.95, 1.0] 结合逐 token KL 惩罚再传播一遍。适合单轮 &lt;thought&gt; 特别长（上千 token 的分镜推理）、需要区分同一轮里哪句思考更有价值的场景。</li>
+</ol>
+
+<h4>多模态 Critic 怎么训稳</h4>
+<ol>
+<li><strong>用 Reward Model 初始化 Critic，而不是 SFT Actor</strong>：SFT 模型擅长生成工具调用，不擅长看图判断画质；已训好的多模态 Reward Model 天然有审片和美学表征，接一个随机初始化的线性 value head 即可，收敛快得多。</li>
+<li><strong>Value Pretraining</strong>（字节 VAPO 的做法）：前 30–50 步冻结 Actor，只用当前策略采的轨迹训 Critic（配合 Huber loss 或 value clipping），等 explained variance 升到 0.5 以上再联合更新。</li>
+<li><strong>Decoupled GAE</strong>（同样来自 VAPO）：Critic 的回归目标用 λ<sub>critic</sub> = 1.0（无偏的真实回报，防止 Critic 自我引导漂移）；Actor 的 advantage 用 λ<sub>actor</sub> = 0.90–0.95（降方差、更细的归因）。VAPO 还让 λ<sub>actor</sub> 随序列长度自适应。</li>
+<li><strong>学习率与 batch 构造</strong>：Critic 学习率通常设为 Actor 的 5–10 倍（例如 1×10<sup>−6</sup> 对 1×10<sup>−5</sup>），否则追不上策略漂移 <span class="tag u"></span>；有 Critic 当基线后，同样的 rollout 预算下“128 道题每题采 2 条”通常好过“32 道题每题采 8 条”——重题目多样性，轻组内重复。</li>
+</ol>
+
+<h4>一个 5 轮的数值例子</h4>
+<figure class="fig" id="fig-gae">
+<div class="fig-h">Turn-level GAE 把“救场”的功劳精确记在审片修手的那一轮</div>
+<p class="fig-s">任务：锁角色 → 生关键帧 → 审片修手 → 图生视频 → 合成交付。第 2 轮下游随机画出 6 根手指，第 3 轮局部修好，终局 R<sub>final</sub> = 0.90。轮级奖励 r<sub>k</sub> = γΦ(s<sub>k+1</sub>) − Φ(s<sub>k</sub>) − c<sub>k</sub>（+ 终局分），Φ 是画布进度势能（5.6 详述），终局吸收态 Φ = 0。Critic 预测值为示意。</p>
+<div class="grid2"><div class="rg"><label for="gG">γ（轮级折扣）</label><b id="gGv"></b><input type="range" id="gG" min="0.80" max="1" step="0.01" value="0.95"></div><div class="rg"><label for="gL">λ（轮级 GAE）</label><b id="gLv"></b><input type="range" id="gL" min="0.5" max="1" step="0.01" value="0.90"></div></div>
+<div class="tw"><table class="stack" id="gaeTab"><thead><tr><th>轮</th><th>动作与画布变化</th><th class="n">Φ(s<sub>k+1</sub>)</th><th class="n">r<sub>k</sub></th><th class="n">V(s<sub>k</sub>)</th><th class="n">δ<sub>k</sub></th><th class="n">A<sub>k</sub></th><th style="width:14%">A<sub>k</sub> 方向</th></tr></thead><tbody></tbody></table></div>
+<div class="out" id="gaeOut"></div>
+<figcaption>把 λ 调低，第 2 轮的 advantage 会转负：它只看到自己当步“出了坏图”（δ<sub>2</sub> &lt; 0），而看不到第 3 轮救回来的结果。这正是 λ 的含义——它决定了后续的好坏能往前传多远。原复习笔记的同名表格把终局势能记成 0.90、且 δ<sub>4</sub> 有算术错误，这里由脚本按公式重算。</figcaption>
+</figure>
+
+<blockquote class="take why"><p>PPO、GRPO、DAPO、GSPO、GiGPO、Turn-PPO 的差别，归根到底只有两处：advantage 的基线从哪来，重要性比率在什么粒度上裁剪。</p><cite>基线：PPO 来自 Critic，GRPO 来自同组均值，GiGPO 来自同一中间状态的小组均值，树状分叉（6.2）来自同一快照的子分支均值。粒度：PPO/GRPO 在 token 上裁剪，GSPO 在序列上，Turn-PPO 在轮次上。记住这两根轴，新算法出来时只需要问“它动了哪根轴”。</cite></blockquote>
+<blockquote class="take"><p>GRPO 族的每一次改进，都是在给“去掉 Critic”这个决定打补丁。</p><cite>去掉 Critic 省下的是显存和训练不稳定，付出的是更粗的信用分配和对组内统计量的依赖。Dr.GRPO 和 DAPO 修组内统计带来的偏置，GSPO 修比率的数值脆弱，GiGPO 和树状分叉修信用分配的粒度。这不是说 GRPO 族不好——第 8 部分会说明，在即梦当前阶段它就是更好的选择——而是说选它的时候要清楚自己欠了哪些债。</cite></blockquote>
+
+<h3 id="p2-data">2.8 RL 阶段的“数据”不是轨迹，是题库</h3>
+<p>SFT 的数据是标准轨迹；RL 的数据是<strong>高区分度 prompt 池 + 初始画布 + 预生成的评分细则 + 沙盒执行器</strong>。模型自己产生轨迹，我们只决定“出什么题”。</p>
+<ul>
+<li><strong>配比</strong>：通用 Agentic RL 数据约 20%–30%（可确定性验证的多轮 function call、复杂约束遵循、代码与搜索规划，用来稳住基础推理和工具协议）；即梦多模态创作数据约 70%–80%，覆盖四个业务桶并中英文配平。</li>
+<li><strong>用 SFT checkpoint 对每道题采 8 次摸底</strong>，记成功比例 p̂（8 次里有几次终局分过阈值）。注意它不是 Pass@8：Pass@8 只问“8 次里有没有一次成功”。p̂ = 1 的题太简单，组内全满分、方差为 0，剔除（仅保留极少量防遗忘）；p̂ = 0（也就是 Pass@8 = 0）的题超出当前能力，同样没有梯度，先挂起，留给下一轮 SFT 或课程后期；<strong>0.125 ≤ p̂ ≤ 0.75</strong>（8 次里成功 1–6 次）的题有成有败，组内信噪比最高，是 RL 主力训练集。训练中再配合 DAPO 的 Dynamic Sampling 淘汰已经学会的题。</li>
+<li><strong>环境太慢太贵</strong>：调一次旗舰版 Seedance 生成 10 秒视频可能要 30–60 秒；G = 8、每条轨迹 3 次生图 + 2 次生视频，一个训练 step 光等工具就能卡住集群。两种办法：<strong>Sim-to-Real 课程</strong>——前期接蒸馏加速版生图/生视频服务（4–8 步 Turbo 模型、低分辨率预览，单次 1–3 秒），快速练规划、路由和 Prompt 改写，最后约 20% 的步数切回线上旗舰模型对齐；<strong>确定性缓存与资产复用</strong>——对相同的 (模型, Prompt, Seed) 或相同前缀状态做分布式缓存，配合树状分叉共享前序生图资产。这两点在第 3、9 部分会展开。</li>
+</ul>
+<figure class="fig" id="fig-zone">
+<div class="fig-h">题库摸底：每道题采 8 次，按成功次数分桶</div>
+<p class="fig-s">柱高是题数（示意分布）；黄线是单题组内奖励的方差 p(1 − p)，按最大值归一化。</p>
+<div class="sx w560"><svg id="zoneSvg" viewBox="0 0 760 270" role="img" aria-label="按 8 次采样成功次数分桶的题目分布"></svg></div>
+<figcaption><b>可学区间就是组内方差大的区间</b>：对 0/1 奖励，一道成功率为 p 的题，组内奖励方差是 p(1 − p)，在 p = 0.5 处最大，在 p = 0 和 p = 1 处为 0。方差为 0 的组，组内优势全是 0，不产生梯度。两端的题都在占 rollout 预算，却不贡献学习信号。</figcaption>
+</figure>
+</section>

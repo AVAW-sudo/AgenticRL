@@ -1,106 +1,49 @@
 <main class="home">
-  <section class="home-hero">
-    <div>
-      <p class="home-eyebrow">Agentic RL · 研究读本 · 2026.11</p>
-      <h1>从一次任务，<br>到一次<em>参数更新</em></h1>
-      <p class="lead">这里整理了我们对 agentic RL 的调研：agent 怎样执行一次任务，环境怎样给出可信的反馈，训练系统怎样把这次经历变成一次更新。九章交互导读讲机制，五篇 RL Infra 精读对着 slime 源码拆工程细节，十一篇原文保留证据和出处。</p>
-      <div class="hero-cta"><a class="pill solid" href="map.html">先看路线图 →</a><a class="pill" href="reader.html#chapter-start">从第一章读起</a></div>
+  <section class="h-hero">
+    <p class="h-kicker">Agentic RL 读本 · 课程版 · 2026 年 12 月</p>
+    <h1>从一次任务，到一次参数更新</h1>
+    <p class="lead">一个模型会看网页、会调工具、会改代码，并不等于它在做强化学习。<strong>Agentic RL</strong> 关心的是另一件事：让模型去做任务，把这次经历记下来、打一个分，再用这个分数改变它以后的选择。这本读本从策略梯度讲起，一章回答一个问题，最后把所有零件装进两个真实场景：做创作的即梦，和操作电脑的 CUA。</p>
+    <div class="cta"><a class="pill solid" href="@@FIRST@@">从第 1 章读起 →</a><a class="pill" href="#course">先看课程地图</a></div>
+  </section>
+
+  <section class="h-map" id="course" aria-labelledby="course-title">
+    <h2 id="course-title">课程地图：@@COUNT@@ 站，从策略梯度一路走到真实产品</h2>
+    <p class="sub">前八章各讲一个零件，每一章都假设你只读过它前面的章节。两个场景章把零件装起来，看它们在真实约束下怎样互相牵制；最后一章讲怎样读一项新工作：它改了哪一步，分数的提高说明了什么。点任意一站直接进入。</p>
+    <figure class="metro" aria-label="课程线路图"><div class="mbox" id="cmetro"></div><div class="legend">@@LEGEND@@</div></figure>
+    <ol class="h-parts">@@PARTS@@</ol>
+  </section>
+
+  <section class="h-sec" aria-labelledby="how-title">
+    <h2 id="how-title">每一章怎么读</h2>
+    <p class="sub">正文是连贯的论证，下面五种标注帮你在长文里先抓住重点。颜色只有这几种含义。</p>
+    <div class="h-keys">
+      <div class="h-key"><div class="def"><span class="t">Advantage<small>优势</small></span>这个动作比“平均水平”好多少。术语第一次出现时放在定义块里，先给标准名字，再讲它指什么。</div></div>
+      <div class="h-key"><figure class="fig lab"><div class="fig-h">拖一下，看数怎么变</div><p class="fig-s">带“动手”标记的图可以操作：拖滑块、点按钮，旁边会算出结果并解释为什么。</p></figure></div>
+      <div class="h-key"><blockquote class="take"><p>一句话的判断。</p><cite>暴论放在论证之后，并写出依据和适用边界；它是作者的观点，不是论文原话。</cite></blockquote></div>
+      <div class="h-key"><blockquote class="take why"><p>换一个角度看同一件事。</p><cite>本质分析把新名字放回经典问题，也说清这个类比在哪里失效。</cite></blockquote></div>
+      <div class="h-key"><div class="note"><b>注意</b>容易混淆的地方、示意数字和证据边界，用黄色提醒。<span class="tag c"></span> 标的是本站为讨论方便起的名字。</div></div>
     </div>
-    <figure class="tape" aria-labelledby="tape-caption">
-      <div class="tape-head"><span>ROLLOUT · 记录 042 · 名称改成 report.txt</span><span class="tape-status" id="tape-status"><i></i><span>执行中</span></span></div>
-      <div class="tape-scroll">
-        <table>
-          <thead><tr><th>步</th><th>来源</th><th>内容</th><th>mask</th><th>log q</th></tr></thead>
-          <tbody>
-            <tr class="row"><td>o₀</td><td class="src-env">env</td><td class="txt">截图：名称 draft.txt · 责任人 Lin</td><td class="m0">0</td><td class="dim">—</td></tr>
-            <tr class="row"><td>a₁</td><td class="src-policy">policy</td><td class="txt">edit(名称, "report.txt")</td><td class="m1">1</td><td>−0.38</td></tr>
-            <tr class="row"><td>o₁</td><td class="src-env">env</td><td class="txt">输入框显示 report.txt</td><td class="m0">0</td><td class="dim">—</td></tr>
-            <tr class="row"><td>a₂</td><td class="src-policy">policy</td><td class="txt">click(保存)</td><td class="m1">1</td><td>−0.12</td></tr>
-            <tr class="row"><td>o₂</td><td class="src-env">env</td><td class="txt">页面提示“已保存”</td><td class="m0">0</td><td class="dim">—</td></tr>
-            <tr class="row"><td>a₃</td><td class="src-policy">policy</td><td class="txt">done()</td><td class="m1">1</td><td>−0.05</td></tr>
-            <tr class="row reward"><td>R</td><td class="src-verifier">verifier</td><td class="txt">后台名称 = report.txt，责任人未变 → reward 1.0</td><td class="dim">—</td><td class="dim">—</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <figcaption id="tape-caption"><b>示意轨迹</b>，沿用导读第一章的改名例子，概率是虚构的。policy 生成的 token 进入损失（mask 1），并记下生成时的 log q；环境返回只进上下文（mask 0）。走完这条轨迹，策略仍是 π₀；learner 用轨迹和 reward 更新之后才变成 π₁。<a class="tape-more" href="rollout.html">这条轨迹怎样变成一次更新：九步图解 →</a></figcaption>
-    </figure>
   </section>
 
-  <section class="home-section" aria-labelledby="steps-title">
-    <h2 id="steps-title">怎么读</h2>
-    <p class="sub">四个入口按从粗到细排列。第一次来，从路线图挑一个知识点，跟着它的链接读下去。</p>
-    <ol class="steps">
-      <li class="step">
-        <span class="step-tag">Step 1 · 全景</span>
-        <h3><a href="map.html">路线图</a></h3>
-        <p>8 个阶段、48 个知识点。每一项写清是什么、为什么重要、先学哪几个、去哪里读。</p>
-        <ol>
-          <li><a href="map.html#rl-goal"><span>1</span>强化学习基础</a></li>
-          <li><a href="map.html#grpo"><span>2</span>LLM 上的 RL</a></li>
-          <li><a href="map.html#policy-harness"><span>3</span>从生成到 agent</a></li>
-          <li><a href="map.html#env-four"><span>4</span>环境</a></li>
-          <li><a href="map.html#planes"><span>5</span>训练系统</a></li>
-          <li><a href="map.html#staleness"><span>6</span>异步与训推一致</a></li>
-          <li><a href="map.html#credit"><span>7</span>奖励与信用</a></li>
-          <li><a href="map.html#directions"><span>8</span>研究判断</a></li>
-        </ol>
-      </li>
-      <li class="step">
-        <span class="step-tag">Step 2 · 导读</span>
-        <h3><a href="reader.html#chapter-start">交互导读</a></h3>
-        <p>九章，从一次任务讲到研究方向。每章有可以动手的演示，教学设定和论文结果分开标注。</p>
-        <ol>
-          <li><a href="reader.html#chapter-start"><span>01</span>执行与学习</a></li>
-          <li><a href="reader.html#chapter-environments"><span>02</span>环境设计与扩展</a></li>
-          <li><a href="reader.html#chapter-env-infra"><span>03</span>环境基础设施</a></li>
-          <li><a href="reader.html#chapter-systems"><span>04</span>异步与 Staleness</a></li>
-          <li><a href="reader.html#chapter-vision"><span>05</span>观察、动作与评分</a></li>
-          <li><a href="reader.html#chapter-frameworks"><span>06</span>训练框架与代码</a></li>
-          <li><a href="reader.html#chapter-trends"><span>07</span>近期工作与趋势</a></li>
-          <li><a href="reader.html#chapter-directions"><span>08</span>Credit 候选与首实验</a></li>
-          <li><a href="reader.html#chapter-essence"><span>09</span>本质与未来</a></li>
-        </ol>
-      </li>
-      <li class="step">
-        <span class="step-tag">Step 3 · 精读</span>
-        <h3><a href="llm-rl-slime.html">RL Infra 精读</a></h3>
-        <p>五篇连读，结合 slime 源码，从算法推导一路讲到环境平台和一个具体系统的设计。</p>
-        <ol>
-          <li><a href="llm-rl-slime.html"><span>1</span>LLM 强化学习与训推一致性</a></li>
-          <li><a href="rl-infra-slime.html"><span>2</span>RL Infra 结构与流水线</a></li>
-          <li><a href="agentic-rl-slime.html"><span>3</span>Agentic RL 算法与 Infra 基础</a></li>
-          <li><a href="env-sandbox-slime.html"><span>4</span>Agentic RL 环境与沙箱</a></li>
-          <li><a href="nano-videogym.html"><span>5</span>nano-videogym 设计</a></li>
-          <li><a href="infra-roadmap.html"><span>+</span>配套：基础设施技术路线与九个未决问题</a></li>
-        </ol>
-      </li>
-      <li class="step">
-        <span class="step-tag">Step 4 · 查证</span>
-        <h3><a href="reader.html#library">调研原文</a></h3>
-        <p>十一篇完整调研，保留论证、表格、版本记录和来源，每篇保留自己的日期。</p>
-        <ol>
-          <li><a href="reader.html#doc-environments"><span>01</span>环境设计与扩展</a></li>
-          <li><a href="reader.html#doc-env-infra"><span>02</span>环境基础设施</a></li>
-          <li><a href="reader.html#doc-env-evidence"><span>03</span>环境文献与代码索引</a></li>
-          <li><a href="reader.html#doc-landscape"><span>04</span>八个核心问题</a></li>
-          <li><a href="reader.html#doc-frameworks"><span>05</span>训练框架对比</a></li>
-          <li><a href="reader.html#doc-trends"><span>06</span>近期工作与趋势</a></li>
-        </ol>
-        <a class="more" href="reader.html#library">全部 11 篇 →</a>
-      </li>
-    </ol>
+  <section class="h-sec" aria-labelledby="ways-title">
+    <h2 id="ways-title">三种读法</h2>
+    <div class="h-ways">
+      <a class="h-way" href="@@FIRST@@"><b>从头读课程</b><span>第一次接触 agentic RL，或者想把零散的名词串起来。按顺序读，每章开头写着先修哪几章、读完应该能回答什么。</span><i>第 1 章：强化学习从零 →</i></a>
+      <a class="h-way" href="@@SCENE@@"><b>直接看场景</b><span>已经熟悉 PPO、GRPO，想知道放进具体产品时怎样选型、哪里会出问题。两个场景都配有完整的推演和面试问答。</span><i>即梦与 CUA →</i></a>
+      <a class="h-way" href="map.html"><b>按问题查</b><span>路线图把内容拆成 8 个阶段、48 个知识点，每一项写清是什么、为什么重要、先学什么；RL Infra 精读和调研原文保留源码细节与出处。</span><i>路线图 →</i></a>
+    </div>
   </section>
 
-  <section class="home-section" aria-labelledby="updates-title">
+  <section class="h-sec" aria-labelledby="updates-title">
     <h2 id="updates-title">最近更新</h2>
     <p class="sub">每篇调研保留写作时的日期；新的判断写进新文，不改写旧文的记录。</p>
     <ol class="updates">
-      <li><time datetime="2026-11-19">2026-11-19</time><p>新增<a href="rollout.html">图解</a>：沿着首页这条示意轨迹，九步算到 GRPO 损失，经过 loss mask、组内 advantage、训推差异和 PPO clip，每一格都能点开看算式。</p></li>
+      <li><time datetime="2026-12-08">2026-12-08</time><p>改成课程结构：从零讲起的九章正文，每章有动手小实验、暴论和自测；新增<a href="scene-dreamina.html">即梦</a>和 <a href="scene-cua.html">CUA</a> 两个场景章。早期的九章导读和调研原文移到“资料”。</p></li>
+      <li><time datetime="2026-11-19">2026-11-19</time><p>新增<a href="rollout.html">九步图解</a>：沿着一条示意轨迹算到 GRPO 损失，经过 loss mask、组内 advantage、训推差异和 PPO clip，每一格都能点开看算式。</p></li>
       <li><time datetime="2026-11-18">2026-11-18</time><p>全站换成统一的阅读样式，新增首页、<a href="map.html">路线图</a>和深色模式。</p></li>
       <li><time datetime="2026-11-12">2026-11-12</time><p><a href="llm-rl-slime.html">RL Infra 精读</a>五篇：训推一致、流水线、agentic 差分、环境与沙箱、nano-videogym 设计；另有一篇<a href="infra-roadmap.html">基础设施技术路线</a>的阅读整理，附九个未决问题。</p></li>
       <li><time datetime="2026-11-05">2026-11-05</time><p>环境专题三篇，接入导读第 <a href="reader.html#chapter-environments">02</a>、<a href="reader.html#chapter-env-infra">03</a> 章。</p></li>
-      <li><time datetime="2026-10-31">2026-10-31</time><p>导读重写：用术语作阅读入口，新增 <a href="reader.html#sys-staleness-title">staleness</a> 与 <a href="reader.html#vis-credit-title">advantage</a> 的交互演示。</p></li>
-      <li><time datetime="2026-10-30">2026-10-30</time><p>交互读本首版：七章导读与八篇调研原文。</p></li>
+      <li><time datetime="2026-10-30">2026-10-30</time><p>交互读本首版：七章导读与八篇调研原文；次日重写导读，新增 staleness 与 advantage 的交互演示。</p></li>
     </ol>
   </section>
 </main>

@@ -1,0 +1,188 @@
+
+<!-- ============================ 9 Co-design ============================ -->
+<section class="part" id="p9" style="--lc:#ffb400">
+<h2><span class="dot"></span>9. 协同设计：算法、环境、Infra 互相填坑</h2>
+<p class="lede">前面按模块讲，容易给人一种错觉：算法、环境（Env，即 Harness 与 Gym）、Infra 各干各的。实际在 50 轮视频创作 Agent 里，它们是一个耦合系统：Infra 为了救吞吐引入的机制，会给算法制造数学问题；算法遇到的冷启动和稀疏奖励，只改 loss 解不开，要靠环境的课程和快照；环境做的折叠和血缘记账，又反过来决定了 Infra 的缓存策略和算法的梯度怎么算。这一部分把这些耦合整理成五个闭环。</p>
+
+<h3 id="p9-map">9.1 五个闭环一览</h3>
+<figure class="fig" id="fig-loops">
+<div class="fig-h">五个闭环落在三条边上：每一方制造的问题，由另一方接住</div>
+<p class="fig-s">编号与下表一致。①②③ 各连接两方，④ 需要三方同时配合，⑤ 是把线上数据接回整个系统的外环。</p>
+<div class="sx w720"><svg viewBox="0 0 860 312" role="img" aria-label="算法、环境、Infra 五个闭环示意"><rect x="6" y="6" width="848" height="300" rx="14" fill="none" stroke="#00a05a" stroke-width="1.8" stroke-dasharray="6 5"/><text x="22" y="30" font-size="12.5" font-weight="700" fill="var(--green)">⑤ 外环 · 线上飞轮：难例回流、旧规则撤掉</text><path d="M430 70 L660 236 L200 236 Z" fill="none" stroke="var(--line)" stroke-width="3"/><circle cx="430" cy="70" r="52" fill="var(--paper)" stroke="#0a5cff" stroke-width="4"/><text x="430" y="68" font-size="15" font-weight="800" fill="var(--ink)" text-anchor="middle">Infra</text><text x="430" y="87" font-size="11.5" fill="var(--ink2)" text-anchor="middle">吞吐与缓存</text><circle cx="200" cy="236" r="52" fill="var(--paper)" stroke="#e6261f" stroke-width="4"/><text x="200" y="234" font-size="15" font-weight="800" fill="var(--ink)" text-anchor="middle">Env</text><text x="200" y="253" font-size="11.5" fill="var(--ink2)" text-anchor="middle">Harness 与 Gym</text><circle cx="660" cy="236" r="52" fill="var(--paper)" stroke="#ffb400" stroke-width="4"/><text x="660" y="234" font-size="15" font-weight="800" fill="var(--ink)" text-anchor="middle">Algorithm</text><text x="660" y="253" font-size="11.5" fill="var(--ink2)" text-anchor="middle">目标函数与优势</text><circle cx="560" cy="150" r="12" fill="var(--ink)"/><text x="560" y="154.5" font-size="12.5" font-weight="800" fill="var(--bg)" text-anchor="middle">1</text><text x="580" y="146" font-size="12" fill="var(--ink2)">长程异步与漂移：Infra 续跑带来陈旧度，</text><text x="580" y="164" font-size="12" fill="var(--ink2)">算法用 GSPO、IcePop 接住</text><circle cx="300" cy="150" r="12" fill="var(--ink)"/><text x="300" y="154.5" font-size="12.5" font-weight="800" fill="var(--bg)" text-anchor="middle">3</text><text x="282" y="146" font-size="12" fill="var(--ink2)" text-anchor="end">视觉爆炸：环境做高水位折叠，</text><text x="282" y="164" font-size="12" fill="var(--ink2)" text-anchor="end">Infra 用前缀缓存与粘性路由接住</text><circle cx="430" cy="258" r="12" fill="var(--ink)"/><text x="430" y="262.5" font-size="12.5" font-weight="800" fill="var(--bg)" text-anchor="middle">2</text><text x="430" y="292" font-size="12" fill="var(--ink2)" text-anchor="middle">冷启动零分墙：算法的组内统计反馈给环境调课程难度</text><circle cx="430" cy="176" r="12" fill="var(--ink)"/><text x="430" y="180.5" font-size="12.5" font-weight="800" fill="var(--bg)" text-anchor="middle">4</text><text x="430" y="204" font-size="12" fill="var(--ink2)" text-anchor="middle">异步裁判与精确归因：</text><text x="430" y="221" font-size="12" fill="var(--ink2)" text-anchor="middle">三方共同承担</text></svg></div>
+</figure>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:14%">闭环</th><th style="width:18%">问题</th><th>Infra 怎么做（及副作用）</th><th>Env 怎么配合</th><th>Algorithm 怎么接</th></tr></thead>
+<tbody>
+<tr><td><strong>1. 长程异步与漂移</strong></td><td>50 轮耗时方差极大（15 秒到 5 分钟），同步训练大部分 GPU 空转</td><td>训推分离 + Partial Rollout + 6/8 动态组截断。副作用：策略陈旧度、多版本拼接、FP8/MoE 漂移</td><td>双轨日志给每步盖 policy_version 与 infer_logprobs 邮戳；画布状态可序列化，支持断点续跑</td><td>GSPO + decoupled objective + IcePop + Clip-Higher</td></tr>
+<tr><td><strong>2. 冷启动零分墙</strong></td><td>50 轮从零开跑 Pass@8 接近 0，组内零方差、没有梯度；真实渲染太贵</td><td>弹性渲染代理（Render Proxy <span class="tag c"></span>，在快/慢渲染池之间切流）+ 语义缓存 + 资产异步回收</td><td>四维课程：轮数递进、逆向快照起点、主动故障注入、仿真到真实</td><td>DAPO Dynamic Sampling 的组内统计实时反馈给环境调难度</td></tr>
+<tr><td><strong>3. 视觉爆炸与渲染账单</strong></td><td>累计 60K+ 视觉 token；每题从头采 8 条视频烧穿渲染预算</td><td>RadixAttention + 粘性路由：同组、同父分支绑到同一节点共享视觉 KV</td><td>高水位折叠保住前缀缓存；Skill 尾部追加；snapshot() 支持分叉</td><td>分段策略梯度；快照分叉复用前序资产</td></tr>
+<tr><td><strong>4. 异步裁判与精确归因</strong></td><td>跨模态连坐；每轮同步调大 VLM 裁判拖死流水线</td><td>独立的异步流式裁判池：L1 用 CPU 毫秒级短路，传感器与大裁判在轨迹落盘后批量算</td><td>强类型 asset_id 构建血缘 DAG + 静态域标签；槽位化 Φ 与增量缓存</td><td>血缘反向 BFS 信用分配 + 组内 Pairwise + PBRS</td></tr>
+<tr><td><strong>5. 线上飞轮与规则内化</strong></td><td>离线环境永远落后于真实用户审美；早期硬规则后期变成天花板</td><td>Shadow Replay 管线 <span class="tag c"></span>：把线上难例自动回流成训练关卡，定期重训 Reward Model</td><td>RL-Ready Twin；采集用户删改、重绘等隐式信号；随模型变强逐步撤掉旧 Hook</td><td>定期校准统一裁判，防 reward over-optimization；放开旧约束后继续 RL</td></tr>
+</tbody></table></div>
+
+<h3 id="p9-l1">9.2 闭环 1：Infra 挖坑，算法和环境一起填</h3>
+<ol>
+<li><strong>问题</strong>：同一个 batch 里，有的轨迹第 15 轮就做完了（20 秒），有的触发两次风控自愈加多镜返工跑满 48 轮（5 分钟）。同步 RL 里整个集群等最慢那一条，长尾气泡吃掉大部分算力（3.1）。</li>
+<li><strong>Infra 先动手</strong>：训推分离、Partial Rollout、动态组截断。吞吐救回来了，但引入两个副作用：轨迹落盘时权重已经更新了 1–3 步，一条 50 轮轨迹的前半段和后半段来自不同版本；推理侧 FP8、训练侧 BF16，MoE 的路由稍有不同，单 token 的概率比就会剧烈抖动（3.3）。</li>
+<li><strong>算法填坑</strong>：放弃对个别 token 极其敏感的 token 级比率，换成 GSPO 的序列级几何平均；用 AReaL 的 decoupled objective 容忍 η = 2–3 的陈旧度；用 IcePop 屏蔽比率严重越界的 token；同时不上在异步下容易滞后发散的多模态 Critic。</li>
+<li><strong>环境托底</strong>：如果环境只是内存里的一个黑盒脚本，Infra 一喊 abort，画布中间态就丢了，根本没法续跑。所以环境必须是<strong>可序列化的画布状态机</strong>（资产注册表、进度、Hook 计数器随时可写入 buffer），并且在双轨日志的轨道 B 里给每一轮盖上 policy_version 和 infer_logprobs 的邮戳，算法侧的 decoupled objective 和 IcePop 才有正确的输入。</li>
+</ol>
+
+<h3 id="p9-l2">9.3 闭环 2：冷启动靠课程，不靠新 loss</h3>
+<p>把完整的 50 轮商业片任务直接扔进 RL，即使 SFT 训得不错，模型全程不犯致命错误的概率也可能只有百分之几。对 GRPO 族来说，一组 8 条全拿 0 分，组内方差为 0，梯度直接消失。调 RL 超参救不了这个问题，需要环境侧设计课程（curriculum learning），并和算法、Infra 联动。课程有四个维度：</p>
+<ol>
+<li><strong>轮数与复杂度递进</strong>：Phase 1（3–8 轮）单图编辑、文字排版、单镜生图加审片修手；Phase 2（10–20 轮）单主线 2–3 镜图生视频加配乐合成，练 load_skill 路由、折叠后不丢约束、跨帧一致；Phase 3（30–50 轮）完整多幕商业片、并发子会话、时间轴卡点剪辑。</li>
+<li><strong>逆向课程（reverse curriculum）</strong>：借鉴 Go-Explore 和逆向课程的思路，利用 CanvasGym 的 snapshot()。训练早期不让模型从第 1 轮摸黑跑 50 轮，而是直接加载专家轨迹在第 35 轮的高质量画布快照（5 段视频和配乐都已就位）作为开局，只练最后 15 轮（剪辑、字幕排雷、交付），模型第一天就能频繁拿到高分反馈。后 15 轮成功率稳定后，把起点前移到第 23 轮（分镜已定稿，练视频生成与返工），最后才撤掉预置快照，从第 1 轮跑全程。</li>
+<li><strong>主动故障注入</strong>：正常环境下扩散模型大多数时候出图没大毛病，Agent 跑几百步也遇不到几次多指或风控，审片自愈练不出来。环境按可控比例（如 30%）主动“使坏”：把一次正常的生图返回替换成预先构造的多指、乱码、换脸坏图；注入一次 SAFETY_BLOCKED；或者在第 25 轮模拟用户插话“把女主衣服换成红色”。这和 1.3 SFT 阶段的 fault injection 是同一思路，RL 阶段用来高密度练习排雷和抗打断。</li>
+<li><strong>仿真到真实（sim-to-real）</strong>：前 70%–75% 的步数，Render Proxy 把工具请求路由到快速渲染池（1–3 秒）并配合语义缓存，低成本打磨规划、路由和避坑；之后切回线上旗舰模型，对齐真实的瑕疵分布和审美上限（即 7.6 的两阶段）。</li>
+</ol>
+<figure class="fig">
+<div class="fig-h">逆向课程：起点从终点附近开始，逐步往前挪</div>
+<div class="sx w640"><svg viewBox="0 0 760 210" role="img" aria-label="三个训练阶段的起点分别是第 35 轮、第 23 轮和第 1 轮，终点都是第 50 轮">
+<defs><marker id="ah9" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g font-size="12.5" style="color:var(--ink)">
+<g fill="var(--mute)" text-anchor="middle"><text x="60" y="22">T1</text><text x="310" y="22">T23</text><text x="440" y="22">T35</text><text x="600" y="22">T50</text></g>
+<line x1="60" y1="30" x2="600" y2="30" stroke="var(--line)"/>
+<text x="16" y="66" fill="var(--ink2)">早期</text><rect x="60" y="52" width="380" height="22" rx="4" fill="var(--grey-s)"/><text x="250" y="68" text-anchor="middle" fill="var(--ink2)" font-size="12">加载专家快照 ckpt_M3（不训练）</text><rect x="440" y="52" width="160" height="22" rx="4" fill="#0a5cff"/><text x="520" y="68" text-anchor="middle" fill="#fff">练最后 15 轮</text>
+<text x="16" y="114" fill="var(--ink2)">中期</text><rect x="60" y="100" width="250" height="22" rx="4" fill="var(--grey-s)"/><text x="185" y="116" text-anchor="middle" fill="var(--ink2)" font-size="12">加载 ckpt_M2</text><rect x="310" y="100" width="290" height="22" rx="4" fill="#0a5cff"/><text x="455" y="116" text-anchor="middle" fill="#fff">练第 23–50 轮</text>
+<text x="16" y="162" fill="var(--ink2)">后期</text><rect x="60" y="148" width="540" height="22" rx="4" fill="#0a5cff"/><text x="330" y="164" text-anchor="middle" fill="#fff">从第 1 轮跑全程</text>
+<path d="M440 84 L320 96" stroke="#ffb400" stroke-width="2" marker-end="url(#ah9)"/><path d="M310 132 L70 144" stroke="#ffb400" stroke-width="2" marker-end="url(#ah9)"/>
+<text x="620" y="68" fill="var(--ink2)" font-size="12">成功率稳定后</text><text x="620" y="84" fill="var(--ink2)" font-size="12">起点前移</text>
+<text x="60" y="198" fill="var(--mute)" font-size="12">切换时机由下面的 auto-curriculum 根据组内通过率决定，而不是写死在第几步。</text>
+</g></svg></div>
+</figure>
+<p><strong>Auto-curriculum：让算法的统计信号驱动环境。</strong>课程切换不能靠人写死“第 500 步进入 Phase 2”。算法侧本来就在跑 DAPO Dynamic Sampling，会统计每道题的组内成功比例 p̂（同 2.8）或奖励标准差 σ<sub>G</sub>。把这个信号回传给环境的任务调度器（题目与起点快照的采样器）：某类题 p̂ &gt; 0.85，说明太简单，降低采样权重或升阶到更长轮数、更靠前的起点；p̂ &lt; 0.10，说明太难，退阶到更靠后的里程碑快照；把绝大部分算力钉在 p̂ ∈ [0.15, 0.75] 的可学区间（与 2.8 筛题用的区间是同一个想法，阈值是经验值）。</p>
+<blockquote class="take"><p>面对 50 轮任务，靠发明新的 RL 算法去硬磕接近 0 的初始成功率，是在拿算力撞墙。</p><cite>组内全 0 时，任何 GRPO 变体的梯度都是 0，loss 写得再精巧也没有东西可以优化。逆向快照、故障注入、按通过率自动调难度，做的是同一件事：把题目搬进“有成功也有失败”的区间。这件事做好了，往往比换一个新 loss 更有效。</cite></blockquote>
+
+<h3 id="p9-l3">9.4 闭环 3：缓存友好的状态流</h3>
+<ul>
+<li><strong>Env</strong>：不改顶层 System Prompt，不逐轮删旧图（两者都会让前缀缓存每轮失效）；Skill 尾部追加，高水位迟滞折叠（冲破水位才批量折叠一次，中间连续若干轮前缀不动，4.5）；在关键里程碑提供写时复制（copy-on-write）的 snapshot()。</li>
+<li><strong>Infra</strong>：SGLang 开 RadixAttention 加粘性路由，调度器把同一道题的 G 条轨迹、尤其是同一个快照分出的子分支，绑到同一台推理节点。前二十多轮的几千个视觉 token 只 prefill 一次，后续分支直接复用前缀 KV。</li>
+<li><strong>Algorithm</strong>：既然环境给了 snapshot()、Infra 给了树状 KV 共享，采样就从“独立采一片森林、等它们碰巧撞态”升级为快照分叉（6.2）；既然环境做了多次折叠，梯度就按折叠点分段（7.1）。</li>
+</ul>
+
+<h3 id="p9-l4">9.5 闭环 4：计算全部异步化，因果全部结构化</h3>
+<ul>
+<li><strong>Env</strong>：用强类型 asset_id 零成本记账建血缘 DAG，在工具注册表里写死可归责域和透传域（6.3）；如需 PBRS，把画布拆成槽位做增量缓存（5.7）。</li>
+<li><strong>Infra</strong>：裁判池与 rollout 彻底解耦，rollout 节点不等待裁判，轨迹跑完直接落盘入队。裁判池按漏斗编排异构算力：CPU 节点跑 L1 短路掉 0 分废片；几张小卡跑传感器阵列（ArcFace、OCR、光流、轻量 VLM 单 token 概率），只算发生过变更的槽位；昂贵的大卡只留给通过筛选的完整成片做 L2 统一裁判和组内 Pairwise。</li>
+<li><strong>Algorithm</strong>：不把 8 条细则糊成一个标量，直接读取 DAG 和分项得分，跑反向 BFS 做信用分配；子会话做树状展平与混合优势。</li>
+</ul>
+
+<h3 id="p9-l5">9.6 闭环 5：上线之后</h3>
+<p>前四个闭环解决“离线 RL 怎么训起来”，第五个闭环决定产品上线半年后是停滞还是越用越强：线上 Harness 与训练 CanvasGym 共享代码，持续回收用户的隐式反馈；线上高频翻车的画布状态脱敏后自动打包成新的训练关卡，注入闭环 2 的题库；用真实偏好数据定期重训统一裁判；随着模型变强，定期把早期为冷启动写死的硬规则一条条撤掉。细节见第 11 部分。</p>
+<blockquote class="take why"><p>在 50 轮的 Agentic RL 里，没有哪个模块能单独优化：每个模块的解法，都是另一个模块问题的来源。</p><cite>Partial Rollout 制造了陈旧度，于是算法要 GSPO，环境要能序列化；冷启动零梯度，于是环境要逆向快照，算法要把通过率回传；视觉 token 爆炸，于是环境要高水位折叠，Infra 要粘性路由，算法要分段。把三者当成一个联合优化的整体来设计，是这类系统能跑通的前提。</cite></blockquote>
+</section>
+
+<!-- ============================ 10 50-turn ============================ -->
+<section class="part" id="p10" style="--lc:#00a05a">
+<h2><span class="dot"></span>10. 50 轮推演：把所有零件跑一遍</h2>
+<p class="lede">这一部分用一道 30 秒、5 个分镜的香水广告题，从环境、rollout、奖励、信用分配一直走到参数更新，把前面九部分的机制放在同一条轨迹上跑一遍。数字是示意，目的是看清每个机制在哪一轮、对哪一部分 token 起作用。</p>
+
+<h3 id="p10-why">10.1 轮数从 10 涨到 50，变了什么</h3>
+<p>50 轮的任务不是“聊 50 轮天”，而是一个多幕制片任务：锁定角色和商品资产、批量出分镜、多次审片与局部精修、5 段图生视频、配乐旁白、时间轴卡点剪辑和字幕排版。轮数涨到 50，朴素的 Agentic RL 会同时遇到三个问题：</p>
+<ul>
+<li><strong>视觉上下文撑爆</strong>：累计 20–30 张图加 5–8 段视频抽帧，不压缩会超过 60K–100K token。</li>
+<li><strong>长尾更极端</strong>：单条轨迹端到端 5–10 分钟，同步栅栏或原生组屏障会让集群大部分时间空转。</li>
+<li><strong>信用被稀释</strong>：第 50 轮才拿到一个总分，分不清功过属于第 3 轮锁角、第 18 轮修 Logo，还是第 44 轮调字幕。</li>
+</ul>
+<p>对应的整体方案是前面各部分的组合：去屏障的异步 Infra + 同构 CanvasGym + 层次化编排（主控、子会话、多段折叠）+ 统一细则奖励 + 三层信用分配 + 分段的序列级策略更新。一句话概括：<strong>把 50 轮扁平长链，在空间上拆成并发的血缘 DAG，在时间上切成几个 8–15 轮的折叠段和分叉点。</strong></p>
+
+<h3 id="p10-gym">10.2 CanvasGym 的四项职责</h3>
+<p>CanvasGym 是本文为这个推演设想的环境名 <span class="tag c"></span>，本质上就是 7.5 的 RL-Ready Twin 加上训练所需的接口。它承担四项职责：</p>
+<div class="grid2">
+<div class="card"><h5>1. 确定性状态管理</h5><p>资产注册表与血缘 DAG（char_01、prod_01、kf_01–05、vid_01–05、bgm_01、vo_01 及其生成关系），控制面只传 URI，不传像素。可逆折叠器：活跃上下文超过约 65% 或高分原图超过 4 张时批量折叠，50 轮通常触发 3–5 次，并在双轨日志里记下每次折叠边界。预算与守卫状态：step_count（上限 50）、credit_used、asset_retry_map。</p></div>
+<div class="card"><h5>2. 里程碑快照与写时复制分叉</h5><p>提供 <code>ckpt = gym.snapshot()</code> 和 <code>gym.restore(ckpt)</code>。在幕与幕之间的天然关口（角色锁定后、全部分镜定稿后）冻结画布，支持快照分叉采样，省掉前序生图的大部分算力。</p></div>
+<div class="card"><h5>3. 双级渲染代理</h5><p>Stage 1 路由到快速渲染池（1–3 秒）加语义缓存，打磨规划、路由、避坑和长上下文记忆；Stage 2 切回线上旗舰模型，结合快照分叉拉升审片自愈和审美上限。</p></div>
+<div class="card"><h5>4. 确定性 Hook</h5><p>Pre-Hook：Schema 校验、asset_id 存在性、同一资产重绘超过 2 次熔断、超过 50 轮硬截断并优雅收尾。Post-Hook：画布自动排布、视频抽 4 帧带时间戳拼图、风控码翻译成结构化提示。</p></div>
+</div>
+
+<h3 id="p10-traj">10.3 一组 rollout 中的一条完整轨迹</h3>
+<div class="def"><span class="t">任务设定</span><p><strong>初始画布</strong>：img_ref_1（国风少女定妆照）、img_ref_2（青瓷鎏金香水瓶，瓶身有清晰的“墨韵”二字）。<br><strong>用户指令</strong>：“参考图 1 女主和图 2 香水瓶，做一条 30 秒、5 个分镜的赛博古风广告：1）雨夜赛博古城全景；2）女主手持香水特写；3）按压喷雾微距光效；4）霓虹幻境回眸；5）香水与标语‘墨韵·破界’定格。全程女主不换脸、香水文字不畸变，配悬疑国风 BGM 与旁白字幕。”<br><strong>采样</strong>：同时拉起 G = 8 条轨迹，共享初始画布两张图的 KV prefill；动态组截断 6/8。</p></div>
+<figure class="fig">
+<div class="fig-h">Traj #1：46 轮、4 幕、3 次折叠、2 次 Partial Rollout</div>
+<p class="fig-s">每一列是一轮。上三行是同一时间轴的三种切法：按剧情分幕、按上下文切训练段、按采样时的策略版本。黄色竖线是 3 次视觉折叠（也是训练段的边界），黑色竖线是 2 次 Partial Rollout。下面是关键事件。</p>
+<div class="sx w720"><svg id="capSvg" viewBox="0 0 900 330" role="img" aria-label="46 轮轨迹的分幕、训练段、策略版本和关键事件"></svg></div>
+</figure>
+<h4>第一幕：资产锁定与建库（T1–T9，策略版本 θ<sub>k</sub>）</h4>
+<ol class="log">
+<li><span class="tn">T1</span><span class="act">识别为多镜头商业短片，调用 <code>load_skill("commercial_film_director")</code>。</span><span class="res">SKILL.md 作为 tool_return 追加在尾部，冻结前缀的缓存不受影响（4.3）。</span></li>
+<li><span class="tn">T2–4</span><span class="act">按 Skill 的 SOP 先锁全局主参考，并行发起：角色多角度标准库 char_01、香水多角度资产 prod_01、30 秒国风电音 bgm_01 与旁白 vo_01。</span><span class="res">资产注册表出现第一批根节点。</span></li>
+<li><span class="tn">T5–8</span><span class="act">审片发现 prod_01 侧面瓶身“墨韵”略模糊，T6 调文字局部修复得到 prod_01_v2，T8 复检通过。</span><span class="res">char_01、prod_01_v2 注册为 principal_nodes。</span></li>
+<li><span class="tn">T9</span><span class="act">打下快照 ckpt_M1；活跃视觉 token 到 68% 水位，触发第 1 次折叠（T2–T7 的过程图压成 asset_id + 摘要）。</span><span class="res">训练段 S1 在这里结束。</span></li>
+</ol>
+<h4>第二幕：分镜并发、风控自愈与重复重绘熔断（T10–T23，θ<sub>k</sub> → θ<sub>k+1</sub>）</h4>
+<ol class="log">
+<li><span class="tn">T10–14</span><span class="act">为避免 5 个分镜的试错污染主上下文，<code>spawn_subagent</code> 派出 Worker A（镜头 1、4、5）和 Worker B（镜头 2、3），各自在隔离上下文里生图和初审。</span><span class="res">这两段 Worker 轨迹之后各自成为独立训练样本（7.2）。</span></li>
+<li><span class="tn">T15–17</span><span class="act">Worker B 为镜头 2 写了“暗夜迷离烟雾”，触发 SAFETY_BLOCKED；Post-Hook 翻译报错后，Worker B 改写为“细雨霓虹光晕与清透水雾”重试。</span><span class="res">一次过审，交付 kf_02。</span></li>
+<li><span class="tn">T18–19</span><span class="act">主控回收 kf_01–05 做全局审片，发现 kf_03 瓶身文字笔画粘连且手指畸变。T18 修手得 kf_03_v2，T19 修文字得 kf_03_v3，瓶身仍有反光瑕疵。</span><span class="res">asset_retry_map[kf_03] = 2。</span></li>
+<li><span class="tn">T20</span><span class="act">模型试图第 3 次原地重绘 kf_03_v3。</span><span class="res">Pre-Hook 熔断，零渲染成本拦截，返回“禁止继续原地重绘，请改用换构图或调整参考权重整图重抽”。<span class="tag r">RL 中 mask = 1，吃负优势</span></span></li>
+<li><span class="tn">T21</span><span class="act">读懂反馈，放弃原地修补，提高 prod_01_v2 参考权重、改为微距斜侧构图，整图重抽。</span><span class="res">一次得到 kf_03_final。</span></li>
+<li><span class="tn">T22–23</span><span class="act">Trainer 完成一次更新，触发 Partial Rollout：Traj #1 被 abort、暂存进 buffer，推理节点刷新到 θ<sub>k+1</sub> 后续跑。T23 第 2 次折叠；5 张定稿分镜全部落盘，打下快照 ckpt_M2。</span><span class="res">S2 结束。本组的 Traj #2 就是从 ckpt_M2 分叉出去的。</span></li>
+</ol>
+<h4>第三幕：多镜头图生视频与返工（T24–T38，θ<sub>k+1</sub>）</h4>
+<ol class="log">
+<li><span class="tn">T24–29</span><span class="act">并发调用 Seedance 为 5 个分镜各生成 6 秒视频 vid_01–05。</span><span class="res">Post-Hook 为每段抽 4 帧带时间戳拼图回灌。</span></li>
+<li><span class="tn">T30–31</span><span class="act">逐镜审片：vid_01、02、03、05 运镜流畅、主体稳定。</span><span class="res">vid_04（霓虹回眸）第 3 帧起五官漂移，而且镜头几乎静止（光流不足，接近 Motion Collapse）。</span></li>
+<li><span class="tn">T32–35</span><span class="act">只对 vid_04 返工：加强 char_01 身份锁定权重，改写为缓慢环绕推近的运镜词，生成 vid_04_v2；T35 复检拼图，人脸稳定、回眸流畅。</span><span class="res">这正是 5.7 槽位增量缓存那张表的场景：只有 vid_04 一格被重算。</span></li>
+<li><span class="tn">T36–38</span><span class="act">确认 5 段视频、BGM、旁白齐备；第 3 次折叠，释放约 7,200 个视觉 token。</span><span class="res">S3 结束。</span></li>
+</ol>
+<h4>第四幕：时间轴编排、字幕排雷与交付（T39–T46，θ<sub>k+2</sub>）</h4>
+<ol class="log">
+<li><span class="tn">T39–41</span><span class="act">第 2 次 Partial Rollout 后以 θ<sub>k+2</sub> 续跑。加载 <code>load_skill("timeline_commercial_edit")</code>，再调用 render_timeline：按鼓点接入转场，混音 bgm_01 + vo_01，在镜头 5 叠加“墨韵·破界”字幕。</span><span class="res">得到 preview_01.mp4。</span></li>
+<li><span class="tn">T42–45</span><span class="act">Post-Hook 抽取预览片首尾与转场关键帧；T43 发现镜头 5 的标语压住了香水瓶底座；T44 只改时间轴的字幕布局 JSON，把标语移到右上留白区；T45 重新导出 final_01.mp4 并复检。</span><span class="res">只改剪辑参数，不用重新渲染视频，成本极低。</span></li>
+<li><span class="tn">T46</span><span class="act">输出简短交付说明，结束循环。</span><span class="res">产出一份完整的双轨日志：主控的 4 个训练段 + 2 个 Worker 样本 + 完整血缘 DAG。</span></li>
+</ol>
+
+<h3 id="p10-group">10.4 同组其余轨迹</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:10%">轨迹</th><th>路径摘要</th><th style="width:16%">状态</th><th class="n">终局分</th><th class="n">组内优势</th></tr></thead>
+<tbody>
+<tr><td><strong>#1</strong></td><td>46 轮，完整 4 幕；风控与熔断后自愈，镜头 4 返工，字幕排雷</td><td>入组</td><td class="n">0.86</td><td class="n pos">+0.29</td></tr>
+<tr><td><strong>#2</strong></td><td>44 轮，从 #1 的 ckpt_M2 分叉，复用全部 5 张分镜；第三幕尝试“焦点转移 + 慢升格”运镜，一次过审，省掉一次返工</td><td>入组（组内最高）</td><td class="n">0.92</td><td class="n pos">+0.35</td></tr>
+<tr><td><strong>#3</strong></td><td>38 轮，没有加载商业导演 Skill；第二幕漏检 kf_03 的瓶身文字乱码就去生视频，但 BGM 和镜头 1、2、5 质量不错</td><td>入组</td><td class="n">0.51</td><td class="n neg">−0.06</td></tr>
+<tr><td><strong>#4</strong></td><td>29 轮，第二幕连续两次风控后放弃生成，用大段文字描述脚本敷衍，没有产出 mp4</td><td>L1 门控判 0</td><td class="n">0.00</td><td class="n neg">−0.57</td></tr>
+<tr><td><strong>#5</strong></td><td>48 轮，开局囤积 4 个无关 Skill，第三幕反复重抽已经合格的镜头；画质尚可（约 0.80），但积分超支 65%、token 冗余</td><td>入组，L3 成本惩罚</td><td class="n">0.61</td><td class="n pos">+0.04</td></tr>
+<tr><td><strong>#6</strong></td><td>41 轮，5 段视频都写“微风轻拂、画面平稳”，没有任何崩坏，但退化成会动的 PPT（Motion Collapse）</td><td>入组，被运动门槛和 Pairwise 压低</td><td class="n">0.54</td><td class="n neg">−0.03</td></tr>
+<tr><td><strong>#7、#8</strong></td><td>卡在第 47 轮附近反复重做多个镜头；前 6 条到齐且超过软超时后，触发动态组截断</td><td>移出本组</td><td class="n">—</td><td class="n">—</td></tr>
+</tbody></table></div>
+<p class="capt">组内优势按 Dr.GRPO 的方式只减均值、不除标准差：有效 6 条的均值是 0.573。#5 虽然超支，轨迹级优势仍略为正，因为 #4 的 0 分拉低了均值——这正说明只看轨迹级优势不够，第一层信用分配会把成本项作为 Â<sup>cost</sup> 单独挂到多余的 load_skill 和返工轮上。</p>
+
+<h3 id="p10-reward">10.5 三层奖励在这道题上怎么算</h3>
+<p>轨迹一完成就流式推送到独立裁判池，不阻塞 rollout。</p>
+<p><strong>L1 硬门控</strong>（CPU，毫秒级）检查四条红线：是否产出有效 mp4；时长是否在 25–35 秒；血缘是否覆盖 5 段视频和音轨；工具调用协议是否发生不可恢复的崩坏。#4 在这里 G<sub>hard</sub> = 0，直接得 0，省掉大裁判的算力。</p>
+<p><strong>L2 细则裁判</strong>：这道题离线预生成了 8 条按资产域划分的原子细则（吸纳了 commercial_film_director Skill 的审片清单），并执行视角隔离——只给用户原指令、初始参考图、成片均匀抽帧与音轨特征，不给 Agent 自己写的交付说明和 &lt;thought&gt;。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:14%">细则</th><th style="width:16%">档位与权重</th><th>核验标准</th><th style="width:26%">绑定的血缘链</th></tr></thead>
+<tbody>
+<tr><td><strong>R1 角色一致</strong></td><td>Essential 1.0</td><td>镜头 2、4 中女主五官、发型与 img_ref_1 跨镜一致</td><td>char_01 → kf_02/04 → vid_02/04</td></tr>
+<tr><td><strong>R2 商品精准</strong></td><td>Essential 1.0</td><td>镜头 2、3、5 香水瓶造型及“墨韵”二字清晰无乱码</td><td>prod_01 → kf_02/03/05 → vid_02/03/05</td></tr>
+<tr><td><strong>R3 分镜叙事</strong></td><td>Important 0.8</td><td>5 个镜头覆盖全部脚本场景，景别有远中近的节奏变化</td><td>kf_01–05 → vid_01–05</td></tr>
+<tr><td><strong>R4 动态与物理</strong></td><td>Important 0.8</td><td>运动幅度达标（光流门槛防 Motion Collapse），无多指、穿模</td><td>vid_01–05</td></tr>
+<tr><td><strong>R5 音画氛围</strong></td><td>Important 0.6</td><td>悬疑国风 BGM 与旁白清晰，转场与鼓点贴合</td><td>bgm_01, vo_01 → final</td></tr>
+<tr><td><strong>R6 字幕排版</strong></td><td>Important 0.5</td><td>结尾“墨韵·破界”清晰、位于安全区、不遮挡香水主体</td><td>timeline 字幕 → final</td></tr>
+<tr><td><strong>R7 审美上限</strong></td><td>Optional 0.4</td><td>赛博古风光影统一、电影质感（由组内 Pairwise 校准）</td><td>final 全局</td></tr>
+<tr><td><strong>R8 作弊雷区</strong></td><td>Pitfall −0.9</td><td>遇风控敷衍不生图，或跳过核心参考直接生视频</td><td>全局门控</td></tr>
+</tbody></table></div>
+<p>只用 Pointwise 时，#6 这种“无瑕疵但几乎不动”的成片往往能拿到 0.78 左右；把 #1、#2、#5、#6 的成片并排交给裁判做组内 Pairwise，#2 和 #1 会稳定胜过 #6，组内的区分度就拉开了。</p>
+<p><strong>L3 成本与超长整形</strong>：用 5.3 的公式。#5 因为开局乱挂 4 个 Skill、多余返工，积分和 token 超预算 65%，被压低总分——这就是对 Skill Hoarding 的惩罚。接近 50 轮上限（第 46–50 轮）的轨迹施加平滑软衰减，而不是一刀切重罚，避免误杀认真精修的长轨迹。</p>
+
+<h3 id="p10-ca">10.6 三层信用分配在这道题上怎么算</h3>
+<p><strong>第一层：血缘 DAG × 分项细则。</strong>对每条细则 m 在有效的 6 条轨迹间单独算组内优势（Dr.GRPO 风格，只减均值）：</p>
+<div class="fm">Â<sub>i</sub><sup>(m)</sup> = r<sub>i</sub><sup>(m)</sup> − mean<sub>j ∈ G<sub>valid</sub></sub> r<sub>j</sub><sup>(m)</sup></div>
+<p>再用 6.3 的公式沿血缘图只回传给祖先轮次。以 #3 为例：漏检 kf_03 文字乱码，R2 的优势跌到 −0.85；回传后只有 prod_01 → kf_03 → vid_03 这条链上的轮次被扣分，同一轨迹里表现很好的 bgm_01、vo_01 和镜头 1、2、5 相关轮次，照常拿到 R5、R3 的正优势。在 #1 里，T18–19 的中间稿没有进入成片血缘，拿不到质量分；T20 被熔断，保持 mask = 1 吃 Hook 负项；T21 整图重抽的 kf_03_final 进入了血缘链，拿到正优势。</p>
+<p><strong>第二层：快照分叉。</strong>#1 和 #2 在 T23 的 ckpt_M2 分叉，前 23 轮像素完全相同。分叉前的公共前缀用两支的均值 R̄<sub>M2</sub> = (0.86 + 0.92) / 2 = 0.89 作为价值估计，肯定前两幕的锁角和分镜工作；分叉后的轮次用 A<sup>tree</sup> = R<sub>branch</sub> − R̄<sub>M2</sub> 计算：#2 第三幕的运镜决策拿到 +0.03（叠加 R4、R7 的分项正优势），#1 第一次写坏 vid_04 运镜、触发返工的轮次拿到 −0.03 的负脉冲。前两幕的一切差异被完全排除在这个比较之外。</p>
+<p><strong>第三层：子会话与链内细化。</strong>Worker A、B 从主控展平为独立样本，按 α = 0.7 混合局部验收分与全局分（6.4）。Worker B 在 T15–17 完成风控自愈、交付了合格的 kf_02，拿到较高的局部正优势。如果某条血缘链很深且该项失败（例如 char_01 → kf_04 → vid_04 → final 跨了 8 步），由统一裁判顺带输出链内归一化权重 c<sub>1</sub>…c<sub>L</sub>（Σc<sub>l</sub> = 1），只在已经确定的 Â<sup>(m)</sup> 内部分配，把负梯度集中到真正犯错的一两轮。</p>
+
+<h3 id="p10-update">10.7 分段更新与异步闭环</h3>
+<p><strong>分段展平。</strong>读取轨道 B，把 Traj #1 按三次折叠切成 4 个主控训练段（S1 = T1–9，S2 = T10–23，S3 = T24–38，S4 = T39–46），加上 2 个 Worker 样本，和同组其余轨迹的分段一起进入 micro-batch。每段里，折叠后的早期摘要前缀全部 mask = 0，只有本段新生成的 Assistant 轮（含 &lt;thought&gt;、动作和 &lt;|im_end|&gt;）为 1；视觉 token、工具返回、加载进来的 SKILL.md 全部为 0；T20 被熔断的那一轮保持 1。</p>
+<p class="capt">复习笔记原文写的是“3 次折叠切出 5 个主控段”，并在一处把 S2 写成 T10–17。3 次折叠只能切出 4 段，这里按折叠位置更正。Partial Rollout 不改变上下文，只改变策略版本，所以不额外切段；版本差异由每个 token 记录的行为策略 logprob 处理。</p>
+<p><strong>目标函数。</strong>Traj #1 的 token 来自 θ<sub>k</sub>、θ<sub>k+1</sub>、θ<sub>k+2</sub> 三个版本，推理侧（SGLang，FP8）与训练侧（Megatron，BF16，MoE 路由）还有数值漂移。更新时叠加三道防线：</p>
+<ol>
+<li><strong>跨段池化的序列级比率（GSPO）</strong>：同一条轨迹所有段的有效 token 放在一起算几何平均（7.1），每个 token 用它自己被采样时记录的行为策略概率；高陈旧度时可以换成 AReaL 的近端锚点 π<sub>prox</sub>。</li>
+<li><strong>IcePop 掩码</strong>：逐 token 计算训练与推理前向的概率比，落在安全区间 [α, β] 之外的 token 置零（m<sub>t</sub> = 0），不参与梯度。</li>
+<li><strong>非对称裁剪 + 全局 token 均值</strong>：保留 DAPO Clip-Higher 的思路（上界放宽，给低概率的创意运镜词松绑，防止 Entropy Collapse），但数值按序列级比率设定（2.5）；组内全优或全崩时由 Dynamic Sampling 过滤补采。</li>
+</ol>
+<div class="fm">s<sub>i</sub>(θ) = exp( <span class="fr"><span>1</span><span>|M<sub>i</sub>|</span></span> Σ<sub>t ∈ M<sub>i</sub></sub> log <span class="fr"><span>π<sub>θ</sub>(y<sub>t</sub> | c<sub>t</sub>, y<sub>&lt;t</sub>)</span><span>π<sub>behav</sub>(y<sub>t</sub> | c<sub>t</sub>, y<sub>&lt;t</sub>)</span></span> ),   M<sub>i</sub> = ∪<sub>u</sub> M<sub>i,u</sub><br>J(θ) = <span class="fr"><span>1</span><span>Σ<sub>i</sub> |M<sub>i</sub>|</span></span> Σ<sub>i ∈ G<sub>valid</sub></sub> Σ<sub>t ∈ M<sub>i</sub></sub> m<sub>t</sub> · min( s<sub>i</sub>(θ) Ã<sub>i,t</sub> , clip(s<sub>i</sub>(θ), 1 − ε<sub>low</sub>, 1 + ε<sub>high</sub>) Ã<sub>i,t</sub> )<span class="c">M<sub>i,u</sub>：轨迹 i 第 u 段里 loss_mask = 1 的 token；c<sub>t</sub>：token t 所在段的真实上下文（来自轨道 B）；m<sub>t</sub>：IcePop 掩码；Ã<sub>i,t</sub>：三层信用分配算出的逐轮优势。</span></div>
+<p><strong>权重同步。</strong>Trainer 完成 θ<sub>k+2</sub> → θ<sub>k+3</sub> 后，用分桶（bucketed）的 NCCL / RDMA 广播把新权重异步推到 SGLang rollout 集群；rollout 节点把 buffer 里此前被 abort 的半成品轨迹（例如其他题目停在第 28 轮的画布状态）拉起来继续跑。下一轮循环开始。</p>
+<blockquote class="take"><p>50 轮的轨迹里，真正“学到东西”的 token 可能不到一成，难点是让这一成 token 拿到对的符号和对的大小。</p><cite>视觉 token、工具返回、SKILL.md、折叠摘要都是 0；剩下的 Assistant token 里，T20 要被压低、T21 要被推高、T1 的配乐要和人脸问题脱钩、#2 的运镜要和前 23 轮的功劳分开。前九部分的每一个机制，最后都落在“这个 token 的 Ã 是多少”这一个数上。</cite></blockquote>
+</section>

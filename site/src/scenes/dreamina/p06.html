@@ -1,0 +1,160 @@
+
+<!-- ============================ 6 Credit Assignment ============================ -->
+<section class="part" id="p6" style="--lc:#e6261f">
+<h2><span class="dot"></span>6. Credit Assignment：总分算在哪几轮头上</h2>
+<p class="lede">第 5 部分解决了“这条轨迹值多少分”。这一部分解决“这个分该记在哪几轮头上”。在即梦里，这个问题比在文本 Agent 里难得多，原因有三个；对应地，有五条技术路线，最后组合成一个三层结构。</p>
+<div class="def"><span class="t">Credit Assignment<small>信用分配</small></span><p>一条轨迹只拿到一个（或几个）终局分，而轨迹由几十轮决策组成。信用分配要回答：每一轮决策对最终结果贡献了多少，从而决定梯度更新时每一轮的 token 该被推高还是压低、推多少。朴素 GRPO 的回答是“所有轮平分同一个优势”，这在长轨迹里会让好动作和坏动作互相抵消。</p></div>
+
+<h3 id="p6-hard">6.1 即梦的三个特殊难点</h3>
+<ol>
+<li><strong>连续视觉空间几乎不会出现相同状态。</strong>GiGPO（2.6）依赖不同轨迹在中间“撞见”相同的离散状态（anchor state），从而聚成步级小组。ALFWorld、WebShop 里这个前提成立；但在即梦画布里，即使两次调用 Seedream 用完全相同的 Prompt，扩散模型采出的像素也完全不同。独立 rollout 之间的状态碰撞率接近 0，步级小组里永远只有 1 条样本，GiGPO 退化回轨迹级 GRPO。</li>
+<li><strong>环境随机性和决策错误混在一起。</strong>代码沙盒是确定性的，报错一定是代码写错了；Seedream / Seedance 是随机生成模型，同一条很好的 Prompt 抽 5 次可能有 1 次碰巧画出 6 根手指。信用分配如果分不清“动作写坏了”和“下游抽卡运气差”，就会误伤好策略。</li>
+<li><strong>因果结构是资产 DAG，不是时间轴。</strong>回到 0.3 的轨迹：T1 并行生成了 char_001 和 bgm_001；人脸相关的责任链是 vid_001 ← kf_001_fixed ← kf_001 ← char_001，和同一轮生成的 bgm_001 毫无关系。按时间衰减（γ<sup>k</sup>）或全轨迹均摊，都会让画面的失败连带惩罚配乐——这就是<strong>跨模态梯度污染</strong>。</li>
+</ol>
+
+<h3 id="p6-routes">6.2 五条路线</h3>
+<h4>路线 1：GiGPO + 视觉语义软聚类（被动聚合）</h4>
+<p>不额外消耗 rollout，在 G 条独立轨迹里把“相似”的中间状态聚成锚点小组。对即梦的改造是把精确哈希匹配换成软聚类：工作流阶段标签 + 画布资产拓扑 + 视觉语义 embedding 的余弦相似度（如大于 0.85）。问题是阈值很难调：太严依然聚不出组，太松会把“构图很好”和“脸画歪了”的两张语义相近的图聚到一起，引入大量估计噪声。只适合作为低成本基线。</p>
+<h4>路线 2：快照分叉——Tree-GRPO（主动构造锚点）</h4>
+<p>既然独立采样撞不出相同状态，就利用环境的画布快照，<strong>主动</strong>从同一个中间状态分叉。从同一个父节点分出的 K 条子分支共享完全相同的画布像素，状态碰撞问题直接消失。叶节点终局分的均值是父节点价值的无偏估计，由此得到步级优势：</p>
+<div class="fm">V(s) ≈ <span class="fr"><span>1</span><span>K</span></span> Σ<sub>j=1</sub><sup>K</sup> R<sub>j</sub>,    A(s, a<sub>j</sub>) = Q(s, a<sub>j</sub>) − V(s) ≈ R<sub>j</sub> − V(s)</div>
+<figure class="fig">
+<div class="fig-h">在“kf_001 刚生成、发现瑕疵”的高熵岔路口打快照，分出 4 个不同决策</div>
+<div class="sx w640"><svg viewBox="0 0 760 270" role="img" aria-label="共享前缀 T1 到 T3 之后，从快照分出 4 条分支，各自的终局分与相对优势">
+<defs><marker id="ah6" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g font-size="12.5" style="color:var(--ink)">
+<rect x="10" y="108" width="190" height="54" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="105" y="131" text-anchor="middle" font-weight="800">共享前缀 T1–T3</text><text x="105" y="150" text-anchor="middle" fill="var(--ink2)" font-size="12">只跑一次，KV 与资产全复用</text>
+<circle cx="250" cy="135" r="16" fill="#ffb400"/><text x="250" y="140" text-anchor="middle" font-weight="800" fill="#111">s</text><text x="250" y="178" text-anchor="middle" fill="var(--ink2)" font-size="12">快照</text>
+<path d="M200 135 H232" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah6)"/>
+<g stroke="currentColor" stroke-width="1.5" fill="none"><path d="M266 128 C320 60, 330 40, 380 40" marker-end="url(#ah6)"/><path d="M266 132 C320 110, 330 105, 380 105" marker-end="url(#ah6)"/><path d="M266 138 C320 160, 330 165, 380 165" marker-end="url(#ah6)"/><path d="M266 142 C320 210, 330 230, 380 230" marker-end="url(#ah6)"/></g>
+<g><rect x="382" y="22" width="250" height="36" rx="8" fill="var(--paper)" stroke="var(--line)"/><text x="394" y="45">a₁ inpaint 局部修手和招牌</text>
+<rect x="382" y="87" width="250" height="36" rx="8" fill="var(--paper)" stroke="var(--line)"/><text x="394" y="110">a₂ 换 seed 整图重抽</text>
+<rect x="382" y="147" width="250" height="36" rx="8" fill="var(--paper)" stroke="var(--line)"/><text x="394" y="170">a₃ 不修，直接图生视频</text>
+<rect x="382" y="212" width="250" height="36" rx="8" fill="var(--paper)" stroke="var(--line)"/><text x="394" y="235">a₄ 修完后改运镜 Prompt</text></g>
+<g text-anchor="end" font-weight="700"><text x="690" y="45">R=0.82</text><text x="690" y="110">0.64</text><text x="690" y="170">0.31</text><text x="690" y="235">0.75</text></g>
+<g text-anchor="end" font-weight="800"><text x="752" y="45" fill="var(--blue)">+0.19</text><text x="752" y="110" fill="var(--blue)">+0.01</text><text x="752" y="170" fill="var(--red)">−0.32</text><text x="752" y="235" fill="var(--blue)">+0.12</text></g>
+<text x="690" y="14" text-anchor="end" fill="var(--mute)" font-size="12">终局分</text><text x="752" y="14" text-anchor="end" fill="var(--mute)" font-size="12">R − V(s)</text>
+<text x="10" y="215" fill="var(--ink2)" font-size="12">V(s) = (0.82+0.64+0.31+0.75)/4 = 0.63</text>
+</g></svg></div>
+<figcaption>四个分支面对的是同一张有瑕疵的 kf_001，终局分的差异只来自这一步的决策（以及之后的随机性），所以 R − V(s) 是干净的步级优势。“不修直接生视频”被明确压低，“局部修复”被推高——这正是第 0 部分 T4 想学会的东西。</figcaption>
+</figure>
+<p>如果每一步都随机分叉，视频渲染成本会指数增长。更务实的做法是<strong>只在关键节点定向分叉</strong>（TriGRPO、过程奖励引导的树采样等 2026 年的工作沿这个方向 <span class="tag u"></span>）：</p>
+<ul>
+<li><strong>高熵的路由岔路口</strong>：例如审片发现瑕疵时，分叉对比“局部修手”和“换 seed 重抽”。</li>
+<li><strong>昂贵节点之前</strong>：例如关键帧刚锁定、即将调用 Seedance 时，原地分叉测试 3 种运镜 Prompt。</li>
+</ul>
+<p>分叉对即梦还有三个额外好处：前序角色图和关键帧完全复用，不用重画；同一父节点的分支共享前序几千个视觉 token 的 prefill，命中 RadixAttention 前缀缓存；在固定父画布（必要时固定生成 seed）下比较不同策略，可以把策略好坏和抽卡噪声分开。</p>
+<h4>路线 3：资产血缘 DAG + 按 Rubric 分项回传（结构因果）</h4>
+<p>Harness 本来就维护着画布上每个资产的生成关系 DAG（4.4 的 lineage_edges），统一奖励本来就是按原子细则分项打分（5.2）。那就<strong>不要把多条细则糊成一个总分再往回摊</strong>，而是让每一条细则的组内相对优势，只沿着与它相关的血缘链回传给生产那些资产的轮次：</p>
+<div class="fm">A<sub>i,t</sub><sup>DAG</sup> = Σ<sub>m ∈ R<sub>anc</sub>(a<sub>t</sub>)</sub> <span class="fr"><span>w<sub>m</sub></span><span>depth(a<sub>t</sub> → m)</span></span> · Â<sub>i</sub><sup>(m)</sup> + Â<sub>i,t</sub><sup>cost/hook</sup><span class="c">R<sub>anc</sub>(a<sub>t</sub>)：第 t 轮动作所在血缘链能影响到的细则集合；Â<sub>i</sub><sup>(m)</sup>：第 m 条细则在组内的相对优势；w<sub>m</sub>：细则权重；1/depth 是一个简单的距离衰减（离成片越近的生产者分得越多，也可以换成均分或路线 4 的事后权重）；最后一项是这一轮自身的成本与 Hook 违规项。</span></div>
+<p>它的好处是：不需要额外 rollout，也不需要 Critic，完全复用 Harness 已有的血缘边和分项细则；画面崩了不会误伤同一轨迹里满分的 BGM 和字幕；被弃用的废稿不在成片的祖先集合里，拿不到任何质量分，只承担成本，倒逼模型提高一次成功率。具体怎么找到“相关血缘”，见 6.3。</p>
+<h4>路线 4：事后归因与过程奖励（语义判别）</h4>
+<p>同一条血缘链上可能串了 4–5 步（锁角 → 生图 → 修图 → 生视频都指向人脸这一条细则），血缘图分不清是第一步角色图就没画好，还是审片那一步漏检。这时需要语义级的归因：</p>
+<ul>
+<li><strong>Hindsight 归因</strong>：轨迹跑完后，把双轨日志（每步的中间图、视频抽帧、终局失败报告）一次性交给强 VLM（可以复用终局的统一裁判），让它输出一组归一化的轮级归因权重 c<sub>1</sub>…c<sub>K</sub>，例如“人脸崩坏 75% 归因于 T5 审片时没发现五官漂移就送去生视频，25% 归因于 T3 关键帧提示词权重冲突，T1 定妆照清晰不扣分”。然后用它调制这条链上的优势：A<sub>i,t</sub> = c<sub>t</sub> · Â<sub>i</sub><sup>(R1)</sup>。关键约束是<strong>只在已经确定的组内优势内部分配</strong>，不让 VLM 凭空发正分，这样过程奖励被刷的空间很小。</li>
+<li><strong>PBRS</strong> 与 <strong>Implicit PRM</strong>：见 5.5–5.8。</li>
+</ul>
+<h4>路线 5：Turn-level Critic + Decoupled GAE（时间差分）</h4>
+<p>用统一奖励模型初始化一个多模态的轮级 Critic，在每轮起点预测 V<sub>φ</sub>(s<sub>k</sub>)，靠 TD 误差和 VAPO 的 decoupled GAE 把信用往回传（2.7）。它是唯一不靠“同题多采”或“显式分叉”就能在 20–50 轮、小 batch 下端到端传播信用的方法，代价是要过 Value Pretraining、更高的 Critic 学习率、防止跨题主观漂移这三关。</p>
+
+<h3 id="p6-dag">6.3 怎么找到“相关血缘”：带域过滤的反向切片</h3>
+<p>路线 3 最容易被追问的一句是：“代码里怎么知道人脸这条细则该追到 T5、T3、T1，而运镜那条只追到 T5？”回答不是让大模型去猜，而是借用编译器里的一个经典概念。</p>
+<div class="def"><span class="t">Program Slicing<small>程序切片</small></span><p>给定程序某一点上的某个变量，找出所有可能影响它取值的语句，称为对它做<strong>反向切片</strong>（backward slice）。切片沿两类依赖走：<strong>数据依赖</strong>（data dependency，语句 B 用到了语句 A 算出的值）和<strong>控制依赖</strong>（control dependency，语句 B 是否执行取决于语句 A 的判断）。把“成片里的某个质量维度”当作变量，把每次工具调用当作语句，信用分配就变成了一次反向切片。</p></div>
+<p><strong>第一步：建图，零推理成本。</strong>所有工具调用都经过 Harness，只要工具协议强制使用强类型的 asset_id，每执行一次 tool_call，Harness 就把“入参里出现的所有 asset_id”连向“出参新生成的 asset_id”，并在边上记下生产轮次和工具名。被放弃的废稿（例如生成后没被任何下游引用的 kf_bad）从成片反向遍历时根本不可达，自动被排除在归因链之外。</p>
+<p><strong>第二步：决定每条细则该沿哪些边走。</strong>图里同时连着画面和音频，需要一层过滤。做法是在系统设计时定义一个有限的“创作域”枚举（6–8 个足够覆盖业务）：<code>{char_identity, object_text, composition, visual_motion, audio_bgm, subtitle_layout, editing_pacing}</code>。然后做两件静态映射：</p>
+<ul>
+<li>离线生成 Rubric 时，每条细则必须带 <code>domain</code> 字段（R1 人脸跨镜一致 → char_identity）。</li>
+<li>每个工具在注册表里静态声明两个集合：<strong>blameable_domains</strong>（这个工具本身能决定或破坏哪些维度）和 <strong>pass_through_domains</strong>（这个工具只是把上游素材拼装起来、自己不改这个维度，但反向追踪要穿过它继续往上找）。本文把这两个集合称为可归责域和透传域 <span class="tag c"></span>。</li>
+</ul>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">工具</th><th>可归责域</th><th>透传域</th><th style="width:30%">直觉</th></tr></thead>
+<tbody>
+<tr><td><code>generate_character_ref</code></td><td>char_identity</td><td>—</td><td>决定主角长什么样</td></tr>
+<tr><td><code>generate_keyframe</code></td><td>char_identity, object_text, composition</td><td>—</td><td>静态图决定人脸、文字、构图，不管运镜</td></tr>
+<tr><td><code>inpaint_image</code></td><td>object_text, composition</td><td>char_identity</td><td>局部重绘只改选区；这里按“保留身份”的调用方式把人脸设为透传。更精细的做法是按调用参数（选区是否覆盖人脸）动态决定</td></tr>
+<tr><td><code>image_to_video</code></td><td>visual_motion, char_identity, object_text</td><td>composition</td><td>决定运镜，生视频过程也可能把人脸和文字弄崩</td></tr>
+<tr><td><code>generate_bgm</code></td><td>audio_bgm</td><td>—</td><td>只管配乐</td></tr>
+<tr><td><code>render_timeline</code></td><td>editing_pacing, subtitle_layout, audio_bgm（混音）</td><td>char_identity, object_text, visual_motion, composition</td><td>剪辑决定节奏、字幕、混音，但不会把主角的脸剪崩，只把画面问题透传给上游</td></tr>
+</tbody></table></div>
+<p>有了这两张表，从成片出发做一次<strong>带域过滤的反向 BFS</strong>（filtered reverse BFS）：遇到可归责的节点就记下它的生产轮次并继续上溯；遇到只透传的节点不记账但继续上溯；遇到既不可归责也不透传的节点直接剪枝。下图对 0.3 那条 7 轮轨迹实时运行这段算法：</p>
+<figure class="fig" id="fig-dag">
+<div class="fig-h">0.3 轨迹的资产血缘图：选择一条细则，看它的优势会回传给哪几轮</div>
+<div class="ctrl" role="group" aria-label="选择细则"><span class="lab">细则：</span><button class="sg" type="button" data-rb="R1" aria-pressed="true">R1 人脸一致</button><button class="sg" type="button" data-rb="R2" aria-pressed="false">R2 配乐贴合</button><button class="sg" type="button" data-rb="R3" aria-pressed="false">R3 运镜流畅</button><button class="sg" type="button" data-rb="R4" aria-pressed="false">R4 招牌文字</button></div>
+<div class="sx w640"><svg id="dagSvg" viewBox="0 0 776 300" role="img" aria-label="资产血缘图与反向切片结果"></svg></div>
+<div class="key"><span><i style="background:#0a5cff"></i>可归责：记入该轮</span><span><i style="background:var(--blue-s);outline:1.5px dashed #0a5cff;outline-offset:-2px"></i>透传：不记账，继续上溯</span><span><i style="background:var(--red-s);outline:1.5px solid #e6261f;outline-offset:-2px"></i>剪枝</span><span><i style="background:var(--soft);outline:1px solid var(--line);outline-offset:-1px"></i>未到达</span></div>
+<ol class="out" id="dagTrace" style="padding-left:2.2em"></ol>
+<p class="fig-s" style="margin-top:14px">假设这条轨迹的成片被判为人脸出了问题（与 0.3 的叙述不同，这里是为了看清扣分落到谁头上），组内分项优势为：R1（w=1.0）−1.5，R2（w=0.7）+0.6，R3（w=0.7）+0.4，R4（w=0.7）+0.2。按上面的公式，每轮拿到的优势如下（当前选中的细则列高亮）：</p>
+<div class="tw"><table id="dagTab"></table></div>
+<figcaption><b>读法</b>：朴素 GRPO 把加权总优势 −0.21 平摊到每一轮；血缘回传后，配乐和合成（T6）拿到正分，真正可能造成人脸问题的 T5、T3 被扣分最多，修复文字的 T4 还拿到一点正分。T1 同一轮并行发了角色图和配乐两个调用，所以同时收到 R1 的扣分和 R2 的加分；如果需要更细，可以把同一轮里不同 tool_call 的 token 分开挂优势。T2 没有产出资产，只承担 Hook 与成本项；T7 是控制依赖，挂全局优势（见下文）。</figcaption>
+</figure>
+<div class="code"><div class="ch">带域过滤的反向 BFS（与上图 JS 中运行的逻辑相同）</div><button class="cp" type="button">复制</button><pre><code>from collections import deque
+
+def trace_rubric_turns(final_asset_id, rubric_domain, lineage_graph, tool_meta):
+    """从成片出发沿血缘图反向切片，返回与该细则相关的 (turn_id, depth) 列表。
+    lineage_graph[asset_id] = {"turn_id": int, "tool_name": str, "inputs": [parent_id, ...]}
+    """
+    blamed_turns = []
+    queue = deque([(final_asset_id, 0)])
+    visited = {final_asset_id}
+
+    while queue:
+        curr, depth = queue.popleft()
+        node = lineage_graph.get(curr)
+        if not node:
+            continue
+        meta = tool_meta[node["tool_name"]]
+        is_blameable = rubric_domain in meta["blameable_domains"]
+        is_passthrough = rubric_domain in meta["pass_through_domains"]
+
+        if not is_blameable and not is_passthrough:   # 例如查人脸时遇到 generate_bgm：剪枝
+            continue
+        if is_blameable:                               # 只有能决定该维度质量的轮次才分到优势
+            blamed_turns.append((node["turn_id"], depth + 1))
+        for parent in node["inputs"]:                  # 可归责或透传：继续向上游回溯
+            if parent not in visited:
+                visited.add(parent)
+                queue.append((parent, depth + 1))
+    return blamed_turns</code></pre></div>
+<h4>多镜头长片：精确到“哪一镜”</h4>
+<p>如果成片有 vid_01 到 vid_05 五段镜头，R1 报“第 4 镜（18–24 秒）女主换脸了”，光靠静态域会把 5 个镜头都查出来。解法同样是确定性的：render_timeline 的参数里写明了每个片段的起止时间（vid_04 → [18.0s, 24.0s]）。让 Judge 在给 R1 打分时顺带输出故障的时间戳或镜头号，Harness 查时间轴把起点从成片缩小到 vid_04，再跑同一段 BFS，就只会锁定 vid_04 ← kf_04 ← char_01，不会错怪其他镜头。</p>
+<h4>两个隐式依赖的边界情况</h4>
+<p><strong>(1) 看了图，但入参里没传 asset_id。</strong>如果“审片后决定生视频”发生在同一轮（&lt;thought&gt;检查 kf_001 通过&lt;/thought&gt; + image_to_video(kf_001)），那这一轮本来就是 vid_001 的生产者，天然在链上。麻烦的是另一种情况：模型看了 kf_01 觉得不满意，没有把它传进入参，而是自己重写 Prompt 生成了 kf_02。这时 Harness 可以额外记一条<strong>上下文观测弱边</strong> <span class="tag c"></span>（context observation edge）：如果第 t 轮的上下文里刚把 kf_01 作为高分辨率图喂给了模型，且第 t 轮随后生成了同类型的替代资产 kf_02，就记一条 kf_01 → kf_02 的弱依赖边，权重打折（如 0.3）。这样重抽决策能被归因到，又不会把前面的废稿“洗白”。</p>
+<p><strong>(2) 不产出资产的全局控制步。</strong>load_skill、写全局分镜计划、主控派发子任务、最终交付，这些轮次不产生任何 asset_id，按数据依赖永远遍历不到。在程序切片的语言里，它们属于<strong>控制依赖</strong>而不是数据依赖。处理方式是：所有不产出具体资产的统筹轮次，默认挂在整条轨迹的全局优势 Â<sub>i</sub><sup>global</sup>（全部细则的加权总分）上；只有具体生产或修改资产的轮次，才走血缘切片。</p>
+<blockquote class="take"><p>血缘归因好不好做，大部分不是算法问题，而是 Harness 接口设计问题。</p><cite>如果工具接口允许模型随便传裸 URL、凭记忆手写文件路径，或者把“生图 + 修图 + 生视频 + 配乐”封装成一个黑盒超级工具，血缘图就是一团乱麻，RL 算法再怎么改也救不回来。只要 Harness 从第一天起强制“原子化工具 + 强类型 asset_id + 静态域元数据”，反向切片就是 30 行确定性 BFS。</cite></blockquote>
+
+<h3 id="p6-sub">6.4 子会话：好 Worker 不该被坏 Worker 连累</h3>
+<p>主 Agent 派生了三个隔离上下文的 Worker：A 做主角三视图（局部表现很好），B 做雨夜场景关键帧（手部画崩），C 做古风悬疑 BGM（很好）。因为 B 拖后腿，成片只有 35 分，组内全局优势为负。如果把这个负优势直接广播给主控和所有 Worker，A 和 C 会因为别人的错误吃负梯度，模型很快就会忘记怎么画好角色、配好乐。</p>
+<p>工程上主控和 Worker 通常共享同一套 VLM 参数 θ（靠不同的 System / Skill 提示进入不同角色）。处理分两步：先把“主控为根、Worker 为叶”的执行树<strong>展平</strong>成各自独立的训练样本，每条只包含该角色当时真实看到的干净上下文（双轨日志的 session_id 在这里起作用）；再给每个 Worker 构造<strong>混合优势</strong>：</p>
+<div class="fm">A<sub>worker</sub><sup>(k)</sup> = α · A<sub>local</sub><sup>(k)</sup> + (1 − α) · A<sub>global</sub><span class="c">A<sub>local</sub> 来自轻量 Judge 只核验 Worker k 交付的单项资产：是否满足主控下发的子任务简报、是否与 principal_nodes 一致。α 通常取 0.6–0.8。</span></div>
+<figure class="fig" id="fig-alpha">
+<div class="fig-h">拖动 α，看三个 Worker 的最终优势</div>
+<p class="fig-s">A<sub>local</sub>：Worker A +0.9，Worker B −0.8，Worker C +0.7；A<sub>global</sub> = −0.8。</p>
+<div class="rg"><label for="alpha">α（局部优势的权重）</label><b id="alphaV">0.70</b><input id="alpha" type="range" min="0" max="1" step="0.05" value="0.7" style="grid-column:1/-1"></div>
+<div class="bars" id="alphaBars"></div>
+<div class="out" id="alphaOut"></div>
+</figure>
+<p>主控自己的功过分两类：<strong>派发质量</strong>（拆分合理、不遗漏约束、可并行的子任务确实并发了）和<strong>验收与兜底</strong>（Worker B 交了烂图，主控在后续轮次识别出来并打回重画，成片被拉回高分，主控拿高正优势；如果盲目放行去生视频，主控吃全局负优势）。</p>
+
+<h3 id="p6-cmp">6.5 五条路线对比</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">路线</th><th>解决什么</th><th>抗“不撞态”与抽卡噪声</th><th>防跨模态连坐</th><th>额外开销</th><th style="width:20%">适合的阶段</th></tr></thead>
+<tbody>
+<tr><td><strong>1. GiGPO + 软聚类</strong></td><td>低成本利用自然重复的中间状态</td><td>弱（像素不撞态，软聚类有噪声）</td><td>弱</td><td>很低</td><td>原型或纯文本工具路由</td></tr>
+<tr><td><strong>2. Tree-GRPO 快照分叉</strong></td><td>主动构造相同状态，比较岔路口的决策</td><td>强（像素级相同状态）</td><td>中</td><td>中（复用前序资产，无 Critic）</td><td>Stage 2 审片纠错、运镜</td></tr>
+<tr><td><strong>3. 血缘 DAG + 分项回传</strong></td><td>按真实资产因果定向归因</td><td>强（不同模态分支解耦）</td><td>强</td><td>很低（复用 Harness 血缘与细则）</td><td>所有阶段的底座</td></tr>
+<tr><td><strong>4. Hindsight 归因 / PBRS</strong></td><td>同一条链内前后步骤的语义功过</td><td>中（取决于 VLM 诊断准确率）</td><td>强</td><td>中（多一次裁判推理）</td><td>配合 DAG 做链内定责</td></tr>
+<tr><td><strong>5. Turn-level Critic（VAPO）</strong></td><td>超长、小 batch 下的端到端信用传播</td><td>中弱（受扩散随机性与跨题漂移影响）</td><td>中</td><td>高（多模态 Critic 显存 + 预训练）</td><td>20 轮以上的长片、时间轴编辑</td></tr>
+</tbody></table></div>
+
+<h3 id="p6-stack">6.6 组合起来：三层正交的信用分配</h3>
+<p>如果问“明天让你负责即梦 Agent RL 的信用分配，选哪一个”，答案不是单选，因为这几条路线分别切的是不同的维度，可以叠加：</p>
+<figure class="fig">
+<div class="fig-h">三层各切一个维度</div>
+<div style="display:grid;gap:6px;margin-top:8px">
+<div style="background:#0a5cff;color:#fff;border-radius:8px;padding:12px 16px"><b>第一层 · 空间与因果维：血缘 DAG × 分项细则</b><br><span style="font-size:14px">零额外算力。把人脸、文字、运镜、配乐等分项优势路由给各自的祖先轮次；子会话用局部资产分做混合优势。先消掉跨模态连坐。</span></div>
+<div style="background:var(--blue-s);border-radius:8px;padding:12px 16px"><b>第二层 · 时间与决策维：里程碑快照分叉</b><br><span style="font-size:14px;color:var(--ink2)">只在角色定妆完成、审片发现瑕疵、进入高成本 Seedance 之前等高熵岔路口打快照分叉，用较低的前序复算成本换像素级相同状态下的 Q(s,a) − V(s)。专攻“局部修 vs 整图重抽”“运镜 Prompt 怎么写”。</span></div>
+<div style="background:var(--grey-s);border-radius:8px;padding:12px 16px"><b>第三层 · 链内深度：Hindsight 调制，远期过渡到 Turn-level VAPO</b><br><span style="font-size:14px;color:var(--ink2)">对超过 6 步的深血缘链，由终局裁判顺带输出轮级归因权重做软调制；业务走向 20–50 轮长片、分叉成本扛不住时，用积累的高质量轨迹预训练轮级 Critic，接入 PBRS + Turn-level VAPO。</span></div>
+</div>
+</figure>
+<blockquote class="take why"><p>信用分配不是在选一个算法，而是在问：这一维的因果，能不能用确定性信息切开？</p><cite>空间上的因果，Harness 的血缘图已经知道了，用规则切；决策上的因果，规则不知道，但环境可以分叉，用对照实验切；剩下切不开的链内细节，才交给 VLM 判断或学出来的价值函数。越往下越贵、越不确定，所以顺序不能反。</cite></blockquote>
+</section>

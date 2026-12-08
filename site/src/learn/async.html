@@ -1,0 +1,190 @@
+<header class="chead">
+<h1>异步与训推一致：样本到底是谁生成的</h1>
+<p class="thesis">第 5 章说，agent 任务里分离加异步才划算。异步的代价是：训练器拿到的样本，不再是当前这个策略生成的。即使不异步，推理引擎和训练引擎算出来的概率也不完全相同。这一章先算清时间花在哪里、为什么非异步不可，再把“样本来自哪个策略”拆成几项误差，逐项看 staleness 控制、TIS、ICE-POP、R3 各修的是哪一项。</p>
+<div class="goals">
+<div><div class="gh">读完这一章，你应该能</div>
+<ul>
+<li>用 Amdahl 定律估算加速生成能省多少时间，算出要多少条在途轨迹才能喂饱引擎</li>
+<li>说出异步的三种做法和它们共有的长度偏差</li>
+<li>定义 staleness，比较“版本上限”和“入池门控”两种控制方式</li>
+<li>区分 q、p₀、p<sub>θ</sub> 三个策略，说清 ρ 和 r 各管什么</li>
+<li>说出 TIS 和 ICE-POP 对离群 token 的不同态度，以及 R3 为什么只对 MoE 有用</li>
+</ul></div>
+<div class="pre"><div class="gh">先修</div><p><a href="learn-rl.html"><b>1</b>强化学习从零</a> <a href="learn-system.html"><b>5</b>训练系统</a></p><p>需要第 1 章的重要性采样（1.6）和 PPO 比值（1.7），以及第 5 章的共卡与分离（5.5）。</p></div>
+</div>
+</header>
+
+<section class="part" id="as-amdahl">
+<h2><span class="dot"></span>6.1 时间花在哪里：Amdahl 定律</h2>
+<p class="lede">想让 agent 训练更快，第一反应是让模型生成得更快。先算一算这能省多少。</p>
+<div class="def"><span class="t">Amdahl 定律</span>
+<p>整体能快多少，取决于被加速的那部分原来占多少时间。如果一项工作里比例 f 的部分被加速 k 倍，整体加速是 1 / ((1 − f) + f / k)。f 很小时，k 再大也没用。</p></div>
+<p>一条 agent 样本的墙钟时间里，GPU 只在 decode 那一小段工作：沙箱启动、工具执行、评测都在 CPU 侧，GPU 在等。一次任务 100 秒里如果 80 秒在等网页和工具，生成加速十倍，整项任务也只从 100 秒变成 82 秒。</p>
+<figure class="fig lab" id="fig-amdahl">
+<div class="fig-h">生成加速 k 倍，整条样本快多少</div>
+<p class="fig-s">上面一条是加速前一条样本的墙钟时间，下面一条是加速后。蓝色是 GPU 在生成，琥珀色是等沙箱、工具和评测。</p>
+<div class="rg"><span>GPU 生成占墙钟时间的比例 f</span><b id="amFV">20%</b><input type="range" id="amF" min="5" max="100" step="5" value="20" aria-label="生成时间占比"></div>
+<div class="rg"><span>生成加速倍数 k</span><b id="amKV">10</b><input type="range" id="amK" min="1" max="20" step="1" value="10" aria-label="加速倍数"></div>
+<div class="rg"><span>一个引擎能同时 decode 的请求数</span><b id="amCV">256</b><input type="range" id="amC" min="32" max="1024" step="32" value="256" aria-label="引擎并发"></div>
+<div class="sx w560"><svg id="amSvg" viewBox="0 0 820 130" role="img" aria-label="加速前后一条样本的时间构成"></svg></div>
+<div class="out" id="amOut"></div>
+<figcaption><b>看什么：</b>第二个读数更重要。一条轨迹只有 f 的时间在占用引擎，其余时间在等环境；要让引擎的每个槽位都有活干，在途的轨迹数要是引擎并发的 1/f 倍。f = 20% 时，256 的并发需要约 1,280 条在途轨迹，背后就是 1,280 个同时活着的沙箱。这就是第 4 章的规模阶梯和这一章的异步问题连在一起的地方。</figcaption>
+</figure>
+<p class="src">更细的墙钟分解（轮数、每轮 token、decode 速度、工具时间）见 <a href="agentic-rl-slime.html#s10">Agentic RL 精读 §10</a> 的实验。</p>
+</section>
+
+<section class="part" id="as-async">
+<h2><span class="dot"></span>6.2 异步与长尾</h2>
+<p class="lede">同步 RL 要等一个 batch 里所有轨迹都完成。agent 轨迹的长短相差一到两个数量级，于是整轮都在等最慢的那几条。</p>
+<p>公开材料里的数字：StepFun 的 search agent 中，约 5% 的样本占了约 80% 的生成成本；MiMo 的 25 个数据源之间，平均生成 token 数相差约 90 倍。异步让训练器不必等最慢的轨迹，业界大致有三种做法：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>做法</th><th>怎么做</th><th>好处</th><th>代价</th></tr></thead>
+<tbody>
+<tr><td><strong>Partial rollout</strong></td><td>多提交一些，凑够一批完整的就中止其余；没写完的前缀存起来，下一轮用新权重接着写</td><td>每轮边界确定，便于存档和恢复</td><td>被中断的多是最长、最难的轨迹，越有价值的样本越旧；续写要重新 prefill</td></tr>
+<tr><td><strong>全流式异步</strong></td><td>生成池跨轮维持固定数量的在途轨迹，训练只取已完成的</td><td>吞吐最高（DORA 称比同步快 2–4 倍）</td><td>样本有多旧没有自然上限，必须另加控制</td></tr>
+<tr><td><strong>窗口 FIFO</strong></td><td>按到达顺序取样本，但允许在一个窗口 W 内跳过没完成的</td><td>用 W 在“先来先用”和“谁快用谁”之间调节</td><td>窗口内仍有长度偏差</td></tr>
+</tbody></table></div>
+<p class="src">整理自 <a href="rl-infra-slime.html#s12">RL Infra 精读 §12</a>；slime 的 partial rollout 和 fully async 分别对应前两种。</p>
+<p>三种做法有一个共同的副作用：<strong>谁先完成，谁先进 batch</strong>。短轨迹（很快就放弃的、任务本来就简单的）会主导早期的 batch，训练分布被悄悄推向“短”。缓解办法是按数据来源限制并发，间接控制每类样本的比例，或者丢弃过早返回的短样本，让 batch 的长度分布平滑地过渡到稳态。</p>
+<blockquote class="take"><p>异步解决的是“等”，制造的是“偏”。</p><cite>同步训练浪费时间，但它的 batch 是对任务分布的一次干净抽样。异步把时间省下来，代价是 batch 的构成开始依赖“谁跑得快”：短轨迹先到、长轨迹被中断续写、慢任务的样本更旧。每一种偏差单独看都不大，合在一起，模型学到的就可能是“快速结束”而不是“做对”。所以异步系统要监控的不只是吞吐，还有 batch 的长度分布和来源比例是否稳定。</cite></blockquote>
+</section>
+
+<section class="part" id="as-stale">
+<h2><span class="dot"></span>6.3 Staleness：样本有多旧</h2>
+<p class="lede">异步时，训练器在更新，推理引擎还在用旧权重生成。一条轨迹甚至可能跨越好几个版本。</p>
+<div class="def"><span class="t">Staleness<small>陈旧度</small></span>
+<p>训练器使用一条样本时的权重版本，减去生成这条样本的权重版本。一条轨迹如果由几个版本接力生成，按最旧的那个算。版本 π₀ 生成的数据交给 π₁ 训练，staleness 就是 1。</p></div>
+<figure class="fig" id="fig-stale">
+<div class="fig-h">一条轨迹跨过三个版本</div>
+<p class="fig-s">上方是训练器的版本推进；下方是一条长轨迹，它的前几轮由 v6 生成，中途权重更新，后面几轮由 v7、v8 接着写。</p>
+<div class="sx w640"><svg viewBox="0 0 860 210" role="img" aria-label="一条轨迹由三个权重版本接力生成">
+<g font-size="12.5" text-anchor="middle">
+<text x="12" y="34" text-anchor="start" font-weight="700" fill="var(--ink)">训练器</text>
+<rect x="110" y="18" width="150" height="26" rx="5" fill="var(--violet-s)" stroke="var(--violet)"/><text x="185" y="36" fill="var(--ink)">训练 → v6</text>
+<rect x="270" y="18" width="150" height="26" rx="5" fill="var(--violet-s)" stroke="var(--violet)"/><text x="345" y="36" fill="var(--ink)">训练 → v7</text>
+<rect x="430" y="18" width="150" height="26" rx="5" fill="var(--violet-s)" stroke="var(--violet)"/><text x="505" y="36" fill="var(--ink)">训练 → v8</text>
+<rect x="590" y="18" width="150" height="26" rx="5" fill="var(--violet-s)" stroke="var(--violet)"/><text x="665" y="36" fill="var(--ink)">训练 → v9</text>
+<rect x="750" y="18" width="100" height="26" rx="5" fill="var(--hl-soft)" stroke="var(--hl-edge)" stroke-width="2"/><text x="800" y="36" font-weight="700" fill="var(--ink)">用这条</text>
+</g>
+<g stroke="var(--line-strong)" stroke-dasharray="3 4"><path d="M260 50 V150"/><path d="M420 50 V150"/><path d="M580 50 V150"/><path d="M740 50 V150"/></g>
+<text x="12" y="104" font-weight="700" font-size="12.5" fill="var(--ink)">一条轨迹</text>
+<g font-size="12" text-anchor="middle">
+<rect x="110" y="88" width="40" height="24" rx="4" fill="#0a5cff"/><text x="130" y="104" fill="#fff">a₁</text>
+<rect x="152" y="88" width="56" height="24" rx="4" fill="#ffb400"/><text x="180" y="104" fill="#111">o₁</text>
+<rect x="210" y="88" width="46" height="24" rx="4" fill="#0a5cff"/><text x="233" y="104" fill="#fff">a₂</text>
+<rect x="264" y="88" width="80" height="24" rx="4" fill="#ffb400"/><text x="304" y="104" fill="#111">o₂</text>
+<rect x="346" y="88" width="70" height="24" rx="4" fill="#5b8cff"/><text x="381" y="104" fill="#fff">a₃</text>
+<rect x="424" y="88" width="60" height="24" rx="4" fill="#ffb400"/><text x="454" y="104" fill="#111">o₃</text>
+<rect x="486" y="88" width="56" height="24" rx="4" fill="#9db7ff"/><text x="514" y="104" fill="#111">a₄</text>
+</g>
+<g font-size="11.5" fill="var(--ink2)" text-anchor="middle"><text x="183" y="132">由 v6 生成</text><text x="381" y="132">由 v7 生成</text><text x="514" y="132">由 v8 生成</text></g>
+<text x="12" y="180" font-size="12.5" fill="var(--ink)">训练器在 v9 之后使用它：staleness = 9 − 6 = <tspan font-weight="700">3</tspan>（按最旧的 token 算）。每个 token 都要带着生成它的版本和当时的 log q，</text>
+<text x="12" y="200" font-size="12.5" fill="var(--ink)">不能用一个“当前采样器”替代整条回答。</text>
+</svg></div>
+</figure>
+<p>控制 staleness 有三条路线：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>路线</th><th>机制</th><th>代表</th></tr></thead>
+<tbody>
+<tr><td><strong>版本上限，事后丢弃</strong></td><td>每条轨迹记下涉及的版本，最旧的那个和当前版本相差超过 τ 就丢掉</td><td>GLM-5；Ring-1T 用“被中断次数”代替版本号</td></tr>
+<tr><td><strong>入池门控，事前限流</strong></td><td>在途轨迹数不超过 S × B（S 是允许的最大陈旧度，B 是每步训练消费的 batch），新样本最多等约 S 步就被用掉</td><td>蚂蚁 Ling 2.6 / Ring-2.6，报告称与同步基线相比无损</td></tr>
+<tr><td><strong>在 loss 里掩码或截断</strong></td><td>承认找不回生成每个 token 时的精确训练端策略，用 rollout 记下的 log q 当分母，比值越界的 token 截断或掩掉</td><td>GLM 的 DIS、MiMo、DeepSeek-V4.1、StepFun、LongCat</td></tr>
+</tbody></table></div>
+<p class="src">整理自 <a href="rl-infra-slime.html#s13">RL Infra 精读 §13</a>，那里有一个比较门控与不门控的离散模拟。</p>
+<p>前两条的区别值得记住：版本上限是<strong>事后检查</strong>，生成完了才发现太旧，算力已经花掉了；入池门控是<strong>事前限流</strong>，从源头减少变旧的样本，浪费更少。第三条不在系统层控制，而是在 loss 里处理，下一节的 TIS、ICE-POP 是它的基本工具。</p>
+</section>
+
+<section class="part" id="as-three">
+<h2><span class="dot"></span>6.4 三个策略，以及训推为什么不一致</h2>
+<p class="lede">教科书的 PPO 只有两个策略：采样用的旧策略，和正在更新的新策略。LLM 系统里实际有三个。</p>
+<figure class="fig" id="fig-three">
+<div class="fig-h">三个策略，两个比值</div>
+<div class="sx w640"><svg viewBox="0 0 860 190" role="img" aria-label="推理引擎的 q、训练引擎冻结的 p0、正在更新的 p_theta，以及 ρ 和 r 两个比值">
+<g text-anchor="middle">
+<rect x="20" y="30" width="220" height="80" rx="12" fill="var(--blue-s)" stroke="var(--blue)" stroke-width="2"/><text x="130" y="60" font-size="16" font-weight="700" fill="var(--ink)">q</text><text x="130" y="82" font-size="12.5" fill="var(--ink2)">推理引擎采样时的分布</text><text x="130" y="100" font-size="12" fill="var(--mute)">随 token 一起返回的 log q</text>
+<rect x="320" y="30" width="220" height="80" rx="12" fill="var(--soft)" stroke="var(--ink2)" stroke-width="2"/><text x="430" y="60" font-size="16" font-weight="700" fill="var(--ink)">p₀</text><text x="430" y="82" font-size="12.5" fill="var(--ink2)">训练引擎用同一份权重重算</text><text x="430" y="100" font-size="12" fill="var(--mute)">冻结，不带梯度</text>
+<rect x="620" y="30" width="220" height="80" rx="12" fill="var(--violet-s)" stroke="var(--violet)" stroke-width="2"/><text x="730" y="60" font-size="16" font-weight="700" fill="var(--ink)">p<tspan font-size="11" dy="4">θ</tspan></text><text x="730" y="82" font-size="12.5" fill="var(--ink2)">正在更新的策略</text><text x="730" y="100" font-size="12" fill="var(--mute)">带梯度</text>
+</g>
+<g font-size="13" text-anchor="middle">
+<path d="M240 130 Q280 160 320 130" fill="none" stroke="var(--ink2)" stroke-width="1.6"/><text x="280" y="176" font-weight="700" fill="var(--ink)">ρ = p₀ / q</text>
+<path d="M540 130 Q580 160 620 130" fill="none" stroke="var(--ink2)" stroke-width="1.6"/><text x="580" y="176" font-weight="700" fill="var(--ink)">r = p<tspan font-size="10" dy="3">θ</tspan><tspan dy="-3"> / p₀</tspan></text>
+</g>
+<text x="20" y="18" font-size="12" fill="var(--mute)">ρ 管“采样的引擎和训练的引擎不同”（TIS、ICE-POP、R3 修它）；r 管“同一批数据上更新走得太远”（PPO clip 管它）</text>
+</svg></div>
+<figcaption><b>读法：</b>两个比值各管一件事，混在一起就说不清每项修正在修什么。即使加载同一个 checkpoint，q 和 p₀ 也不会逐位相同。来源：<a href="llm-rl-slime.html#s11">LLM-RL 精读 §11</a>。</figcaption>
+</figure>
+<p>q 和 p₀ 的差异从四个地方来：</p>
+<ul>
+<li><strong>精度与 kernel。</strong>FP8 量化、不同的注意力和矩阵乘实现、batch 形状改变导致的累加顺序变化，都会让 logits 有微小扰动。一阶近似下，log q<sub>a</sub> − log p<sub>a</sub> ≈ δ<sub>a</sub> − Σ<sub>j</sub> p<sub>j</sub> δ<sub>j</sub>：所有 token 一起平移的部分被消掉，只有 token 之间不同的扰动才改变概率。注意“可复现”不等于“相等”：两边各自确定，只保证各自每次一样。</li>
+<li><strong>离散选择。</strong>MoE 的 top-k 路由是不连续的：两个专家的打分只差一点点，就可能选出不同的专家，输出随之突变，一阶近似失效，产生的往往是离群的大偏差。</li>
+<li><strong>采样变换。</strong>temperature 和 top-p 改变了 q 本身。top-p 只在累计概率达到阈值的候选里重新归一化：模型给某 token 0.2，候选集合总质量是 0.5，实际采样概率就是 0.4。把原始的 0.2 当成行为概率，比值就算错了。</li>
+<li><strong>参数过期。</strong>就是上一节的 staleness：样本在 v<sub>s</sub> 生成、在 v<sub>t</sub> 使用，差异 = （v<sub>t</sub> 与 v<sub>s</sub> 之间的参数变化）+（同一版本下两个引擎的差异）。确定性 kernel 只能减小后一项。</li>
+</ul>
+<p>平均差异往往很小，为什么还要管？三个原因。第一，第 1 章证明 baseline 不改变期望时，要求样本来自当前策略；样本来自 q 时，GRPO 的组均值会漏进梯度。第二，长回答里总有几个 token 的 ρ 很大或很小，它们在梯度里的权重会失控。第三，偏差会累积：每一步的小偏差改变下一轮的策略，表现为训练后期 reward 突然坍塌。</p>
+</section>
+
+<section class="part" id="as-fix">
+<h2><span class="dot"></span>6.5 TIS、ICE-POP 与 R3</h2>
+<p class="lede">前两个在 loss 上事后补救，第三个从源头消掉一类差异。</p>
+<p><strong>TIS（Truncated Importance Sampling，截断重要性采样）</strong>就是第 1 章的重要性采样：样本来自 q，想要 p₀ 下的期望，每个 token 乘上 ρ = p₀ / q。直接乘方差太大，所以把 ρ 截断在上限 U（slime 默认 2），并且这个权重不求导：</p>
+<div class="fm">ℓ<sup>TIS</sup> = sg( min(ρ, U) ) · ℓ<sup>PPO</sup><span class="c">sg 表示 stop gradient。截断带来一个已知的偏差：ρ 超过 U 的部分被低估。它是逐 token 的近似，没有修正前缀本身的分布；整条序列的 ρ 连乘，方差随长度指数增长，不可用。</span></div>
+<p>算一个 token：log q = −2.30，log p₀ = −1.20，ρ = e<sup>1.10</sup> ≈ 3.0，被截到 2。这个 token 的梯度乘上 2，而不是完整的重要性采样要求的 3。</p>
+<p><strong>ICE-POP</strong> 把截断换成区间：ρ 在 [L, U]（默认 [0.5, 2]）之内保留原始权重，之外贡献为零。同一个 ρ = 4，TIS 给 2，ICE-POP 给 0。两者对离群 token 的态度不同：TIS 认为“方向可信，只限制力度”；ICE-POP 认为“比值离 1 太远，说明这个 token 的数值本身出了问题，连方向都不可信”。</p>
+<figure class="fig lab" id="fig-tis">
+<div class="fig-h">TIS 和 ICE-POP 各保留了多少学习信号</div>
+<p class="fig-s">灰色区域是 ρ 的分布：大部分 token 的 log ρ 服从均值使 E[ρ] = 1 的正态分布，再按比例混入一些离群 token（模拟路由翻转）。三条线是三种权重：不修正（w = ρ）、TIS、ICE-POP。</p>
+<div class="rg"><span>训推差异 σ（log ρ 的标准差）</span><b id="tiSV">0.10</b><input type="range" id="tiS" min="0.01" max="0.8" step="0.01" value="0.1" aria-label="训推差异"></div>
+<div class="rg"><span>上界 U</span><b id="tiUV">2.0</b><input type="range" id="tiU" min="1.2" max="5" step="0.1" value="2" aria-label="上界"></div>
+<div class="ctrl"><span class="lab">离群 token</span><button class="sg" type="button" data-to="0" aria-pressed="false">没有</button><button class="sg" type="button" data-to="0.01" aria-pressed="true">1%</button><button class="sg" type="button" data-to="0.05" aria-pressed="false">5%</button></div>
+<div class="sx w560"><svg id="tiSvg" viewBox="0 0 820 260" role="img" aria-label="ρ 的分布与三种权重函数"></svg></div>
+<div class="out" id="tiOut"></div>
+<figcaption><b>看什么：</b>σ 小于 0.2 时，两种方法几乎不动任何 token，差别全在离群的那一小撮：TIS 让它们以权重 U 继续贡献梯度，ICE-POP 把它们整个扔掉。把 σ 拉到 0.5 以上，ICE-POP 开始扔掉大量正常 token，保留的信号明显少于 TIS。所以先看自己训练里的 |log p − log q|：均值小的时候，选哪个主要取决于离群 token 是什么。如果它们主要来自 MoE 路由翻转，方向确实不可信。</figcaption>
+</figure>
+<p><strong>R3（Rollout Routing Replay）</strong>针对 MoE 的离散选择。推理引擎生成时把每个 token、每一层选中的专家编号记下来，训练时强制使用同样的专家；门控权重仍由训练端自己的打分计算，梯度照常流过。它消掉的是“专家选择不同”这一项，数值差异仍在。代价是存储：32K token、75 个 MoE 层、top-8，一条回答约 2000 万个专家编号，按 int32 约 79 MB。对 dense 模型没有意义。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>机制</th><th>针对的误差</th><th>代价</th></tr></thead>
+<tbody>
+<tr><td>PPO clip</td><td>多次更新的步长 r = p<sub>θ</sub> / p₀</td><td>被裁剪的 token 梯度为零</td></tr>
+<tr><td>TIS</td><td>引擎差异 ρ = p₀ / q，逐 token</td><td>ρ > U 的部分被低估</td></tr>
+<tr><td>ICE-POP</td><td>同上</td><td>区间外的 token 丢失学习信号</td></tr>
+<tr><td>R3</td><td>MoE 专家选择的不连续差异</td><td>token × 层数 × k 的存储</td></tr>
+</tbody></table></div>
+<p class="src">还有 Score Centering 等机制和完整的组合规则，见 <a href="llm-rl-slime.html#s18">LLM-RL 精读 §18</a>；TIS、ICE-POP、R3 的源码逐行解读在 <a href="llm-rl-slime.html#s14">§14</a>–<a href="llm-rl-slime.html#s16">§16</a>。</p>
+<p>怎么判断要不要上这些修正？看一个指标：训练端重算的 log p 和 rollout 记下的 log q 之差的绝对值（slime 里叫 <code>train_rollout_logprob_abs_diff</code>）。它小且平稳，修正的收益有限；它大或者有尖峰，再按“MoE 先上 R3，普遍的小偏差用 TIS，离群多用 ICE-POP”的顺序选。</p>
+<blockquote class="take why"><p>所有这些修正，都是在回答同一个问题：这个 token 的梯度，该按谁的概率来算？</p><cite>策略梯度的推导假设样本来自正在优化的策略。现实里样本来自另一个引擎、另一个版本、另一套采样规则。staleness 控制从系统层减少“另一个版本”，R3 从源头消掉“另一个路由”，TIS 和 ICE-POP 在 loss 里对剩下的差异做加权。理解了这一点，新出的修正方法都可以先问：它处理的是哪一项差异，用的是减少、消除还是加权。</cite></blockquote>
+</section>
+
+<section class="part" id="as-agentic">
+<h2><span class="dot"></span>6.6 Agent 轨迹上的新来源</h2>
+<p class="lede">多轮轨迹还会出现单轮里没有的 off-policy 来源。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>来源</th><th>发生了什么</th><th>处理</th></tr></thead>
+<tbody>
+<tr><td>一条轨迹跨多个版本</td><td>分钟级的运行跨过了几次权重更新，不同轮由不同版本生成</td><td>逐 token 记录版本和 log q；staleness 按最旧的 token 算</td></tr>
+<tr><td>历史被重写</td><td>压缩、摘要换掉了前缀；旧轮的 token 还在，条件已经变了</td><td>切成新片段（第 3 章的 FORK）</td></tr>
+<tr><td>重新分词漂移</td><td>回传的历史在边界处差几个 token</td><td>覆盖那一小段并置 mask 为 0（REALIGN），太多则 FORK</td></tr>
+<tr><td>外来的 assistant 消息</td><td>harness 自己插入的、不是本模型生成的内容</td><td>mask 为 0，没有 log q</td></tr>
+</tbody></table></div>
+<p class="src">整理自 <a href="agentic-rl-slime.html#s6">Agentic RL 精读 §6</a>。</p>
+<p>两个推论。第一，序列级的比值在 agent 轨迹上更不可用：10<sup>5</sup> 个 token 的连乘，一部分还来自不同版本，方差没有意义；逐 token 的 TIS、ICE-POP 加逐 token 的版本记录，才是实际可用的形态。第二，单轮时常说“每批数据只更新一次，r ≡ 1，PPO clip 不起作用”；在 agent 训练里这几乎不成立，partial rollout、多个 microbatch、跨版本续写都让 r ≠ 1 成为常态，clip 和掩码真的在起作用。</p>
+</section>
+
+<section class="part" id="as-recap">
+<h2><span class="dot"></span>6.7 小结与自测</h2>
+<div class="recap"><ol>
+<li>Amdahl：只加速生成，整体收益受环境时间限制；在途轨迹数要按墙钟算，约为引擎并发的 1/f 倍。</li>
+<li>异步的三种做法：partial rollout、全流式、窗口 FIFO；共同代价是长度偏差，谁先完成谁先进 batch。</li>
+<li>Staleness = 使用时版本 − 生成时最旧版本。版本上限是事后丢弃，入池门控是事前限流，第三条路在 loss 里处理。</li>
+<li>三个策略 q、p₀、p<sub>θ</sub>：ρ = p₀/q 管引擎差异，r = p<sub>θ</sub>/p₀ 管更新步长。差异来自精度与 kernel、MoE 路由、采样变换、参数过期。</li>
+<li>TIS 截断（方向可信，限力度），ICE-POP 区间外丢弃（离群不可信），R3 重放路由（只对 MoE）。先看 |log p − log q| 再决定。</li>
+<li>Agent 轨迹多了跨版本、历史重写、重分词、外来消息四种来源；序列级比值不可用，clip 常态生效。</li>
+</ol></div>
+<div class="quiz">
+<details><summary>1. 一条样本 300 秒，其中 GPU 生成 60 秒。把推理换成快 3 倍的引擎，整条样本要多久？</summary><div><p>300 − 60 + 60/3 = 260 秒，只快了约 13%。f = 0.2，Amdahl 给出 1 / (0.8 + 0.2/3) ≈ 1.15 倍。</p></div></details>
+<details><summary>2. 全流式异步跑了一周，reward 在涨，但 batch 里的平均轨迹长度一直在变短。可能发生了什么？</summary><div><p>长度偏差：短轨迹先完成、先进 batch，训练分布被推向“短”；模型可能在学“快速结束”。查各数据源在 batch 里的比例、被中断和丢弃的轨迹长度，考虑按来源限并发或丢弃过早返回的样本。</p></div></details>
+<details><summary>3. 设 τ = 3、当前版本 10。由 v6、v7、v8 接力生成的轨迹，和由 v7、v8、v9 生成的轨迹，按版本上限规则各怎么处理？</summary><div><p>按最旧版本算：前者 10 − 6 = 4 > 3，丢弃；后者 10 − 7 = 3，保留。</p></div></details>
+<details><summary>4. 一个 token 的 log q = −3.0，log p₀ = −1.5。TIS（U = 2）和 ICE-POP（[0.5, 2]）各给它多大权重？</summary><div><p>ρ = e<sup>1.5</sup> ≈ 4.48。TIS 截到 2；ICE-POP 超出区间，给 0。</p></div></details>
+<details><summary>5. 一个 dense 模型，训练后期 reward 突然坍塌，|log p − log q| 有尖峰。R3 能帮上忙吗？</summary><div><p>不能，R3 只处理 MoE 的专家选择差异。dense 模型的尖峰更可能来自精度、kernel 或采样参数（比如 top-p 没在训练端对齐）；先排查这些，再考虑 TIS 或 ICE-POP 压住离群 token。</p></div></details>
+</div>
+<p class="deeper">想读得更深：<a href="rl-infra-slime.html#s12">RL Infra 精读 §12–14</a>（异步、staleness、训推不一致）、<a href="llm-rl-slime.html#s11">LLM-RL 精读 §11、§14–18</a>（三个策略与各项修正的源码）、<a href="agentic-rl-slime.html#s6">Agentic RL 精读 §6、§10</a>；<a href="rollout.html#mismatch">九步图解第 7 步：训推差异</a>；路线图里的 <a href="map.html#staleness">Staleness</a>、<a href="map.html#mismatch">三个策略与训推不一致</a>、<a href="map.html#tis">TIS 与 ICE-POP</a>。</p>
+</section>

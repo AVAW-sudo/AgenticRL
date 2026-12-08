@@ -1,0 +1,105 @@
+<header class="chead">
+<h1>信用分配：一个结果，怎样分给几十个动作</h1>
+<p class="thesis">一条 20 轮的轨迹最后只得到一个 0 或 1。前 10 轮兜圈子、后 10 轮修好了 bug，GRPO 会给这 20 轮的每个 token 同一个正的 advantage。信用分配（credit assignment）研究的就是：最终的回报，该怎样影响前面每一个动作。这一章先算清“广播”错在哪里，再讲比较一个动作好坏时必须固定的条件，最后看过程奖励、critic、按状态分组这几条路线各自的代价。</p>
+<div class="goals">
+<div><div class="gh">读完这一章，你应该能</div>
+<ul>
+<li>算出轨迹级 advantage 冤枉一个正确动作的概率</li>
+<li>写出 Q、V、A 的关系，说清比较两个动作时要固定哪些条件</li>
+<li>解释为什么“按相同观测分组比较动作”在 POMDP 里可能把好坏判反</li>
+<li>比较结果奖励加塑形、过程奖励模型、critic、按结构分配这几条路线的代价</li>
+<li>说出“奖励更密”和“信用分得更准”为什么不是一回事</li>
+</ul></div>
+<div class="pre"><div class="gh">先修</div><p><a href="learn-rl.html"><b>1</b>强化学习从零</a> <a href="learn-reward.html"><b>7</b>奖励</a></p><p>需要第 1 章的 baseline 与 advantage（1.4）、critic 与 GAE（1.5），第 7 章的 observation 与 state（7.2）。</p></div>
+</div>
+</header>
+
+<section class="part" id="cr-broadcast">
+<h2><span class="dot"></span>8.1 广播：同一个 A 给所有动作</h2>
+<p class="lede">GRPO 把回答级的 advantage 广播给所有 token。单轮时这只是“没有 token 级的信用分配”；多轮时，它变成了“没有轮级的信用分配”。</p>
+<p>看一个最简单的两轮任务。第一轮做对的概率是 p₁；第一轮做对以后，第二轮成功的概率是 p₂；只有两轮都对，奖励才是 1。现在拿一条“第一轮做对、第二轮失败”的轨迹：它的奖励是 0，组内标准化后 A &lt; 0，<strong>第一轮那个正确的动作也被惩罚了</strong>。这件事发生的概率就是 1 − p₂：第一轮做得对不对，它的信号都取决于第二轮的运气。</p>
+<p>换一个 baseline 就不会这样。如果用“第一轮做对之后的状态价值” V = p₂ 来衡量第一轮的动作：做对的动作把成功率从平均的 p₁p₂ 提高到 p₂，它的信用是 p₂ − p₁p₂ = p₂(1 − p₁) ≥ 0，不再依赖第二轮的运气。这就是<strong>轮级</strong>（turn-level）信用分配的想法。</p>
+<figure class="fig lab" id="fig-bcast">
+<div class="fig-h">轨迹级 advantage 冤枉了多少正确的第一步</div>
+<p class="fig-s">模拟 2 万组（G 条一组），只看“第一轮做对”的那些样本。左：轨迹级 GRPO 给它们的 advantage（红为负，灰为整组同分、A 为零）；右：用 V = p₂ 做 baseline 的轮级信用，恒为 p₂(1 − p₁)。</p>
+<div class="rg"><span>第一轮做对的概率 p₁</span><b id="bcP1V">0.50</b><input type="range" id="bcP1" min="0.1" max="0.9" step="0.05" value="0.5" aria-label="第一轮做对概率"></div>
+<div class="rg"><span>第一轮做对后，第二轮成功的概率 p₂</span><b id="bcP2V">0.50</b><input type="range" id="bcP2" min="0.1" max="0.9" step="0.05" value="0.5" aria-label="第二轮成功概率"></div>
+<div class="sx w560"><svg id="bcSvg" viewBox="0 0 820 230" role="img" aria-label="第一轮做对的样本拿到的 advantage 分布"></svg></div>
+<div class="out" id="bcOut"></div>
+<figcaption><b>看什么：</b>左边的分布分成两堆：第二轮成功的拿到正值，第二轮失败的拿到负值，后者的比例接近 1 − p₂。把 p₂ 拉低，被冤枉的比例跟着升高：第二步越难，第一步的正确动作越常被惩罚。平均下来轨迹级 advantage 仍然是正的，所以多采样可以“平均掉”这个噪声，但代价是方差，要更多样本。轮级信用没有这个问题，前提是你知道 V(第一轮做对之后) = p₂，而现实里它只能估计。</figcaption>
+</figure>
+<p class="src">这个例子来自 <a href="agentic-rl-slime.html#s4">Agentic RL 精读 §4</a>；逐步拆解广播怎样进入 loss，见<a href="rollout.html#broadcast">九步图解第 6 步</a>。</p>
+</section>
+
+<section class="part" id="cr-q">
+<h2><span class="dot"></span>8.2 Q、V 与比较条件</h2>
+<p class="lede">“这一步做得好不好”听起来简单，真要算，就得先说清楚：和什么比，在什么条件下比。</p>
+<div class="def"><span class="t">Action-value Q<small>动作价值</small></span>
+<p>Q(s, a)：在状态 s 做动作 a，之后按某个策略继续，预期能拿到的回报。只在最后成功时给 1 的任务里，Q 就是“做了 a 以后最终成功的概率”。V(s) 是在 s 按当前策略行动的平均回报。第 1 章的 advantage 写成 A(s, a) = Q(s, a) − V(s)：这个动作比“平均水平”好多少。</p></div>
+<p>注意 Q 的定义里藏着三个条件：<strong>起点状态 s</strong>、<strong>之后按什么策略继续</strong>（continuation policy）、<strong>以及评分规则和剩余预算</strong>。比较两个动作时，这些条件不一样，比出来的就不是动作本身的好坏。</p>
+<p>举个例子。表单保存任务里比较两个动作：“先核对再保存”和“直接保存”。按收集到的轨迹统计，核对的成功率 50%，直接保存 68%。看起来直接保存更好。但如果“核对”大多发生在缺必填字段的难情况（模型看到表单不对劲才会核对），“直接保存”大多发生在字段已经齐全的情况，那么差距可能完全来自起点不同。固定起点再比，结论可以反过来：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>起点</th><th>核对再保存</th><th>直接保存</th></tr></thead>
+<tbody>
+<tr><td>字段齐全</td><td>90%</td><td>80%</td></tr>
+<tr><td>缺必填字段</td><td>40%</td><td>20%</td></tr>
+<tr><td>混在一起（核对时 20% 齐全，直接保存时 80% 齐全）</td><td>50%</td><td>68%</td></tr>
+</tbody></table></div>
+<p class="src">设定数字，不是实验结果。例子来自<a href="reader.html#chapter-vision">导读：从 observation 到 reward</a>，那里可以拖动比例、切换后续策略。</p>
+<p>每一种起点下都是核对更好，混在一起却是直接保存更好。这是统计学里的辛普森悖论，在信用分配里它的含义很直接：<strong>advantage 衡量的是“比 baseline 好多少”，先要固定比较条件，这个数才有意义。</strong>给某一步写入一个分数只完成了训练接口，这个分数有没有比较对对象，需要另外检查。</p>
+</section>
+
+<section class="part" id="cr-group">
+<h2><span class="dot"></span>8.3 在相同的状态上比较动作</h2>
+<p class="lede">GRPO 在“同一道题”上比较整条回答。能不能在“同一个状态”上比较单个动作？</p>
+<p>这就是 <strong>GiGPO</strong>（Group-in-Group Policy Optimization）一类方法的思路。同一个任务采 G 条轨迹，除了照常算整条轨迹的组内 advantage，还在这些轨迹里找<strong>相同的状态</strong>（论文里叫 anchor state）：比如好几条轨迹都到达了同一个网页、同一个棋盘局面，在那里分别做了不同的动作。把这些动作放成一个小组，用各自之后拿到的回报做组内比较，就得到一个步级的 advantage，再和轨迹级的 advantage 加权合起来。它不需要 critic，也不需要额外采样，只是重新利用已有的轨迹。开源的 verl-agent、AgentFly 都有实现，能把步级 advantage 写回对应动作的 token。</p>
+<p>它的前提是“相同的状态”能被识别出来。在网页、桌面这类 POMDP 里，能比较的只有观测；而第 7 章说过，<strong>相同的观测不等于相同的状态</strong>。把两个看起来一样、实际不同的状态混在一个组里，就会重演上一节的辛普森悖论：</p>
+<figure class="fig lab" id="fig-anchor">
+<div class="fig-h">按观测分组：两个状态看起来一样时</div>
+<p class="fig-s">一组轨迹都到达了同一个观测：“表单页，看起来填好了”。背后其实有两种状态：字段齐全，或者缺一个必填字段。模型在这里要么核对、要么直接保存。成功率用上一节的设定。拖动滑块，改变两种动作各自是在哪种状态下发生的。</p>
+<div class="rg"><span>“核对”发生时，字段其实齐全的比例</span><b id="anCV">20%</b><input type="range" id="anC" min="0" max="100" step="5" value="20" aria-label="核对时齐全比例"></div>
+<div class="rg"><span>“直接保存”发生时，字段其实齐全的比例</span><b id="anDV">80%</b><input type="range" id="anD" min="0" max="100" step="5" value="80" aria-label="直接保存时齐全比例"></div>
+<div class="bars wide" id="anBars"></div>
+<div class="out" id="anOut"></div>
+<figcaption><b>看什么：</b>两个比例相等时，按观测分组得到的结论和按真实状态一致。比例差得越多，混合后的比较越偏，默认设置下符号已经反了：步级 advantage 会鼓励“直接保存”、惩罚“核对”，而在每一种真实状态下核对都更好。什么时候比例会不相等？当模型之前的动作或看到的历史，已经让它对“字段是否齐全”有所判断时；也就是说，策略本身就在利用观测没有显示的信息。</figcaption>
+</figure>
+<p>修法有几种方向：把历史一起纳入“状态”的定义（看到同样的页面、并且之前的操作也相同，才算同一组）；只在观测足以确定状态时才做步级比较，否则退回轨迹级；或者给模型可以查询隐藏状态的工具，让观测本身变得充分。每一种都有代价：分组条件越严，能凑成组的样本越少。</p>
+<blockquote class="take"><p>比较一个动作之前，先问：这两个动作面对的，真的是同一道题吗？</p><cite>信用分配的每一种方法，最后都要回答“和谁比”。轨迹级 GRPO 和同一个任务的其他尝试比，条件最宽、噪声最大；按状态分组和同一状态下的其他动作比，条件更严，但状态必须真的相同；critic 和一个学出来的平均值比，条件由网络自己决定、可能学错。没有免费的比较：条件放宽，噪声变大；条件收紧，样本变少；条件交给模型去学，就要验证它学对了。</cite></blockquote>
+</section>
+
+<section class="part" id="cr-routes">
+<h2><span class="dot"></span>8.4 四条路线和它们的代价</h2>
+<p class="lede">把公开工作放在一起看，处理稀疏奖励和信用分配大致有四条路线。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>路线</th><th>做法</th><th>代价</th></tr></thead>
+<tbody>
+<tr><td><strong>结果奖励 + 塑形</strong></td><td>在最终结果之上加格式、长度、效率等项</td><td>塑形项会被刷（第 7 章）；不解决“哪一步做对了”</td></tr>
+<tr><td><strong>生成式奖励 / 过程奖励模型</strong></td><td>用 judge 或 PRM（process reward model）逐步打分，或按评分细则打分</td><td>更密不等于更准；评价有盲区，也可能被诱导</td></tr>
+<tr><td><strong>Critic</strong></td><td>训练价值网络，给每个 token 或每一轮估价值，用 GAE 算 advantage</td><td>和策略一样大的网络要学；冷启动、稳定性、显存</td></tr>
+<tr><td><strong>按轨迹结构分配</strong></td><td>按轮、工具调用、子 agent 切片段，按状态分组比较（GiGPO 等）</td><td>需要识别可比较的状态；在 POMDP 里可能分错组</td></tr>
+</tbody></table></div>
+<p class="src">路线划分来自 <a href="rl-infra-slime.html#s16">RL Infra 精读 §16</a>；各方法的开源实现见<a href="reader.html#doc-projects">原文：开源项目代码调研</a>。</p>
+<p>关于 critic 有一个具体的例子。SAO 每个问题只采一条轨迹，配一个 critic，并且设计了跳过观测 token 的 GAE：只在相邻的两个模型动作之间估计 advantage，不把工具返回当成策略的动作（第 3 章的 loss mask 思想，搬到了价值估计上）。在 SWE-bench Verified 上，同一个 Qwen3-30B-A3B，SAO 29.8%，对照的 GRPO + DIS 27.0%。这是整套设计的比较，不能单独归功于“有 critic”。</p>
+<p>关于过程奖励，有一个值得警惕的现象：一项视频编辑任务上的信用分配研究发现，固定过程奖励的权重时，过程分可以一路上涨，而任务完成率和最终得分反而下降。这和第 7 章“过程分在涨、结果分不涨”的警告是同一件事，只是这次发生在一个学出来的过程奖励模型身上。</p>
+<p>还有一个更早的想法值得知道：<strong>hindsight</strong>（事后重标注）。Hindsight Experience Replay（Andrychowicz 等，2017）把没有达成目标的轨迹，重新标成“达成了它实际到达的那个目标”，于是失败的尝试也能变成有用的正样本。在 agent RL 里，它的变体是从失败轨迹里构造新任务：第 4 章提到的“根据解题失败构造新环境”就是这个方向。</p>
+<blockquote class="take why"><p>奖励更密，和信用分得更准，是两件事。</p><cite>密度说的是“多久给一次信号”，准确说的是“信号指向的是不是真正起作用的那一步”。每点一次保存给一点分，信号很密，但模型可能学会反复点保存；过程奖励模型每步都打分，但它看不到的东西照样看不到。信用分配真正难的部分，是确定比较的条件：同样的起点、同样的信息、同样的后续策略。条件没对齐，信号越密，只是更频繁地奖励错误的对象。</cite></blockquote>
+</section>
+
+<section class="part" id="cr-recap">
+<h2><span class="dot"></span>8.5 小结与自测</h2>
+<div class="recap"><ol>
+<li>轨迹级广播让每个动作都拿到同一个 A；两轮任务里，第一步的正确动作以约 1 − p₂ 的概率被惩罚。多采样能平均掉，代价是方差。</li>
+<li>A(s, a) = Q(s, a) − V(s)。Q 依赖起点、后续策略、评分规则与剩余预算；条件不同，比较就会被混杂。</li>
+<li>按相同状态分组比较动作（GiGPO 一类）不需要 critic；但在 POMDP 里只能按观测分组，相同观测下的不同状态会让结论反转。</li>
+<li>四条路线：结果加塑形、过程奖励模型、critic、按结构分配；各有被刷分、有盲区、难学、分错组的代价。</li>
+<li>奖励更密不等于信用更准；过程分涨而结果分不涨，是信号指错了对象。</li>
+</ol></div>
+<div class="quiz">
+<details><summary>1. 两轮任务，p₁ = 0.8，p₂ = 0.3。轨迹级 GRPO 下，第一轮做对的样本大约有多少比例拿到负 advantage？轮级信用是多少？</summary><div><p>约 1 − p₂ = 70%（扣掉全组都失败、advantage 为零的情况，会略低一些）。轮级信用 p₂(1 − p₁) = 0.3 × 0.2 = 0.06，为正。</p></div></details>
+<details><summary>2. 同一个 agent，用工具 A 的轨迹成功率 40%，用工具 B 的 70%。能说工具 B 更好吗？</summary><div><p>不能直接说。要先确认两组轨迹的起点（任务难度、当时的页面状态）、模型看到的信息和之后的后续策略是否相同。如果工具 A 多在难任务里被调用，差距可能来自任务而不是工具。</p></div></details>
+<details><summary>3. GiGPO 在网页任务里按“截图完全相同”分组比较动作。哪种情况下它会给出错误的步级 advantage？</summary><div><p>截图相同但隐藏状态不同（比如一个已保存、一个没保存），并且两种动作各自更常发生在不同的隐藏状态里时。混合后的比较受状态分布影响，可能把好坏判反。</p></div></details>
+<details><summary>4. 加了一个过程奖励模型后，训练曲线上过程分稳定上涨，最终成功率先涨后跌。你会怎么想？</summary><div><p>策略在优化过程分本身，而过程分和任务完成之间出现了偏离：过程奖励模型有盲区，或者被策略找到了取巧方式。降低过程分的权重、加大结果分的比重，并抽查高过程分、低结果分的轨迹，看模型在做什么。</p></div></details>
+<details><summary>5. 为什么说 critic 方法“把比较条件交给了网络”？</summary><div><p>critic 估计的 V(s) 就是 baseline：它决定了一个动作和“什么平均水平”比。网络根据它看到的输入学这个值，学得好时条件很精确；学错了（比如没能区分观测相同的不同状态，或者冷启动时还不准），advantage 就带上了偏差，而且这种偏差不容易从训练曲线上看出来。</p></div></details>
+</div>
+<p class="deeper">想读得更深：<a href="agentic-rl-slime.html#s4">Agentic RL 精读 §4</a>（粒度与信用分配）、<a href="rl-infra-slime.html#s16">RL Infra 精读 §16</a>、<a href="reader.html#chapter-vision">导读：从 observation 到 reward</a>、<a href="reader.html#chapter-directions">导读：Credit 候选与首实验</a>；路线图里的 <a href="map.html#credit">Credit assignment</a>、<a href="map.html#observation">Observation 与 state</a>。</p>
+</section>

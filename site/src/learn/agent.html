@@ -1,0 +1,224 @@
+<header class="chead">
+<h1>从生成到 Agent：多轮轨迹与训练记录</h1>
+<p class="thesis">第 2 章的样本是“一道题加一段回答”。Agent 任务里，模型在一个循环中被调用几十次，每两次之间插进工具返回、命令输出、网页内容。策略梯度的公式一个字没变，变的是：序列里一大半 token 不是模型写的，一条轨迹要跑几分钟，训练器还必须拿到模型当时真正写下的那些 token。这一章把这三件事讲清。</p>
+<div class="goals">
+<div><div class="gh">读完这一章，你应该能</div>
+<ul>
+<li>分清 policy 和 harness 各负责什么，说出“执行循环”和“学习循环”的区别</li>
+<li>写出多轮轨迹的形式，解释为什么环境返回的 token 不进梯度</li>
+<li>说清 loss mask、behavior log q 各记录什么，忘了它们会出什么错</li>
+<li>解释为什么不能把对话文本重新分词再训练，以及 adapter 在中间做什么</li>
+<li>列出一次运行的几种预算，说出被截断的轨迹该怎样计分</li>
+</ul></div>
+<div class="pre"><div class="gh">先修</div><p><a href="learn-llm-rl.html"><b>2</b>LLM 上的 RL</a></p><p>尤其是 token 级 MDP（2.1）和 GRPO 的组内 advantage（2.3）。</p></div>
+</div>
+</header>
+
+<section class="part" id="ag-loop">
+<h2><span class="dot"></span>3.1 Policy、harness 与一次 rollout</h2>
+<p class="lede">“Agent”这个词常被用来指一个模型。训练时必须把它拆开：一部分负责选动作，另一部分负责把动作变成现实。</p>
+<div class="def"><span class="t">Policy<small>策略</small></span>
+<p>给定当前输入，决定输出什么。在 LLM agent 里就是模型本身：读入上下文，写出思考、工具调用或最终回答。RL 更新的只有它的参数。</p></div>
+<div class="def"><span class="t">Harness<small>agent 运行框架</small></span>
+<p>围着模型跑循环的那段程序。它做三件事：<strong>组织输入</strong>（给模型哪些工具、怎样拼上下文、什么时候压缩历史），<strong>执行动作</strong>（解析模型写出的工具调用，真的去读文件、跑命令、点网页），<strong>保留记录</strong>（存下每一轮的输入、输出和当时的概率）。Claude Code、Codex CLI 这类命令行 agent，就是现成的 harness。</p></div>
+<p>模型写出“点击保存”，不等于浏览器真的点了保存。任务失败时，是模型选错了动作，还是 harness 没把动作执行成功，是两种要分开查的原因。同样的权重换一个 harness，给的工具不同、上下文拼法不同，行为可以差很多。</p>
+<p>模型和环境实际跑一遍、留下记录的过程叫 <strong>rollout</strong>；留下的那串观测、动作和结果叫 <strong>trajectory</strong>（轨迹）；验证程序检查结果给出 reward，训练器再据此更新策略，这一步叫 <strong>update</strong>。前者是<strong>执行循环</strong>，后者是<strong>学习循环</strong>。agent 可以一直执行任务而策略始终不变：多跑 rollout 不等于在学习，只有 update 才改参数。</p>
+
+<figure class="fig" id="fig-loop3">
+<div class="fig-h">执行循环在里面转很多圈，学习循环在外面转一圈</div>
+<p class="fig-s">蓝色是策略产生的内容，琥珀色是环境产生的内容，灰色是 harness 加进去的模板。</p>
+<div class="sx w720"><svg viewBox="0 0 880 330" role="img" aria-label="policy、harness、环境组成的执行循环，以及外层的训练循环">
+<defs><marker id="lpA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<rect x="20" y="20" width="560" height="200" rx="14" fill="none" stroke="var(--line)" stroke-dasharray="5 5"/>
+<text x="36" y="44" font-size="13" font-weight="700" fill="var(--mute)">执行循环（一条轨迹里转 K 次）</text>
+<rect x="44" y="70" width="140" height="70" rx="10" fill="var(--blue-s)" stroke="var(--blue)" stroke-width="2"/><text x="114" y="100" text-anchor="middle" font-size="15" font-weight="700" fill="var(--ink)">Policy</text><text x="114" y="122" text-anchor="middle" font-size="12" fill="var(--ink2)">模型：写出动作 a<tspan font-size="9" dy="3">k</tspan></text>
+<rect x="236" y="62" width="150" height="86" rx="10" fill="var(--soft)" stroke="var(--ink2)" stroke-width="1.6"/><text x="311" y="88" text-anchor="middle" font-size="15" font-weight="700" fill="var(--ink)">Harness</text><text x="311" y="108" text-anchor="middle" font-size="12" fill="var(--ink2)">拼上下文 · 解析调用</text><text x="311" y="126" text-anchor="middle" font-size="12" fill="var(--ink2)">执行 · 记录</text>
+<rect x="438" y="70" width="124" height="70" rx="10" fill="var(--amber-s)" stroke="var(--amber)" stroke-width="2"/><text x="500" y="100" text-anchor="middle" font-size="15" font-weight="700" fill="var(--ink)">环境</text><text x="500" y="122" text-anchor="middle" font-size="12" fill="var(--ink2)">文件、终端、网页</text>
+<path d="M184 92 H232" stroke="var(--blue)" stroke-width="2" marker-end="url(#lpA)"/><text x="208" y="84" text-anchor="middle" font-size="11.5" fill="var(--ink2)">a<tspan font-size="9" dy="3">k</tspan></text>
+<path d="M232 120 H188" stroke="var(--ink2)" stroke-width="2" marker-end="url(#lpA)"/><text x="210" y="136" text-anchor="middle" font-size="11.5" fill="var(--ink2)">h</text>
+<path d="M386 92 H434" stroke="var(--ink2)" stroke-width="2" marker-end="url(#lpA)"/><text x="410" y="84" text-anchor="middle" font-size="11.5" fill="var(--ink2)">执行</text>
+<path d="M434 120 H390" stroke="var(--amber)" stroke-width="2" marker-end="url(#lpA)"/><text x="412" y="136" text-anchor="middle" font-size="11.5" fill="var(--ink2)">o<tspan font-size="9" dy="3">k</tspan></text>
+<text x="44" y="176" font-size="12.5" fill="var(--ink)">留下的轨迹：</text>
+<g font-size="11.5" text-anchor="middle">
+<rect x="124" y="162" width="56" height="22" rx="4" fill="var(--grey-s)"/><text x="152" y="177" fill="var(--ink2)">x 题面</text>
+<rect x="183" y="162" width="64" height="22" rx="4" fill="#0a5cff"/><text x="215" y="177" fill="#fff">a₁</text>
+<rect x="250" y="162" width="92" height="22" rx="4" fill="#ffb400"/><text x="296" y="177" fill="#111">o₁</text>
+<rect x="345" y="162" width="48" height="22" rx="4" fill="#0a5cff"/><text x="369" y="177" fill="#fff">a₂</text>
+<rect x="396" y="162" width="110" height="22" rx="4" fill="#ffb400"/><text x="451" y="177" fill="#111">o₂</text>
+<rect x="509" y="162" width="52" height="22" rx="4" fill="#0a5cff"/><text x="535" y="177" fill="#fff">a₃</text>
+</g>
+<text x="44" y="206" font-size="12" fill="var(--mute)">每个 token 带着：来源、loss mask、生成时的 log q、生成它的权重版本</text>
+<rect x="640" y="40" width="220" height="64" rx="10" fill="var(--green-s)" stroke="var(--green)" stroke-width="2"/><text x="750" y="66" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">Verifier</text><text x="750" y="88" text-anchor="middle" font-size="12" fill="var(--ink2)">检查最终产物，给 R</text>
+<rect x="640" y="140" width="220" height="64" rx="10" fill="var(--violet-s)" stroke="var(--violet)" stroke-width="2"/><text x="750" y="166" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">Trainer</text><text x="750" y="188" text-anchor="middle" font-size="12" fill="var(--ink2)">算 advantage，更新 θ</text>
+<path d="M584 120 C610 120 612 74 636 72" fill="none" stroke="var(--ink2)" stroke-width="1.6" marker-end="url(#lpA)"/>
+<path d="M750 104 V136" stroke="var(--ink2)" stroke-width="1.6" marker-end="url(#lpA)"/>
+<path d="M750 204 V292 H10 V105 H40" fill="none" stroke="var(--violet)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#lpA)"/>
+<text x="432" y="282" text-anchor="middle" font-size="12.5" fill="var(--ink)">学习循环：新权重 θ′ 同步给推理引擎，下一批 rollout 用新策略</text>
+<text x="432" y="318" text-anchor="middle" font-size="12" fill="var(--mute)">执行循环转很多圈，学习循环才转一圈；两者的节拍差，是第 6 章“异步”要处理的问题</text>
+</svg></div>
+<figcaption><b>读法：</b>harness 站在模型和环境中间，既把动作送出去，也把观测带回来，还负责记账。训练器只看到 harness 记下的轨迹，所以账记错了，训练就错了。逐步拆解一条轨迹怎样变成一次更新，见<a href="rollout.html#trajectory">九步图解</a>。</figcaption>
+</figure>
+
+<blockquote class="take"><p>Agent RL 训练的对象不是一个模型，而是“模型加 harness”这一对。</p><cite>同样的权重，换一套工具描述、换一种历史压缩方式，行动轨迹就不一样；模型在训练中学到的，是在这一个 harness 给的条件下怎么做。所以论文里只写模型名和算法是不够的，还要写清它用什么程序、和什么环境交互。第 4 章讲 harness 多样性时会看到，只在一种 harness 上训练，模型可能学到的是这个 harness 的习惯，而不是任务本身。</cite></blockquote>
+</section>
+
+<section class="part" id="ag-traj">
+<h2><span class="dot"></span>3.2 从一次生成到一个循环</h2>
+<p class="lede">把执行循环写成公式，就能看清第 2 章的哪些结论原样保留，哪些需要改。</p>
+<p>多轮轨迹写成 τ = (x, a<sub>1</sub>, o<sub>1</sub>, a<sub>2</sub>, o<sub>2</sub>, …, a<sub>K</sub>)。<strong>a<sub>k</sub></strong> 是第 k 个 <strong>turn</strong>（轮）：模型一次连续生成的 token 序列，可能是思考、工具调用或最终回答。<strong>o<sub>k</sub></strong> 是环境对 a<sub>k</sub> 的响应，叫 <strong>observation</strong>（观测）：工具返回、命令输出、检索结果、子 agent 的报告。生成第 k 轮第 t 个 token 时，模型看到的完整上下文记作 h<sub>k,t</sub>。</p>
+<p>一条轨迹的概率是两部分的乘积：</p>
+<div class="fm">p<sub>θ</sub>(τ) = ∏<sub>k</sub> ∏<sub>t</sub> p<sub>θ</sub>(a<sub>k,t</sub> | h<sub>k,t</sub>) · ∏<sub>k</sub> P<sub>env</sub>(o<sub>k</sub> | 之前的一切)<span class="c">前一部分是策略写下每个 token 的概率，后一部分是环境给出每个观测的概率。</span></div>
+<p>环境的那一项不含参数 θ。取对数再对 θ 求梯度，它直接消失，于是策略梯度和第 1 章完全一样：∇J = E[R(τ) · Σ<sub>k,t</sub> ∇log p<sub>θ</sub>(a<sub>k,t</sub> | h<sub>k,t</sub>)]。唯一的变化是：<strong>求和只跑过策略自己写的 token</strong>。下一节会看到，这句话在工程上就是 loss mask。</p>
+<div class="def"><span class="t">POMDP<small>部分可观测马尔可夫决策过程</small></span>
+<p>Partially Observable MDP。环境有自己的内部状态（文件系统、浏览器页面、数据库），模型只能通过观测看到其中一部分。第 2 章的 token MDP 里，状态就是前缀，完全可见；agent 任务里，模型的上下文只是它对世界的一份<strong>信念</strong>，而这份信念会被截断、被压缩、被子 agent 分叉。</p></div>
+<p>POMDP 这个视角解释了后面好几件事：观测太长要截断，等于丢掉一部分信念；压缩历史（compact）等于重写信念；同一段上下文在不同轨迹里可能对应不同的环境状态，这会给第 8 章的信用分配带来噪声。</p>
+<p>公式没变，但每个量的尺度都变了一到两个数量级：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>维度</th><th>单轮 RLVR</th><th>Agentic RL</th><th>直接后果</th></tr></thead>
+<tbody>
+<tr><td>轨迹长度</td><td>10<sup>3</sup>–10<sup>4</sup> token</td><td>数十到数百轮，10<sup>4</sup>–10<sup>6</sup> token</td><td>显存和 KV cache 要按最长轨迹准备</td></tr>
+<tr><td>token 来源</td><td>全部由策略采样</td><td>策略、环境、模板交替</td><td>loss mask 成为训练正确的前提</td></tr>
+<tr><td>转移</td><td>确定的拼接</td><td>外部系统：有延迟、有随机性、会失败</td><td>同一串动作不保证同一个奖励</td></tr>
+<tr><td>奖励</td><td>结尾一次，毫秒级</td><td>结尾一次，但要在干净沙箱里跑测试，秒到分钟</td><td>奖励本身成了一个服务（第 7 章）</td></tr>
+<tr><td>墙钟时间</td><td>秒级</td><td>分钟级</td><td>同步训练几乎不可行（第 6 章）</td></tr>
+<tr><td>GPU 占用</td><td>rollout 时间 ≈ 解码时间</td><td>大半时间在等沙箱和工具</td><td>环境放到外部 CPU 池</td></tr>
+</tbody></table></div>
+<p class="src">整理自 <a href="agentic-rl-slime.html#s2">Agentic RL 精读 §2</a>。那里的数字来自 slime 的 coding-agent 样例：上下文 64k、单轮输出上限 8k、最多 40 轮，agent 预算 1200 秒、评测 180 秒。</p>
+</section>
+
+<section class="part" id="ag-mask">
+<h2><span class="dot"></span>3.3 Loss mask 与 behavior log q</h2>
+<p class="lede">训练器拿到的是一长串 token。它必须知道每个 token 是谁写的、写下它时概率是多少。</p>
+<div class="def"><span class="t">Loss mask</span>
+<p>和序列等长的一串 0/1。策略写的 token 为 1，参与策略梯度；环境返回的观测、harness 加的模板为 0，只作为上下文，不参与梯度。它不是一个技巧，而是上一节“环境项的梯度为零”的直接翻译。</p></div>
+<div class="def"><span class="t">Behavior log q</span>
+<p>推理引擎在采样那一刻给这个 token 的对数概率。第 1 章的重要性比值 π<sub>θ</sub> / π<sub>old</sub> 里，分母需要它；第 6 章的训推一致修正也需要它。它只能在生成时当场记下，事后重算得到的是训练引擎的概率，不是采样时的概率。观测 token 的 log q 填 0 占位。</p></div>
+<p>在 agent 任务里，观测往往比动作长得多：模型写一行 <code>cat main.py</code>，工具可能返回几千个 token。下面这个实验让你看看一条轨迹里两种 token 各占多少。</p>
+
+<figure class="fig lab" id="fig-mask">
+<div class="fig-h">一条多轮轨迹在训练器眼里</div>
+<p class="fig-s">拖动滑块改变轮数和每轮的长度，切换视图看同一条轨迹的三种记录。数字是示意的，量级参考 coding agent。</p>
+<div class="ctrl"><span class="lab">视图</span><button class="sg" type="button" data-mv="src" aria-pressed="true">来源</button><button class="sg" type="button" data-mv="mask" aria-pressed="false">loss mask</button><button class="sg" type="button" data-mv="nomask" aria-pressed="false">如果忘了 mask</button></div>
+<div class="rg"><span>轮数 K</span><b id="mkKV">6</b><input type="range" id="mkK" min="2" max="40" step="1" value="6" aria-label="轮数"></div>
+<div class="rg"><span>每轮模型输出（token）</span><b id="mkAV">300</b><input type="range" id="mkA" min="50" max="2000" step="50" value="300" aria-label="每轮模型输出"></div>
+<div class="rg"><span>每轮工具返回（token）</span><b id="mkOV">1500</b><input type="range" id="mkO" min="0" max="8000" step="100" value="1500" aria-label="每轮工具返回"></div>
+<div id="mkStrip" class="mstrip"></div>
+<div class="key" id="mkKey"></div>
+<div class="out" id="mkOut"></div>
+<figcaption><b>看什么：</b>在默认设置下，八成多的 token 不是模型写的。切到“如果忘了 mask”：这些 token 也会带着轨迹的奖励进入梯度，奖励越高的轨迹，越把模型往“预测工具会返回什么”的方向推。这相当于偷偷训了一个按奖励加权的世界模型，最直接的后果是模型学会自己“写出”看起来像工具输出的内容，也就是幻觉。</figcaption>
+</figure>
+
+<blockquote class="take why"><p>Loss mask 回答的不是“哪些 token 重要”，而是“哪些 token 是策略的决定”。</p><cite>工具返回当然重要，模型要读它才能决定下一步；但它不是模型选出来的，对它求梯度没有意义。判断一个 token 该不该进梯度，只问一句：它是不是当前策略采样出来的？由此还能推出两个不那么显然的结论：被压缩（compact）时由别的程序写的摘要不该进梯度；由同一个模型写的摘要，算不算策略的动作，就要看你想不想训练模型写摘要。</cite></blockquote>
+<p>想看 mask 和 log q 在一次更新里怎样逐项参与计算，接着做<a href="rollout.html#mask">九步图解第 2、3 步</a>。</p>
+</section>
+
+<section class="part" id="ag-tito">
+<h2><span class="dot"></span>3.4 Token 进、token 出</h2>
+<p class="lede">训练只认 token，不认文本。可 agent 框架说的是文本：它们发消息、拿回文本和工具调用。中间这一层翻译做错了，训练优化的就不是模型真正做出的选择。</p>
+<p>最省事的做法是：harness 记下每一轮的对话文本，训练时用 chat template 把整段对话渲染一遍、再分词。这样做会出错，因为<strong>文本往返一次，token 不一定还是原来那些</strong>：</p>
+<figure class="fig" id="fig-drift">
+<div class="fig-h">同一段文本，采样时和重新分词后的 token 不一样</div>
+<p class="fig-s">三类常见的漂移。上一行是推理引擎当时采样出的 token，下一行是把文本交给 chat template 重新渲染、分词得到的 token；红框是对不上的位置。切分方式是示意的，具体取决于分词器。</p>
+<div class="sx w640"><svg viewBox="0 0 860 318" role="img" aria-label="三种重新分词漂移的示意">
+<g font-size="12.5" fill="var(--ink)">
+<text x="0" y="20" font-weight="700">① 边界合并</text><text x="110" y="20" fill="var(--mute)">模型逐个写出两个换行；分词器有一个“两个换行”的合并 token</text>
+<text x="0" y="122" font-weight="700">② 重新序列化</text><text x="110" y="122" fill="var(--mute)">harness 把工具调用解析成结构，模板再把它写回 JSON，空格没了</text>
+<text x="0" y="224" font-weight="700">③ 历史被改写</text><text x="110" y="224" fill="var(--mute)">回传历史时，早先轮次的思考段被省略</text>
+</g>
+<g font-size="12" fill="var(--mute)"><text x="0" y="50">采样时</text><text x="0" y="86">重新分词</text><text x="0" y="152">采样时</text><text x="0" y="188">重新分词</text><text x="0" y="254">采样时</text><text x="0" y="290">重新分词</text></g>
+<g font-family="var(--mono)" font-size="12" text-anchor="middle">
+<rect x="76" y="34" width="62" height="24" rx="4" fill="var(--blue-s)"/><text x="107" y="50">done.</text>
+<rect x="142" y="34" width="40" height="24" rx="4" fill="var(--blue-s)" stroke="#e6261f" stroke-width="2"/><text x="162" y="50">\n</text>
+<rect x="186" y="34" width="40" height="24" rx="4" fill="var(--blue-s)" stroke="#e6261f" stroke-width="2"/><text x="206" y="50">\n</text>
+<rect x="230" y="34" width="62" height="24" rx="4" fill="var(--blue-s)"/><text x="261" y="50">Next</text>
+<rect x="76" y="70" width="62" height="24" rx="4" fill="var(--grey-s)"/><text x="107" y="86">done.</text>
+<rect x="142" y="70" width="84" height="24" rx="4" fill="var(--grey-s)" stroke="#e6261f" stroke-width="2"/><text x="184" y="86">\n\n</text>
+<rect x="230" y="70" width="62" height="24" rx="4" fill="var(--grey-s)"/><text x="261" y="86">Next</text>
+<rect x="76" y="136" width="54" height="24" rx="4" fill="var(--blue-s)"/><text x="103" y="152">{"</text>
+<rect x="134" y="136" width="54" height="24" rx="4" fill="var(--blue-s)"/><text x="161" y="152">path</text>
+<rect x="192" y="136" width="40" height="24" rx="4" fill="var(--blue-s)" stroke="#e6261f" stroke-width="2"/><text x="212" y="152">":</text>
+<rect x="236" y="136" width="40" height="24" rx="4" fill="var(--blue-s)" stroke="#e6261f" stroke-width="2"/><text x="256" y="152">␣"</text>
+<rect x="280" y="136" width="66" height="24" rx="4" fill="var(--blue-s)"/><text x="313" y="152">main</text>
+<rect x="76" y="172" width="54" height="24" rx="4" fill="var(--grey-s)"/><text x="103" y="188">{"</text>
+<rect x="134" y="172" width="54" height="24" rx="4" fill="var(--grey-s)"/><text x="161" y="188">path</text>
+<rect x="192" y="172" width="84" height="24" rx="4" fill="var(--grey-s)" stroke="#e6261f" stroke-width="2"/><text x="234" y="188">":"</text>
+<rect x="280" y="172" width="66" height="24" rx="4" fill="var(--grey-s)"/><text x="313" y="188">main</text>
+<rect x="76" y="238" width="80" height="24" rx="4" fill="var(--blue-s)"/><text x="116" y="254">&lt;think&gt;</text>
+<rect x="160" y="238" width="160" height="24" rx="4" fill="var(--blue-s)" stroke="#e6261f" stroke-width="2"/><text x="240" y="254">…先看测试再改…</text>
+<rect x="324" y="238" width="84" height="24" rx="4" fill="var(--blue-s)"/><text x="366" y="254">&lt;/think&gt;</text>
+<rect x="412" y="238" width="96" height="24" rx="4" fill="var(--blue-s)"/><text x="460" y="254">tool_call</text>
+<rect x="76" y="274" width="96" height="24" rx="4" fill="var(--grey-s)"/><text x="124" y="290">tool_call</text>
+</g>
+<g font-size="12.5" fill="var(--ink2)">
+<text x="330" y="66">token 数变了，后面每个位置都错开一格：</text><text x="330" y="84">log q 对不上 token，前缀缓存也失效</text>
+<text x="380" y="168">采样时的 token 根本不在序列里：</text><text x="380" y="186">训练的是一个模型从没做过的选择</text>
+<text x="530" y="270">模型当时是看着思考段写下后面的内容的；</text><text x="530" y="288">删掉它，训练时的条件就和采样时不同</text>
+</g>
+</svg></div>
+<figcaption><b>读法：</b>三种漂移的共同后果是：训练器算 p<sub>θ</sub>(a | h) 时用的 h 或 a，已经不是采样那一刻的 h 或 a。这和精度、kernel 带来的数值差异是两类问题：数值差异可以用第 6 章的重要性比值修正，<strong>输入错位只能靠保留原始 token 来避免</strong>，一个比值修不回来。</figcaption>
+</figure>
+<div class="def"><span class="t">TITO<small>token in, token out</small></span>
+<p>本站对“训练用的 token 必须就是采样出的 token”这一原则的简称。做法是在 harness 和推理引擎之间放一层 <strong>adapter</strong>：它收消息历史，用服务模型的 chat template 渲染成 token 发给引擎，拿回采样的 token 和 log q 原样存下；客户端下一轮回传历史时，如果历史没被改动，就复用上一轮存下的 token，只渲染新增的部分。</p></div>
+<p>adapter 还要处理一些单轮里不存在的细节：并行的工具调用要按调用 id 对回原来的顺序，否则文件内容会配错到别的读取调用上；缺 log q、token 数对不上时直接让请求失败，不产出残缺的轨迹。历史确实被改动时，slime 的 TrajectoryManager 把情况分成三类：新的输入恰好是已有 token 的延续（<strong>CLEAN</strong>，直接追加）；只在最近一小段对不上（<strong>REALIGN</strong>，用新输入覆盖那一段并把它的 loss mask 置 0）；其他情况（<strong>FORK</strong>，结束当前片段，另起一段）。代码见 <a href="agentic-rl-slime.html#s3">Agentic RL 精读 §3</a> 和 <a href="agentic-rl-slime.html#s9">§9</a>。</p>
+<p>每一轮都是一个带着完整历史的新请求，这还带来一个代价问题。引擎处理请求时要先把整段输入过一遍，叫 <strong>prefill</strong>。如果每一轮都从头 prefill，总开销会随轮数平方增长：</p>
+<figure class="fig lab" id="fig-prefill">
+<div class="fig-h">没有前缀复用，40 轮的 prefill 开销是多少</div>
+<p class="fig-s">每轮请求都带着完整历史。灰线：每轮从头 prefill；蓝线：同一会话落在同一个引擎上，复用上一轮留下的 KV cache，只 prefill 新增的观测。数字是示意的。</p>
+<div class="rg"><span>开头的系统提示 + 题面 + 工具描述（token）</span><b id="pfPV">3000</b><input type="range" id="pfP" min="500" max="20000" step="500" value="3000" aria-label="开头长度"></div>
+<div class="rg"><span>每轮新增的观测（token）</span><b id="pfOV">1500</b><input type="range" id="pfO" min="100" max="8000" step="100" value="1500" aria-label="每轮观测"></div>
+<div class="sx w560"><svg id="pfSvg" viewBox="0 0 820 260" role="img" aria-label="累计 prefill token 随轮数的变化"></svg></div>
+<div class="out" id="pfOut"></div>
+<figcaption><b>看什么：</b>灰线向上弯，蓝线是直线。复用的前提是新请求的前缀和引擎里缓存的 token 逐个相同：上图那三种漂移，任何一种都会让缓存失效。所以 TITO 同时管两件事：训练正确，推理便宜。把同一会话送到同一个引擎的做法叫<strong>会话亲和路由</strong>，第 5 章讲 serving 时还会遇到。</figcaption>
+</figure>
+
+<blockquote class="take"><p>Agentic RL 的第一个 bug，通常不在算法里，而在“训练器读到的 token 是不是模型当时写下的 token”。</p><cite>算法论文默认这件事是对的，因为在单轮 RLVR 里它几乎自动成立。到了多轮，harness、chat template、客户端、历史压缩，每一层都可能悄悄改写 token；改写之后训练照样能跑，loss 照样下降，只是优化的对象不对了。这类错误不会报错，只会让训练“莫名其妙地不稳定”。先确认记录是对的，再讨论 advantage 怎么算。</cite></blockquote>
+</section>
+
+<section class="part" id="ag-budget">
+<h2><span class="dot"></span>3.5 预算、分支与截断</h2>
+<p class="lede">单轮时“采 G 条、算一次 advantage”是一句话。agent 的一次运行有一串预算，每一个被触发时，轨迹都以不同的方式结束。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>预算</th><th>slime coding 样例的默认</th><th>超出时</th><th>训练上的含义</th></tr></thead>
+<tbody>
+<tr><td>单轮输出上限</td><td>8192 token</td><td>这一轮被截断</td><td>截断的那一轮仍可训练，但最终奖励通常是 0</td></tr>
+<tr><td>总上下文</td><td>64k，用到 70% 时自动压缩</td><td>压缩，另起一个片段</td><td>压缩生成的摘要作为 mask 为 0 的上下文</td></tr>
+<tr><td>最大轮数</td><td>40</td><td>停止，按当时的产物评测</td><td>截掉轨迹长度分布的尾部</td></tr>
+<tr><td>墙钟时间</td><td>agent 1200 秒，评测 180 秒</td><td>超时，标记为失败或中止</td><td>超时样本不应作为负例进入梯度</td></tr>
+</tbody></table></div>
+<p class="src">数字来自 <a href="agentic-rl-slime.html#s7">Agentic RL 精读 §7</a>。</p>
+<p>注意第三行和第四行的区别。轮数用完是模型自己的问题：它在规定的步数里没做完，按产物评测、拿到低分是合理的。墙钟超时则可能是沙箱慢、网络卡，和模型无关；把它记成 0 分，等于惩罚模型运气不好。第 7 章会专门讲“噪声不是负奖励”。</p>
+<p>即使是合理的截断，也会改变模型学到的东西。下面这个实验里，每条轨迹做完任务需要的轮数服从一个长尾分布，超过上限的轨迹被截断、记 0 分：</p>
+<figure class="fig lab" id="fig-budget">
+<div class="fig-h">最大轮数设多少，会改变模型学到“做完”还是“做快”</div>
+<p class="fig-s">柱子是“做完这个任务需要几轮”的分布（对数正态，示意）。超过上限的部分被截断，即使继续做下去能成功，也只能拿 0 分。假设做完的轨迹有 70% 是对的。</p>
+<div class="rg"><span>最大轮数</span><b id="bgMV">20</b><input type="range" id="bgM" min="4" max="60" step="1" value="20" aria-label="最大轮数"></div>
+<div class="rg"><span>任务需要轮数的中位数</span><b id="bgNV">12</b><input type="range" id="bgN" min="3" max="30" step="1" value="12" aria-label="需要轮数中位数"></div>
+<div class="sx w560"><svg id="bgSvg" viewBox="0 0 820 250" role="img" aria-label="需要轮数的分布与截断位置"></svg></div>
+<div class="out" id="bgOut"></div>
+<figcaption><b>看什么：</b>把上限拉到和中位数一样，一半的轨迹被截断。这些轨迹在组内拿到负的 advantage，GRPO 会把模型推向“轮数少的做法”。如果任务真的能用更少的步数做完，这是好事，模型学会了效率；如果做不到，模型学到的就是“匆忙收尾”。上限松一点，代价是每条轨迹更贵、长尾更重（第 6 章）。</figcaption>
+</figure>
+<blockquote class="take"><p>预算是奖励函数的一部分，只是没写在奖励函数里。</p><cite>奖励函数说“做对得 1 分”，轮数上限补了一句“而且要在 K 轮内”，上下文上限又补了一句“而且要在压缩以后还记得做到哪了”。模型优化的是这些条件加在一起的结果。读一篇 agent RL 论文，看奖励怎么定义之外，还要看它的轮数、上下文和时间预算，以及被截断、超时的样本怎么计分。</cite></blockquote>
+<h3 id="ag-branch">一次运行，多个片段</h3>
+<p>agent 的一次运行还会分叉：子 agent 有自己的轨迹，压缩前后是两段，并行调用会产生多条支线。训练时它们都要参与，于是“G 条独立样本”变成了“G 次独立运行，每次可能展开成多个片段”。slime 的约定是：同一次运行拆出的片段共享同一个 <code>rollout_id</code> 和原来的组号，每个片段都拿到整次运行的最终奖励；GRPO 按不同的 <code>rollout_id</code> 算组内均值和标准差，所以一次展开成 20 个片段的运行，在统计里也只算一个结果。多个分支共享的那段前缀只计一次 loss，避免同一段 token 被训练两次。</p>
+<div class="note"><b>注意</b>不要再把奖励除以片段数。slime 的 loss 已经按整次运行里 mask 为 1 的 token 总数归一化，再除一次，多片段的运行就被重复降权了。这和第 2 章“按什么归一化决定谁的梯度更大”是同一个问题。</div>
+</section>
+
+<section class="part" id="ag-recap">
+<h2><span class="dot"></span>3.6 小结与自测</h2>
+<div class="recap"><ol>
+<li>Policy 选动作，harness 组织输入、执行动作、保留记录；训练对象是这一对。Rollout 是执行循环，update 才是学习。</li>
+<li>多轮轨迹 τ = (x, a₁, o₁, …, a<sub>K</sub>)；环境项不含 θ，策略梯度只对策略写的 token 求和。</li>
+<li>Agent 任务是 POMDP：上下文是信念，截断、压缩、分叉都在改写信念。</li>
+<li>Loss mask 标出策略 token，behavior log q 记下采样时的概率；观测往往占大半 token，忘了 mask 等于训练一个按奖励加权的世界模型。</li>
+<li>训练用的 token 必须是采样出的 token（TITO）。重新分词会因边界合并、重新序列化、历史改写而漂移；这类输入错位不能靠重要性比值修正。</li>
+<li>轮数、上下文、时间预算共同塑造轨迹分布；轮数用完按产物计分，墙钟超时不应当成负例。</li>
+</ol></div>
+<div class="quiz">
+<details><summary>1. 一个 agent 能在 50 个任务上跑通 rollout，日志里每条轨迹都很完整。能说它“在学习”吗？</summary><div><p>不能。rollout 只是执行循环；只有 trainer 用这些轨迹算出 advantage、更新参数，并把新权重同步给推理引擎，策略才会变。要确认学习在发生，看权重版本号是否在递增、同一批任务上的成功率是否随版本变化。</p></div></details>
+<details><summary>2. 某次训练里，模型开始在回答里自己编造“工具输出”的格式。最先该查什么？</summary><div><p>查 loss mask：观测 token 是否被错误地标成了 1。如果工具返回进了梯度，高奖励轨迹会把模型推向“预测工具返回”，症状正是自己写出像工具输出的内容。</p></div></details>
+<details><summary>3. harness 已经存了每轮的完整对话文本，为什么还要专门记录 token 和 log q？</summary><div><p>因为文本重新分词不一定得到原来的 token（换行合并、工具调用重新序列化、思考段被省略），log q 也只能在采样时记下。用重新分词的结果训练，优化的是模型没做过的选择，而且这种输入错位无法用重要性比值修正。</p></div></details>
+<details><summary>4. 40 轮的会话，每轮新增 1500 个观测 token，开头 3000 个 token。不复用前缀时，第 40 轮这一个请求要 prefill 多少 token？</summary><div><p>如果把每轮模型的输出也算进历史（假设每轮输出 300 个 token），第 40 轮的输入是 3000 + 39 × (300 + 1500) = 73,200 个 token；复用前缀时只需要 prefill 新增的约 1500 个。四十轮累计下来，差距是一个数量级以上。</p></div></details>
+<details><summary>5. 一批轨迹里有 15% 因为沙箱启动慢而超时。把它们记 0 分，会让模型学到什么？</summary><div><p>学不到任何关于任务的东西，反而会引入噪声：被惩罚的是“恰好分到慢沙箱”的轨迹，它们的动作和失败无关。应该把这类样本标记为失败并从 loss 中剔除，同时去修沙箱。</p></div></details>
+</div>
+<p class="deeper">想读得更深：<a href="agentic-rl-slime.html#s1">Agentic RL 精读 §1–2</a>（形式化与尺度）、<a href="agentic-rl-slime.html#s3">§3 token 的来源与 loss mask</a>、<a href="agentic-rl-slime.html#s7">§7 预算与分支</a>、<a href="agentic-rl-slime.html#s9">§9 协议适配</a>；<a href="rollout.html#trajectory">九步图解</a>；路线图里的 <a href="map.html#policy-harness">Policy 与 Harness</a>、<a href="map.html#loss-mask">Action mask 与 logprob</a>、<a href="map.html#tito">Token 进、token 出</a>。</p>
+</section>

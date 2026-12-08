@@ -1,0 +1,118 @@
+</head>
+<body>
+<header class="hero" id="top">
+<div class="hero-in">
+<h1>CUA 后训练拆解：从 Grounding 一路走到 Reward 与 Credit Assignment</h1>
+<p class="thesis">一句话版本：<strong>SFT 让模型“看得准、点得准、能被训练”，RL 算法与 Infra 让训练在上千台虚拟机上“跑得起来、不训崩”，Harness 决定模型“看到什么、能做什么”</strong>。和创作类 Agent 不同，CUA 任务大多有可以写成脚本的对错标准，打分本身不是最难的。难的是三件事：<strong>环境怎么规模化地造出来、坏了怎么重置</strong>；<strong>验证脚本会不会误判、会不会被钻空子</strong>；<strong>一次失败该算在哪一步头上，是想错了、点偏了，还是环境捣乱</strong>。后半篇的选型，都从这三件事倒推。</p>
+<p class="caveat">说明：CUA 即 Computer-Use Agent，指直接看屏幕、用鼠标键盘操作软件的 Agent（定义见 0.1）。本文讨论通用的 CUA 后训练方案，覆盖桌面、网页、手机三类界面，依据是公开论文和开源基准；任何公司的内部实现都没有公开，涉及的部分是设计推演。数字除注明出处外均为示意。正文中标 <span class="tag c"></span> 的词是为讨论方便起的名字，不是业界通用术语；标 <span class="tag u"></span> 的说法我记得出处，但没能逐字核对原文，面试时谨慎使用。</p>
+<figure class="metro" aria-label="全文线路图">
+<div class="mbox" id="metro"></div>
+<div class="legend"><span><i style="background:#0a5cff"></i>通用后训练</span><span><i style="background:#e6261f"></i>CUA 场景特有</span><span><i style="background:#ffb400"></i>选型与协同</span><span><i style="background:#00a05a"></i>落地与迭代</span></div>
+</figure>
+</div>
+</header>
+<nav class="pnav" id="pnav" aria-label="分节"></nav>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="目录"></nav>
+<article id="doc">
+
+<!-- ============================ 0 ============================ -->
+<section class="part" id="p0" style="--lc:var(--ink)">
+<h2><span class="dot"></span>0. 先把环境和几个词讲清楚</h2>
+<p class="lede">后训练方案从环境倒推。这一部分先说明 CUA 面对的是什么样的环境，再约定后文反复用到的词，最后给出一条贯穿全文的 14 步轨迹：SFT 的 loss mask 在它身上画，验证脚本给它打分，Credit Assignment 在它身上分功过。</p>
+
+<h3 id="p0-env">0.1 CUA 所处的环境有五个特点</h3>
+<div class="def"><span class="t">CUA<small>Computer-Use Agent</small></span><p>直接操作电脑、手机图形界面完成任务的模型：输入是屏幕截图（有时附带界面的结构化描述），输出是鼠标和键盘动作，例如“在坐标 (512, 198) 单击”“输入‘总价’”“按 Ctrl+S”。它和人用电脑的方式一样，所以不需要目标软件提供 API，代价是每一步都要先“看懂屏幕、找准位置”。</p><p>学术文献里同一类模型也常叫 GUI Agent（GUI 即 Graphical User Interface，图形用户界面），后文的 GUI-R1、GUI-G1 等论文名由此而来。OpenAI 把自家的同类模型命名为 Computer-Using Agent，缩写同样是 CUA；本文的 CUA 指这一类 Agent，不特指某个产品。</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">环境特点</th><th>具体表现</th><th style="width:34%">对后训练意味着什么</th></tr></thead>
+<tbody>
+<tr><td><strong>观测是像素</strong></td><td>一张 1920×1080 截图，按 28×28 像素一个视觉 token 估算约 2,600 个 token；决定成败的信息可能只有十几个像素（复选框的勾、单元格边框、灰掉的按钮）。部分平台能额外拿到界面的结构化树，但常常不完整，或与画面不一致。</td><td>观测 token 占轨迹的绝大部分，历史截图必须折叠（第 4、7 部分）；“看懂界面”和“找准位置”需要专门的数据（第 1 部分）。</td></tr>
+<tr><td><strong>动作是坐标</strong></td><td><code>click(x, y)</code> 需要像素级精度；同一个“保存”按钮，在不同分辨率、缩放比例、主题、界面语言下坐标都不一样。</td><td>失败要分成“想错了”和“点偏了”两类分别处理（第 1、2、6 部分）；坐标系约定必须训推一致（1.3）。</td></tr>
+<tr><td><strong>有状态，且很多动作不可逆</strong></td><td>发出的邮件、删掉的文件、提交的订单撤不回来；一步点错，后面所有截图都会变。</td><td>训练只能在可快照、可重置的沙盒里做（第 3 部分）；危险动作要拦截（第 4、7 部分）；奖励要检查副作用（第 5 部分）。</td></tr>
+<tr><td><strong>环境有随机性</strong></td><td>加载时延、启动弹窗、系统通知、广告、网络抖动、随时间变化的页面内容（日期、推荐位）。同一个动作，这次成功，下次可能落在突然出现的对话框上。</td><td>要区分“动作本身错了”和“环境捣乱”，否则会误罚正确的动作（0.3、第 6 部分）；Harness 要做截图前的稳定性等待（第 4 部分）。</td></tr>
+<tr><td><strong>结果多数可验证，但验证器贵且会错</strong></td><td>OSWorld 的每道题都配了一段检查最终系统状态的脚本；“帮我整理一下桌面”这类开放任务写不出脚本；脚本本身会漏判、误判。</td><td>奖励以验证脚本为主、VLM 裁判为辅（第 5 部分）；可训练题目的数量受限于验证器的编写成本（第 2、9 部分）。</td></tr>
+</tbody></table></div>
+<p>三类界面的侧重点不同：<strong>桌面</strong>（Windows、macOS、Ubuntu）应用最杂、窗口和对话框最多，任务最长；<strong>网页</strong>能拿到 DOM，但网站改版频繁，线上网站不能随便拿来做 RL；<strong>手机</strong>屏幕小、元素密，系统权限弹窗多，App 更新快。所以无论 SFT 还是 RL，数据都应按“平台 × 应用类别 × 步数区间 × 界面语言”分层配比，而不是按来源随手混合。</p>
+
+<h3 id="p0-words">0.2 后文反复用到的十个词</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">术语</th><th>含义</th><th style="width:30%">在下面的例子里</th></tr></thead>
+<tbody>
+<tr><td><strong>Step</strong>（步）</td><td>Agent 的一次“看截图 → 思考 → 输出一个动作”，加上环境执行这个动作后返回的新截图。CUA 文献里多叫 step，和对话 Agent 的 turn 是一回事。</td><td>T1–T14，每行一步</td></tr>
+<tr><td><strong>Trajectory / Rollout</strong></td><td>从接到任务到输出结束动作，所有步连起来叫一条轨迹。在 RL 里“让模型在环境里跑一遍”这个动作叫 rollout。</td><td>T1 到 T14 整条</td></tr>
+<tr><td><strong>Policy</strong>（策略）</td><td>就是模型本身：给定当前看到的上下文，输出下一个 token 的概率分布。记作 π<sub>θ</sub>，θ 是参数。</td><td>正在被训练的视觉语言模型（VLM）</td></tr>
+<tr><td><strong>Action Space</strong>（动作空间）</td><td>Agent 被允许输出的动作集合及其格式，例如 <code>click(x, y)</code>、<code>type(text)</code>、<code>hotkey(keys)</code>、<code>scroll(x, y, dy)</code>、<code>finished()</code>。不在集合里的输出会被 Harness 拒绝。</td><td>T2 输出了集合之外的 <code>select_range</code></td></tr>
+<tr><td><strong>Grounding</strong>（定位）</td><td>把一句对界面元素的描述（“D 列第 1 行的单元格”“右上角的保存按钮”）映射到屏幕上的具体坐标或区域。它是 CUA 区别于纯文本 Agent 的核心感知能力。</td><td>T5 想点 D1，坐标落在 C1</td></tr>
+<tr><td><strong>Accessibility Tree / DOM</strong></td><td>操作系统为读屏软件提供的界面结构树（accessibility tree，常缩写为 a11y tree），以及网页的文档对象模型（DOM）。它们以文本形式列出界面元素的类型、名称、位置和状态，比截图便宜，但不一定完整。</td><td>Calc 的单元格在 a11y 树里有名称和坐标</td></tr>
+<tr><td><strong>Checker</strong>（验证脚本）</td><td>任务结束后检查环境最终状态、判定成功与否的程序，例如打开文件读单元格的值。OSWorld、AndroidWorld 等基准都为每道题配了这样的程序。</td><td>读 sales.xlsx，核对 D1、D2:D20 和 C1</td></tr>
+<tr><td><strong>Reward</strong>（奖励）</td><td>对一条轨迹（或一步）打的分，是 RL 唯一的学习信号。CUA 任务里最常见的是验证脚本给出的 0/1。</td><td>验证通过，R = 1</td></tr>
+<tr><td><strong>Advantage</strong>（优势）</td><td>“这次比预期好多少”。为正就提高这次所选 token 的概率，为负就降低。后文多数算法的差别，在于“预期”怎么算、advantage 分给哪些 token。</td><td>R = 1 比同一题其他尝试的平均分高还是低</td></tr>
+<tr><td><strong>Harness</strong></td><td>包在模型外面的运行时：截图、拼上下文、把模型输出解析成真实的鼠标键盘事件、拦截非法或危险动作、记录日志。模型“看到什么、能做什么”由它决定（第 4 部分）。</td><td>负责截图、执行 <code>click</code>、返回 <code>INVALID_ACTION</code> 的那层代码</td></tr>
+</tbody></table></div>
+
+<h3 id="p0-traj">0.3 贯穿全文的例子：一条 14 步的表格轨迹</h3>
+<figure class="fig" id="fig-traj">
+<div class="fig-h">用户：“打开桌面上的 sales.xlsx，在 D 列算出每行的总价（单价 × 数量，第 2–20 行），D1 写表头‘总价’，按原格式保存。”</div>
+<p class="fig-s">环境：Ubuntu 虚拟机，屏幕 1920×1080，LibreOffice Calc。表格 A 列是商品、B 列单价、C 列数量。每步先在 &lt;thought&gt; 里描述看到了什么、打算做什么，再输出一个动作。</p>
+<ol class="log">
+<li><span class="tn">T1</span><span class="act">桌面上有 sales.xlsx 图标：<code>double_click(212, 318)</code></span><span class="res">Calc 启动，截图时窗口还在绘制。</span></li>
+<li><span class="tn">T2</span><span class="act">想一次选中 D2:D20：<code>select_range("D2:D20")</code></span><span class="res">Harness 返回 <code>INVALID_ACTION</code>：动作空间里没有这个动作。<span class="tag r">Agent 自己的错</span></span></li>
+<li><span class="tn">T3</span><span class="act">改用名称框：<code>click(68, 162)</code></span><span class="res">恰在此时“每日提示”对话框弹出，点击落在对话框上，名称框没有获得焦点。<span class="tag g">动作正确，环境时序随机</span></span></li>
+<li><span class="tn">T4</span><span class="act">关掉对话框：<code>click(1104, 655)</code></span><span class="res">对话框关闭。</span></li>
+<li><span class="tn">T5</span><span class="act">先写表头，想点 D1：<code>click(512, 198)</code></span><span class="res">C 列比预想的窄，点中的是 C1。<span class="tag b">计划正确，定位偏了一格</span></span></li>
+<li><span class="tn">T6</span><span class="act">没有核对名称框里的单元格地址就输入：<code>type("总价\n")</code></span><span class="res">C1 原来的“数量”被覆盖成“总价”。</span></li>
+<li><span class="tn">T7</span><span class="act">审视截图，发现 C 列表头变了：<code>hotkey("ctrl", "z")</code></span><span class="res">C1 恢复为“数量”。<span class="tag gr">发现并低成本修复</span></span></li>
+<li><span class="tn">T8</span><span class="act">重新定位 D1：<code>click(618, 198)</code></span><span class="res">名称框显示 D1。</span></li>
+<li><span class="tn">T9</span><span class="act"><code>type("总价\n=B2*C2\n")</code></span><span class="res">D1 写入“总价”，D2 写入公式并算出结果。</span></li>
+<li><span class="tn">T10</span><span class="act">选中 D2：<code>click(618, 224)</code></span><span class="res">D2 被选中，右下角出现填充柄。</span></li>
+<li><span class="tn">T11</span><span class="act">双击填充柄向下填充：<code>double_click(677, 235)</code></span><span class="res">D3:D20 自动填入公式。填充柄只有约 6×6 像素。</span></li>
+<li><span class="tn">T12</span><span class="act"><code>hotkey("ctrl", "s")</code></span><span class="res">弹出“保持当前格式”对话框。</span></li>
+<li><span class="tn">T13</span><span class="act">选择保持 xlsx：<code>click(842, 603)</code></span><span class="res">文件以 xlsx 格式保存。</span></li>
+<li><span class="tn">T14</span><span class="act"><code>finished()</code></span><span class="res">轨迹结束，验证脚本读取 sales.xlsx：D1 = “总价”，D2:D20 = B × C，C1 仍为“数量”，格式仍为 xlsx → R = 1。</span></li>
+</ol>
+<figcaption><b>记住这条轨迹里的四类步</b>：T2 是 Agent 自己的错（输出了动作空间外的动作）；T3 动作完全正确，但被环境的随机弹窗吞掉了；T5 想得对、点偏了，T6 把偏差变成了真实损害；T7 是“看出问题并低成本修好”的高价值动作。一个人做这件事大约 20 秒，Agent 要 14 步，其中 4 步不产生任何进展。第 1 部分会问“这些步该不该学”，第 6 部分会问“如果没有 T7、验证失败了，该扣谁的分——肯定不该扣 T1 打开文件那一步”。</figcaption>
+</figure>
+
+<figure class="fig" id="fig-t5">
+<div class="fig-h">T5 放大看：模型的计划是 D1，坐标落在 C1</div>
+<p class="fig-s">示意画面。蓝色虚线框是模型在 &lt;thought&gt; 里描述的目标，红色十字是它输出的坐标。名称框会如实显示当前选中的单元格。</p>
+<div class="sx w560"><svg viewBox="0 0 760 236" role="img" aria-label="表格界面中 T5 的点击位置示意">
+<rect x="10" y="10" width="740" height="216" rx="10" fill="var(--soft)" stroke="var(--line)"/>
+<rect x="24" y="22" width="96" height="26" rx="4" fill="var(--paper)" stroke="#e6261f" stroke-width="2"/>
+<text x="34" y="40" class="mono" font-size="13" font-weight="700" fill="var(--red)">C1</text>
+<text x="128" y="40" font-size="12" fill="var(--mute)">← 名称框：显示当前选中的单元格</text>
+<g font-size="12.5" fill="var(--ink2)">
+<rect x="24" y="58" width="40" height="24" fill="var(--grey-s)"/><rect x="64" y="58" width="200" height="24" fill="var(--grey-s)" stroke="var(--line)"/><rect x="264" y="58" width="110" height="24" fill="var(--grey-s)" stroke="var(--line)"/><rect x="374" y="58" width="70" height="24" fill="var(--grey-s)" stroke="var(--line)"/><rect x="444" y="58" width="110" height="24" fill="var(--grey-s)" stroke="var(--line)"/><rect x="554" y="58" width="180" height="24" fill="var(--grey-s)" stroke="var(--line)"/>
+<text x="160" y="75" text-anchor="middle">A</text><text x="319" y="75" text-anchor="middle">B</text><text x="409" y="75" text-anchor="middle">C</text><text x="499" y="75" text-anchor="middle">D</text><text x="644" y="75" text-anchor="middle">E</text>
+</g>
+<g font-size="12.5" fill="var(--ink)">
+<rect x="24" y="82" width="40" height="28" fill="var(--grey-s)" stroke="var(--line)"/><text x="44" y="101" text-anchor="middle" fill="var(--ink2)">1</text>
+<rect x="64" y="82" width="200" height="28" fill="var(--paper)" stroke="var(--line)"/><text x="72" y="101">商品</text>
+<rect x="264" y="82" width="110" height="28" fill="var(--paper)" stroke="var(--line)"/><text x="272" y="101">单价</text>
+<rect x="374" y="82" width="70" height="28" fill="var(--red-s)" stroke="#e6261f" stroke-width="2"/><text x="382" y="101">数量</text>
+<rect x="444" y="82" width="110" height="28" fill="var(--paper)" stroke="var(--line)"/>
+<rect x="554" y="82" width="180" height="28" fill="var(--paper)" stroke="var(--line)"/>
+<rect x="24" y="110" width="40" height="28" fill="var(--grey-s)" stroke="var(--line)"/><text x="44" y="129" text-anchor="middle" fill="var(--ink2)">2</text>
+<rect x="64" y="110" width="200" height="28" fill="var(--paper)" stroke="var(--line)"/><text x="72" y="129">机械键盘</text>
+<rect x="264" y="110" width="110" height="28" fill="var(--paper)" stroke="var(--line)"/><text x="366" y="129" text-anchor="end">399</text>
+<rect x="374" y="110" width="70" height="28" fill="var(--paper)" stroke="var(--line)"/><text x="436" y="129" text-anchor="end">3</text>
+<rect x="444" y="110" width="110" height="28" fill="var(--paper)" stroke="var(--line)"/><rect x="554" y="110" width="180" height="28" fill="var(--paper)" stroke="var(--line)"/>
+<rect x="24" y="138" width="40" height="28" fill="var(--grey-s)" stroke="var(--line)"/><text x="44" y="157" text-anchor="middle" fill="var(--ink2)">3</text>
+<rect x="64" y="138" width="200" height="28" fill="var(--paper)" stroke="var(--line)"/><text x="72" y="157">显示器支架</text>
+<rect x="264" y="138" width="110" height="28" fill="var(--paper)" stroke="var(--line)"/><text x="366" y="157" text-anchor="end">159</text>
+<rect x="374" y="138" width="70" height="28" fill="var(--paper)" stroke="var(--line)"/><text x="436" y="157" text-anchor="end">12</text>
+<rect x="444" y="138" width="110" height="28" fill="var(--paper)" stroke="var(--line)"/><rect x="554" y="138" width="180" height="28" fill="var(--paper)" stroke="var(--line)"/>
+</g>
+<rect x="447" y="85" width="104" height="22" fill="none" stroke="#0a5cff" stroke-width="2" stroke-dasharray="5 3"/>
+<path d="M426 88 V104 M418 96 H434" stroke="#e6261f" stroke-width="2.5"/>
+<path d="M432 104 C440 150,470 176,500 186" fill="none" stroke="#e6261f" stroke-width="1.4"/>
+<text x="504" y="190" font-size="12.5" fill="var(--red)" font-weight="700">输出坐标 (512, 198) → 落在 C1 右侧边缘内</text>
+<path d="M552 96 C600 96,620 120,640 150" fill="none" stroke="#0a5cff" stroke-width="1.4"/>
+<text x="560" y="168" font-size="12.5" fill="var(--blue)" font-weight="700">&lt;thought&gt; 里的目标：D1</text>
+<text x="24" y="212" font-size="12" fill="var(--mute)">截图坐标与画面像素的换算见 1.3；图中画面按比例缩小，坐标标注沿用原始 1920×1080 截图中的数值。</text>
+</svg></div>
+<figcaption><b>这一类错误的信息全在画面上</b>：T6 之前，名称框已经显示 C1。T6 的错不是“没看见”，而是没有在输入前核对。这也是为什么 CUA 的纠错数据要专门教“动作前核对、动作后验证”（1.4）。</figcaption>
+</figure>
+
+<blockquote class="take"><p>CUA 后训练的瓶颈不是“模型会不会点按钮”，而是在一个会弹窗、会卡顿、点错了还可能撤不回来的真实系统里，把一次失败拆清楚：是想错了、点偏了，还是环境捣乱。</p><cite>点按钮是大规模 grounding 数据能教会的感知问题；“失败怎么拆”同时卡住了 Reward（验证脚本只看终局状态）、Credit Assignment（十几步共享一个 0 分）和 Infra（同一个任务重跑一遍，环境未必还是原来的环境）。后文的设计，都是这同一个问题的不同侧面。</cite></blockquote>
+</section>

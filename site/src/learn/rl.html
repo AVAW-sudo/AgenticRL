@@ -1,0 +1,228 @@
+<header class="chead">
+<h1>强化学习从零：奖励、策略梯度与 PPO</h1>
+<p class="thesis">监督学习告诉模型“应该输出什么”，强化学习只告诉它“刚才那样做得怎么样”。这一章从一台三选一的老虎机开始，推出策略梯度，再一步步加上 baseline、critic、重要性采样和 PPO 的裁剪。后面每一章用到的公式，都在这里第一次出现。</p>
+<div class="goals">
+<div><div class="gh">读完这一章，你应该能</div>
+<ul>
+<li>说清强化学习的目标函数和监督学习的损失差在哪里，为什么“数据由自己产生”会带来后面所有麻烦</li>
+<li>自己推一遍策略梯度，解释代码里那行 <code>-A * log_prob</code> 为什么是对的</li>
+<li>说明 baseline 为什么不改变期望却能降低方差，advantage 指的是什么</li>
+<li>用 γ 和 λ 解释 GAE 怎样在偏差和方差之间取舍</li>
+<li>看懂 PPO-clip 的四种情况，并知道它在什么条件下根本不起作用</li>
+</ul></div>
+<div class="pre"><div class="gh">先修</div><p>会求偏导，知道 softmax 和交叉熵。不需要任何强化学习背景。</p><p>想看同一套推导对着 slime 源码讲一遍，读完本章再去 <a href="llm-rl-slime.html#s1">LLM-RL 精读 §1–7</a>。</p></div>
+</div>
+</header>
+
+<section class="part" id="rl-why">
+<h2><span class="dot"></span>1.1 监督学习给答案，强化学习只给评价</h2>
+<p class="lede">先看一个具体任务：让模型写一个排序函数。两种训练方式拿到的信息完全不同，这个差别决定了强化学习需要的所有工具。</p>
+<p>用<strong>监督微调（SFT, Supervised Fine-Tuning）</strong>，你需要为每道题准备一份标准答案，模型逐个 token 去模仿它：答案第 37 个 token 是 <code>for</code>，模型就提高 <code>for</code> 的概率。用强化学习，你不需要答案，只需要一个能打分的程序：把模型写出的函数拿去跑单元测试，全部通过给 1 分，否则给 0 分。模型知道“这次写得好”，但没人告诉它好在哪一行、正确写法是什么。</p>
+<p>既然信息更少，为什么还要用它？有三个实际原因。第一，很多任务<strong>判对错比写答案容易</strong>：排序函数有无数种正确写法，单元测试只需要写一份。第二，模型从<strong>自己的样本</strong>里学习，它犯的是自己会犯的错，学到的是在自己的分布上怎么改进；SFT 只能模仿别人的答案，别人的答案可能是模型够不着的写法。第三，很多目标本来就只有评价：任务是否完成、用户是否满意，没有逐 token 的标准答案可以模仿。</p>
+
+<div class="def"><span class="t">强化学习<small>Reinforcement Learning, RL</small></span>
+<p>一个<strong>智能体（agent）</strong>反复与<strong>环境（environment）</strong>交互：在<strong>状态（state）</strong> s<sub>t</sub> 下按<strong>策略（policy）</strong> π<sub>θ</sub>(a | s<sub>t</sub>) 选一个<strong>动作（action）</strong> a<sub>t</sub>，环境转移到 s<sub>t+1</sub> 并给出一个<strong>奖励（reward）</strong> r<sub>t</sub>。从开始到结束的这串记录叫<strong>轨迹（trajectory）</strong> τ，轨迹上奖励的（折扣）总和叫<strong>回报（return）</strong>。训练的目标是调整参数 θ，让回报的期望尽量大。</p></div>
+
+<figure class="fig" id="fig-loop">
+<div class="fig-h">同一个交互循环，放到 LLM 上</div>
+<p class="fig-s">上面是教科书里的写法，下面是把它套到“模型写代码、单测打分”上的对应关系。</p>
+<div class="sx w640"><svg viewBox="0 0 860 300" role="img" aria-label="智能体与环境的交互循环，以及它在大模型上的对应">
+<defs><marker id="lpA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<rect x="40" y="40" width="200" height="86" rx="12" fill="var(--violet-s)" stroke="var(--violet)" stroke-width="2"/>
+<text x="140" y="76" text-anchor="middle" font-size="17" font-weight="700" fill="var(--ink)">智能体</text>
+<text x="140" y="100" text-anchor="middle" font-size="13" fill="var(--ink2)">策略 πθ(a | s)</text>
+<rect x="620" y="40" width="200" height="86" rx="12" fill="var(--soft)" stroke="var(--ink2)" stroke-width="1.6"/>
+<text x="720" y="76" text-anchor="middle" font-size="17" font-weight="700" fill="var(--ink)">环境</text>
+<text x="720" y="100" text-anchor="middle" font-size="13" fill="var(--ink2)">转移 + 奖励</text>
+<path d="M240 66 H612" stroke="var(--ink2)" stroke-width="2" marker-end="url(#lpA)"/>
+<text x="430" y="56" text-anchor="middle" font-size="13.5" fill="var(--ink)">动作 aₜ</text>
+<path d="M620 104 H248" stroke="var(--ink2)" stroke-width="2" marker-end="url(#lpA)"/>
+<text x="430" y="124" text-anchor="middle" font-size="13.5" fill="var(--ink)">下一个状态 sₜ₊₁，奖励 rₜ</text>
+<line x1="20" y1="162" x2="840" y2="162" stroke="var(--line)" stroke-dasharray="4 5"/>
+<text x="20" y="190" font-size="13" font-weight="700" fill="var(--ink2)">放到 LLM 上</text>
+<rect x="40" y="204" width="200" height="74" rx="10" fill="var(--paper)" stroke="var(--violet)" stroke-width="1.6"/>
+<text x="140" y="234" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">语言模型</text>
+<text x="140" y="256" text-anchor="middle" font-size="12.5" fill="var(--ink2)">按前缀给下一个 token 的分布</text>
+<rect x="290" y="204" width="280" height="74" rx="10" fill="var(--paper)" stroke="var(--line)"/>
+<text x="430" y="228" text-anchor="middle" font-size="12.5" fill="var(--ink2)">状态 = 题目 + 已写出的前缀</text>
+<text x="430" y="248" text-anchor="middle" font-size="12.5" fill="var(--ink2)">动作 = 下一个 token</text>
+<text x="430" y="268" text-anchor="middle" font-size="12.5" fill="var(--ink2)">转移 = 把 token 接到前缀后面（确定的）</text>
+<rect x="620" y="204" width="200" height="74" rx="10" fill="var(--paper)" stroke="var(--ink2)"/>
+<text x="720" y="234" text-anchor="middle" font-size="14" font-weight="700" fill="var(--ink)">单元测试</text>
+<text x="720" y="256" text-anchor="middle" font-size="12.5" fill="var(--ink2)">写完才打分：通过 1，否则 0</text>
+</svg></div>
+<figcaption><b>读法：</b>LLM 的“环境”在生成阶段几乎没有随机性，动作就是把 token 接到前缀后面。难处在别的地方：动作空间是整个词表（十几万个 token），一个回合可以长达上万步，奖励通常只在最后出现一次。第 3 章会把真正的外部环境（浏览器、终端、电脑）接进这个循环。</figcaption>
+</figure>
+
+<p>把目标写成公式。轨迹 τ 由策略采样出来，回报是轨迹上奖励的折扣和，γ 是<strong>折扣因子（discount factor）</strong>，取值在 0 到 1 之间，越小越看重眼前的奖励：</p>
+<div class="fm">J(θ) = E<sub>τ ∼ π<sub>θ</sub></sub> [ Σ<sub>t</sub> γ<sup>t</sup> r<sub>t</sub> ]<span class="c">LLM 后训练里奖励通常只在最后出现一次，γ 一般取 1，这个式子就退化成“采一条回答，看它得几分，取平均”。</span></div>
+<p>和监督学习的损失对比，关键差别在期望的下标：<strong>τ ∼ π<sub>θ</sub></strong>。监督学习的数据集是固定的，参数怎么变，训练样本都不变；强化学习的样本由当前策略自己采出来，参数一变，下一批样本的分布也跟着变。这一个下标，引出了这一章剩下的全部内容：采样这一步不可导，所以需要策略梯度（1.3）；样本是随机的、分数是稀疏的，所以方差很大，需要 baseline 和 critic（1.4–1.5）；想多用几次旧样本，就要处理“样本来自旧策略”的问题，需要重要性采样和 PPO（1.6–1.7）。</p>
+
+<blockquote class="take"><p>强化学习不是“没有标签的监督学习”，而是“数据由自己产生的优化”。</p><cite>监督学习的数据分布固定不动，强化学习的数据分布随参数一起动。后面每一个看起来很工程的问题，比如 staleness、训推不一致、异步、reward hacking，追到根上都是这件事：你用来更新的数据，是某个版本的你自己在某个环境里产生的，它和“当前的你”之间总有距离。</cite></blockquote>
+</section>
+
+<section class="part" id="rl-map">
+<h2><span class="dot"></span>1.2 给 RL 算法定位：三个问题就够了</h2>
+<p class="lede">RL 算法的名字很多，但给任何一个算法定位，只需要问三个问题。问完你会发现，LLM 后训练用到的几乎都落在同一个角落里。</p>
+<p><strong>第一，它学不学环境模型？</strong>学一个“做了 a 之后世界会变成什么样”的模型，再在模型里规划，叫 <strong>model-based</strong>（例如 AlphaZero 用已知的棋规做搜索）；不学模型、直接从交互里学怎么做，叫 <strong>model-free</strong>。<strong>第二，它学的是价值、策略，还是两者？</strong>只学“每个动作值多少分”，再选分最高的，叫 value-based（例如 DQN）；直接学一个输出动作分布的策略，叫 policy-based（例如 REINFORCE）；两者都学，一个负责出动作、一个负责打分，叫 <strong>actor-critic</strong>（例如 PPO）。<strong>第三，训练数据由谁产生？</strong>数据由当前要更新的策略采样，叫 <strong>on-policy</strong>；可以用别的策略（包括旧版本的自己）产生的数据，叫 <strong>off-policy</strong>。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th>算法</th><th>学环境模型吗</th><th>学什么</th><th>数据来源</th><th>本课程在哪里用到</th></tr></thead>
+<tbody>
+<tr><td><strong>REINFORCE</strong></td><td>不学</td><td>策略</td><td>on-policy</td><td>1.3，所有策略梯度方法的起点</td></tr>
+<tr><td><strong>PPO</strong></td><td>不学</td><td>策略 + 价值（critic）</td><td>近似 on-policy，允许小幅复用</td><td>1.7；RLHF 的经典做法（第 2 章）</td></tr>
+<tr><td><strong>GRPO</strong></td><td>不学</td><td>只学策略，用组内比较代替 critic</td><td>近似 on-policy</td><td>第 2 章，LLM 推理与 agent 训练的主流</td></tr>
+<tr><td><strong>DQN</strong></td><td>不学</td><td>价值</td><td>off-policy（经验回放）</td><td>只作对照，LLM 后训练基本不用</td></tr>
+<tr><td><strong>AlphaZero</strong></td><td>用已知规则</td><td>策略 + 价值，配合搜索</td><td>自我对弈</td><td>只作对照</td></tr>
+</tbody></table></div>
+<p>LLM 后训练几乎全是 <strong>model-free 的策略优化</strong>：动作空间是整个词表，没法像 DQN 那样给每个动作打分再取最大；文本世界也没有一个现成的“环境模型”可以搜索。所以后面的章节都在策略梯度这条线上展开。</p>
+<div class="note"><b>注意</b>“on-policy”这个标签在真实的 LLM 训练系统里要打问号。生成样本的推理引擎和计算梯度的训练引擎是两套代码，哪怕加载同一份权重，算出的概率也不逐位相同；为了吞吐，系统还常常让旧版本的策略继续生成。第 6 章专门处理这件事。</div>
+</section>
+
+<section class="part" id="rl-pg">
+<h2><span class="dot"></span>1.3 策略梯度：采样不可导，就对对数概率求导</h2>
+<p class="lede">目标函数是“采样之后的平均得分”。我们想对 θ 求导，可是“采样”这一步没有导数。策略梯度定理用一个小技巧把导数挪到了能算的地方。</p>
+<p>用 LLM 的记号写：x 是题目，y 是一条完整回答，π<sub>θ</sub>(y | x) 是模型生成这条回答的概率，R(x, y) 是打分程序给的分数，它和 θ 无关。目标是所有可能回答的加权平均分：</p>
+<div class="fm">J(θ) = Σ<sub>y</sub> π<sub>θ</sub>(y | x) · R(x, y)</div>
+<p>对 θ 求导，R 不依赖 θ，只有概率需要求导。问题是 Σ<sub>y</sub> 要遍历所有可能的回答，根本算不完；我们手上只有采样出来的几条。办法是把 ∇π 改写成 π · ∇log π（因为 ∇log π = ∇π / π），这样求和就重新变回了“按 π 加权的平均”，可以用采样来估计：</p>
+<div class="fm">∇J = Σ<sub>y</sub> ∇π<sub>θ</sub>(y|x) · R = Σ<sub>y</sub> π<sub>θ</sub>(y|x) · ∇log π<sub>θ</sub>(y|x) · R = E<sub>y∼π<sub>θ</sub></sub>[ R · ∇log π<sub>θ</sub>(y|x) ]<span class="c">这一步叫对数导数技巧（log-derivative trick）。它把“对分布求导”变成“对样本的对数概率求导再取平均”，后者只要能采样、能算对数概率就能估计。</span></div>
+
+<div class="def"><span class="t">Score function<small>得分函数</small></span>
+<p>s = ∇<sub>θ</sub> log π<sub>θ</sub>(a | s)，对数概率对参数的梯度。沿着它走一小步，这个动作的概率就会上升。策略梯度就是“用奖励给每个样本的 score 加权，再取平均”。</p></div>
+
+<p>回答是一个 token 一个 token 生成的，log π<sub>θ</sub>(y | x) 可以拆成每个 token 的对数概率之和：log π<sub>θ</sub>(y | x) = Σ<sub>t</sub> log π<sub>θ</sub>(a<sub>t</sub> | h<sub>t</sub>)，h<sub>t</sub> 是第 t 个 token 之前的前缀。于是：</p>
+<div class="fm">∇J = E<sub>y∼π<sub>θ</sub></sub>[ R · Σ<sub>t</sub> ∇log π<sub>θ</sub>(a<sub>t</sub> | h<sub>t</sub>) ]<span class="c">这就是 REINFORCE：采一条回答，算出 R，把这条回答里每个 token 的对数概率都往 R 的方向推。R 是正的就推高，是负的就压低。</span></div>
+<p>在 PyTorch 里不会直接写梯度，而是写一个“求导之后方向正确”的<strong>代理损失（surrogate loss）</strong>：<code>loss = -R.detach() * log_probs.sum()</code>。<code>detach()</code> 让 R 不参与求导，对这个 loss 求导再取负号，恰好就是上面的梯度。这里有一个容易混淆的地方：<strong>这个 loss 的数值没有意义</strong>，它不是目标函数，只是梯度的载体。训练日志里 policy loss 上下乱跳是正常的，要看的是 reward 和其他诊断量。</p>
+<p>如果 π 是 softmax，score 可以写得完全具体。设 logits 为 z，p = softmax(z)，那么对数概率对 logit 的梯度是 ∂log p<sub>a</sub> / ∂z<sub>j</sub> = 𝟙[a = j] − p<sub>j</sub>，也就是 score = e<sub>a</sub> − p（e<sub>a</sub> 是 a 位置为 1 的 one-hot 向量）。采到 a 并拿到奖励 R，各个 logit 的更新量就是 α · R · (e<sub>a</sub> − p)：被采到的那个 logit 增加 α · R · (1 − p<sub>a</sub>)，其他每个 logit 减少 α · R · p<sub>j</sub>。下面的老虎机就按这一行在更新。</p>
+
+<figure class="fig lab" id="fig-bandit">
+<div class="fig-h">用 REINFORCE 训练一台三选一的老虎机</div>
+<p class="fig-s">三个拉杆 A、B、C，拉一下按各自的概率中奖（奖励 1）或不中（奖励 0）；模型不知道哪个更好，只能靠拉和看分数来学。中奖概率是示意设定：A 0.2，B 0.5，C 0.8。</p>
+<div class="ctrl"><button class="sg" type="button" id="bdOne">拉一次</button><button class="sg" type="button" id="bdTen">拉 20 次</button><button class="sg" type="button" id="bdReset">重新开始</button>
+<span class="lab" style="margin-left:8px">Baseline</span><button class="sg" type="button" data-bb="0" aria-pressed="true">不减</button><button class="sg" type="button" data-bb="1" aria-pressed="false">减去平均奖励</button></div>
+<div class="rg"><span>学习率 α</span><b id="bdLrV">0.30</b><input type="range" id="bdLr" min="0.05" max="1" step="0.05" value="0.3" aria-label="学习率"></div>
+<div class="bars wide" id="bdBars"></div>
+<div class="out" id="bdOut"></div>
+<figcaption><b>看什么：</b>先不减 baseline 拉十几次，注意即使拉到 A 并且中奖，A 的概率也会上升，这正是“只看好不好”的后果；然后切到“减去平均奖励”，只有比平均好的结果才会推高概率。下一节的实验把这个差别放大。</figcaption>
+</figure>
+
+<blockquote class="take"><p>策略梯度只会做一件事：把得分高的样本的对数概率往上推。</p><cite>它从不告诉模型“正确答案是什么”，只告诉它“刚才这个比较好”。所以 RL 能学到的东西，受限于模型能采到什么：一条从来采不到的好回答，梯度永远没有机会推高它。第 2 章讲 RLVR 为什么常被说成“在已有能力里做选择”，根源就在这里；这也是为什么 RL 之前通常要先做 SFT，把好答案放进模型采得到的范围。</cite></blockquote>
+</section>
+
+<section class="part" id="rl-baseline">
+<h2><span class="dot"></span>1.4 Baseline 与 advantage：为什么可以白减一个数</h2>
+<p class="lede">纯 REINFORCE 的梯度噪声很大。最直接的症状：如果所有奖励都是正数，那么每一个被采到的动作都会被推高，只是推的力度不同。修好它只需要一个数。</p>
+<p>设想奖励不是 0 和 1，而是 10 和 11（例如每次都先发 10 分“参与奖”）。按上一节的更新规则，无论采到哪个拉杆，它的概率都会被大幅推高，好坏只体现在“推多少”的细微差别上。模型最终也许还能学会，但每一步的更新方向几乎由“刚好采到了谁”决定，噪声淹没了信号。</p>
+<p>解决办法是从奖励里减去一个<strong>不依赖当前动作</strong>的数 b，用 (R − b) 代替 R。为什么这样做梯度的期望不变？关键是下面这条引理：score 在它自己的分布下平均为零。</p>
+<div class="fm">Σ<sub>a</sub> π<sub>θ</sub>(a|s) · ∇log π<sub>θ</sub>(a|s) = Σ<sub>a</sub> ∇π<sub>θ</sub>(a|s) = ∇ Σ<sub>a</sub> π<sub>θ</sub>(a|s) = ∇1 = 0<span class="c">概率之和永远是 1，对常数求导是 0。用 softmax 的写法更直观：Σ<sub>a</sub> p<sub>a</sub>(e<sub>a</sub> − p) = p − p = 0。</span></div>
+<p>所以 E[b · score] = b · 0 = 0，减掉 b 不改变梯度的期望，只改变每个样本的权重。b 选得越接近“这个状态下的平均回报”，(R − b) 的波动就越小，方差就越低。最自然的选择是状态的平均回报，也就是下一节要讲的价值函数 V(s)。此时 R − b 估计的是一个有名字的量：</p>
+<div class="def"><span class="t">Advantage<small>优势</small></span>
+<p>A(s, a) = Q(s, a) − V(s)：在状态 s 先做动作 a、之后按策略走，平均能拿到的回报，减去在 s 按策略走的平均回报。它回答的问题是“<strong>这个动作比平时好多少</strong>”，而不是“这个动作好不好”。后面所有算法的主要区别，都在于用什么办法估计它。</p></div>
+<p>还有一个免费的改进来自因果性：第 t 步的动作影响不了它之前已经拿到的奖励，所以 a<sub>t</sub> 的权重只需要用 t 之后的回报（叫 <strong>reward-to-go</strong>）。在 LLM 只在结尾给一个分数的设定里，这一点没有区别；到了第 3 章的多轮 agent，中途可能有工具调用失败的惩罚，它就开始起作用。</p>
+
+<figure class="fig lab" id="fig-bvar">
+<div class="fig-h">给所有奖励加一个常数，看 baseline 能挡住多少噪声</div>
+<p class="fig-s">两个策略从同一个初始状态出发，看到完全相同的拉杆和中奖结果（同一个随机种子），唯一区别是一个不减 baseline、一个减去历史平均奖励。曲线是“选中最好拉杆 C 的概率”随步数的变化。</p>
+<div class="rg"><span>每次奖励都加上常数 c（中奖 1 + c，不中 c）</span><b id="bvCV">0</b><input type="range" id="bvC" min="0" max="10" step="1" value="0" aria-label="奖励常数"></div>
+<div class="rg"><span>随机种子</span><b id="bvSV">5</b><input type="range" id="bvS" min="1" max="20" step="1" value="5" aria-label="随机种子"></div>
+<div class="sx w560"><svg id="bvSvg" viewBox="0 0 820 260" role="img" aria-label="有无 baseline 时选中最优拉杆的概率随步数变化"></svg></div>
+<div class="out" id="bvOut"></div>
+<figcaption><b>看什么：</b>c = 0 时两条曲线都走向 C。把 c 拉到 5 以上，不减 baseline 的那条会剧烈摆动，经常锁死在错误的拉杆上：被采到的拉杆总是被推高，先被采到的就占了便宜。在 20 个随机种子里，c = 5 时它有 14 个最后选 C 的概率低于一半。减 baseline 的那条在任何 c 下都<strong>完全相同</strong>：平均奖励里也含着 c，每一次的 R − b 里 c 被精确抵消。学习率固定为 0.1，每条跑 300 步。</figcaption>
+</figure>
+
+<blockquote class="take why"><p>Baseline 问的是“比平时好多少”，而不是“好不好”。这一个问题，后面会换三次名字。</p><cite>第 2 章的 GRPO 把它变成“比同一道题的其他回答好多少”；第 8 章的 GiGPO 和快照分叉把它变成“比从同一个状态出发的其他分支好多少”；带 critic 的方法让一个网络去学“平时”是多少。名字在换，做的都是同一件事：找一个不依赖当前动作的参照，把共同的部分减掉。参照找得越准，剩下的信号越干净。</cite></blockquote>
+</section>
+
+<section class="part" id="rl-gae">
+<h2><span class="dot"></span>1.5 Critic、TD 误差与 GAE</h2>
+<p class="lede">最好的 baseline 是状态的平均回报 V(s)，可我们不知道它。Actor-critic 的办法是再训练一个网络去估计它，然后用它给每一步算 advantage。估计的方式有一个连续的旋钮。</p>
+<p>先把几个量放在一起。<strong>回报</strong> G<sub>t</sub> = Σ<sub>k</sub> γ<sup>k</sup> r<sub>t+k</sub>，是从第 t 步开始实际拿到的折扣总奖励，每次跑都不一样。<strong>状态价值</strong> V(s) 是站在 s 上按策略走下去的平均回报，<strong>动作价值</strong> Q(s, a) 是先做 a 再按策略走的平均回报。它们满足 <strong>Bellman 方程</strong>：V(s) = E[ r + γ V(s′) ]，今天的价值等于这一步的奖励加上明天价值的折扣。</p>
+<div class="def"><span class="t">Critic<small>价值网络 V<sub>φ</sub></small></span>
+<p>一个和策略并行训练的网络，输入状态（对 LLM 是前缀），输出这个状态的平均回报估计。负责出动作的策略叫 actor，负责打分的叫 critic，两者合起来就是 actor-critic。PPO 在 RLHF 里的经典用法就带一个和策略一样大的 critic。</p></div>
+<p>有了 critic，advantage 有两种极端的估计。一种只看一步：<strong>TD 误差（temporal-difference error）</strong> δ<sub>t</sub> = r<sub>t</sub> + γ V(s<sub>t+1</sub>) − V(s<sub>t</sub>)，用“这一步的奖励加下一个状态的估计价值”减去“当前状态的估计价值”。它只用一步的随机性，方差小，但完全相信 critic，critic 偏了它就跟着偏。另一种看到底：<strong>蒙特卡洛（Monte Carlo）</strong>估计 G<sub>t</sub> − V(s<sub>t</sub>)，用实际拿到的全部回报，不依赖 critic 对未来的判断，没有偏差，但整条轨迹的随机性都进来了，方差大。</p>
+<div class="def"><span class="t">GAE<small>Generalized Advantage Estimation，广义优势估计</small></span>
+<p>把所有“看 n 步再用 critic 兜底”的估计按 (γλ)<sup>n</sup> 加权求和：Â<sub>t</sub> = Σ<sub>l</sub> (γλ)<sup>l</sup> δ<sub>t+l</sub>，等价于从后往前递推 Â<sub>t</sub> = δ<sub>t</sub> + γλ Â<sub>t+1</sub>。λ = 0 时就是一步 TD 误差；λ = 1 时中间的 V 全部相消，变成 G<sub>t</sub> − V(s<sub>t</sub>)。λ 是偏差和方差之间的旋钮。</p></div>
+
+<figure class="fig lab" id="fig-gae">
+<div class="fig-h">一条 6 步轨迹，拧一拧 γ 和 λ</div>
+<p class="fig-s">critic 给每一步的价值估计是一组示意值（0.40 → 0.85，像“越写越有把握”）。表里每一列是一步：奖励、critic 的估计、TD 误差 δ 和 GAE 给出的 advantage。</p>
+<div class="ctrl"><span class="lab">奖励形态</span><button class="sg" type="button" data-gr="sparse" aria-pressed="true">只在最后给 1</button><button class="sg" type="button" data-gr="dense" aria-pressed="false">中途也有奖励</button><span class="lab" style="margin-left:8px">Critic</span><button class="sg" type="button" data-gc="0" aria-pressed="true">示意估计</button><button class="sg" type="button" data-gc="1" aria-pressed="false">第 3、4 步高估 0.3</button></div>
+<div class="rg"><span>γ 折扣因子</span><b id="gaGV">1.00</b><input type="range" id="gaG" min="0.8" max="1" step="0.01" value="1" aria-label="折扣因子"></div>
+<div class="rg"><span>λ 偏差与方差的折中</span><b id="gaLV">1.00</b><input type="range" id="gaL" min="0" max="1" step="0.05" value="1" aria-label="GAE lambda"></div>
+<div class="sx w640"><svg id="gaSvg" viewBox="0 0 820 250" role="img" aria-label="每一步的 TD 误差与 GAE advantage"></svg></div>
+<div class="out" id="gaOut"></div>
+<figcaption><b>看什么：</b>λ = 1、γ = 1 时，advantage 等于“最终回报减当前估计价值”，各步差别只来自 critic。把 λ 拉到 0，每一步只剩自己的 δ<sub>t</sub>。再切到“第 3、4 步高估 0.3”，对比 λ = 1 和 λ = 0：λ = 1 时 critic 的误差只出现在被减掉的那个 V(s<sub>t</sub>) 里，它相当于一个不准的 baseline，只增加方差，不改变梯度的期望（1.4）；λ = 0 时误差通过下一步的 V(s<sub>t+1</sub>) 进入估计，第 2 步凭空多了 +0.3 的 advantage，第 4 步少了 0.3，这是真正的偏差。</figcaption>
+</figure>
+
+<p>LLM 训练里常见的默认是 γ = λ = 1（slime 的 <code>--gamma 1.0 --lambd 1.0</code>），也就是 Â<sub>t</sub> = R − V(h<sub>t</sub>)：最终分数减去“写到这个前缀时 critic 估计的成功率”。同一条回答里不同位置的 token 因此拿到不同的 advantage：如果写到某一步 critic 突然变得很有把握，这一步之前的 token 拿的 advantage 就小，之后的大。</p>
+<blockquote class="take"><p>Critic 的价值不在于“更准”，而在于让同一条回答里的不同 token 拿到不同的分。</p><cite>没有 critic，整条回答只能共享一个 advantage，这就是第 2 章 GRPO 的做法；有了 critic，每个位置有自己的 R − V(h<sub>t</sub>)。代价也很实在：多训练一个和策略一样大的网络，显存和计算翻倍；critic 学不准而 λ 又小于 1 时，它的误差会变成梯度里的偏差。LLM 社区后来大量转向不要 critic 的 GRPO，主要原因就是这笔账。第 8 章在长轨迹的 agent 上会重新算一遍这笔账，结论不一样。</cite></blockquote>
+</section>
+
+<section class="part" id="rl-is">
+<h2><span class="dot"></span>1.6 重要性采样：用别人的样本估计自己的期望</h2>
+<p class="lede">采一批样本很贵。如果样本是旧策略（或者另一个引擎）采的，还能不能用来估计当前策略的梯度？可以，代价是方差。</p>
+<p>设样本来自分布 q，我们想求 p 下的期望。只要在 p 有概率的地方 q 也有概率，就有一个精确的换算：</p>
+<div class="fm">E<sub>p</sub>[ f(a) ] = Σ<sub>a</sub> q(a) · (p(a) / q(a)) · f(a) = E<sub>q</sub>[ ρ · f(a) ],   ρ = p(a) / q(a)<span class="c">每个样本乘上一个重要性权重 ρ：p 比 q 更可能采到它，就放大；更不可能，就缩小。这个式子是精确的，没有近似。</span></div>
+<div class="def"><span class="t">Importance sampling<small>重要性采样；ρ 叫 importance ratio，重要性比值</small></span>
+<p>用分布 q 的样本估计分布 p 下的期望，每个样本乘以 ρ = p / q。它是无偏的，但当 q 很小而 p 不小时 ρ 会非常大，少数样本主导整个估计，方差变大。</p></div>
+<p>放到整条回答上，序列级的权重是每个 token 比值的连乘：p(y | x) / q(y | x) = Π<sub>t</sub> ρ<sub>t</sub>。连乘的方差随长度指数增长。下面这个小计算用的是 <a href="llm-rl-slime.html#s6">LLM-RL 精读 §6</a> 里的估算：假设每个 token 的 log ρ<sub>t</sub> 独立地服从均值 −σ²/2、方差 σ² 的正态分布（这样每个 ρ<sub>t</sub> 的期望恰好是 1），那么序列权重的二阶矩是 e<sup>Tσ²</sup>。</p>
+<figure class="fig lab" id="fig-isvar">
+<div class="fig-h">每个 token 只差一点点，乘起来会差多少</div>
+<p class="fig-s">σ 是单个 token 上两个分布的对数概率差的标准差，T 是回答长度。二阶矩 e<sup>Tσ²</sup> 越大，序列级重要性权重越不稳定（期望是 1 时，方差就是二阶矩减 1）。</p>
+<div class="rg"><span>σ：单 token 对数概率差的标准差</span><b id="isSV">0.050</b><input type="range" id="isS" min="0.005" max="0.2" step="0.005" value="0.05" aria-label="sigma"></div>
+<div class="rg"><span>T：回答长度（token）</span><b id="isTV">8000</b><input type="range" id="isT" min="100" max="32000" step="100" value="8000" aria-label="长度"></div>
+<div class="out" id="isOut"></div>
+</figure>
+<p>σ = 0.05 已经是很小的差异，回答长 8000 个 token 时二阶矩约为 e<sup>20</sup> ≈ 4.9 × 10<sup>8</sup>，序列级重要性采样基本不可用。实践中的做法是<strong>逐 token</strong> 使用 ρ<sub>t</sub>：只修正“在给定前缀下选这个 token 的概率”，不修正“前缀本身出现的概率”。这是一个有偏但可用的近似，下一节 PPO 的比值用的就是它。</p>
+<div class="note"><b>注意</b>换算要求 q(a) &gt; 0。如果推理引擎用 top-p 截掉了低概率 token，这些 token 在 q 下概率为零，而训练端的完整 softmax 仍然给它们正概率，比值就没有定义。第 6 章讲训推不一致时会回到这里。</div>
+</section>
+
+<section class="part" id="rl-ppo">
+<h2><span class="dot"></span>1.7 PPO：在同一批数据上多走几步，但别走太远</h2>
+<p class="lede">采一批样本只更新一次太浪费。PPO 允许在同一批样本上做好几次梯度更新，同时用一个便宜的裁剪防止策略一下子跑得太远。理解它，关键是看清它限制了什么、没限制什么。</p>
+<p>假设样本来自一个冻结的旧策略 π<sub>old</sub>（采样时的参数）。用上一节的 token 级重要性采样，可以构造一个代理目标：</p>
+<div class="fm">L(θ) = E<sub>π<sub>old</sub></sub>[ r<sub>t</sub>(θ) · A<sub>t</sub> ],   r<sub>t</sub>(θ) = π<sub>θ</sub>(a<sub>t</sub>|h<sub>t</sub>) / π<sub>old</sub>(a<sub>t</sub>|h<sub>t</sub>)<span class="c">在 θ = θ<sub>old</sub> 处，r = 1，∇r = ∇log π<sub>θ</sub>，所以 ∇L 恰好就是策略梯度。离开这一点，L 只是一个近似，因为它忽略了“参数变了以后前缀的分布也会变”。</span></div>
+<p>这个近似只在新旧策略差得不远时可信。TRPO 的做法是显式加一个 KL 约束限制每一步的步长，需要二阶优化，很贵。<strong>PPO（Proximal Policy Optimization）</strong>用一个裁剪来近似这个约束：</p>
+<div class="fm">J<sub>clip</sub> = E[ min( r<sub>t</sub> A<sub>t</sub>,  clip(r<sub>t</sub>, 1 − ε<sub>low</sub>, 1 + ε<sub>high</sub>) · A<sub>t</sub> ) ]<span class="c">取 min 得到一个悲观的下界：往有利方向走过头了，就不再给奖励；往不利方向走，照常惩罚。ε 常取 0.2；DAPO 提出把上界放宽到 0.28（clip-higher），第 2 章会讲为什么。</span></div>
+<p>这个 min 和 clip 组合起来，正好分出四种情况。下面的图把它们画在同一根 r 轴上，拖动观察点就能看到当前落在哪一种。</p>
+<figure class="fig lab" id="fig-clip">
+<div class="fig-h">PPO-clip 的目标曲线：哪里有梯度，哪里没有</div>
+<p class="fig-s">横轴是新旧策略对这个 token 的概率比 r，纵轴是这个 token 对目标的贡献。实线是 PPO 的目标，虚线是不裁剪的 r · A，灰色区域里梯度为零。</p>
+<div class="ctrl"><span class="lab">Advantage</span><button class="sg" type="button" data-ca="1" aria-pressed="true">A = +1（想提高概率）</button><button class="sg" type="button" data-ca="-1" aria-pressed="false">A = −1（想降低概率）</button></div>
+<div class="rg"><span>ε<sub>low</sub>（下界 1 − ε）</span><b id="cpLV">0.20</b><input type="range" id="cpL" min="0.05" max="0.4" step="0.01" value="0.2" aria-label="下界"></div>
+<div class="rg"><span>ε<sub>high</sub>（上界 1 + ε）</span><b id="cpHV">0.28</b><input type="range" id="cpH" min="0.05" max="0.5" step="0.01" value="0.28" aria-label="上界"></div>
+<div class="rg"><span>观察点 r</span><b id="cpRV">1.10</b><input type="range" id="cpR" min="0.4" max="1.8" step="0.01" value="1.1" aria-label="观察点"></div>
+<div class="sx w560"><svg id="cpSvg" viewBox="0 0 820 280" role="img" aria-label="PPO 裁剪目标随概率比的变化"></svg></div>
+<div class="out" id="cpOut"></div>
+</figure>
+<div class="tw"><table class="stack">
+<thead><tr><th></th><th>r &lt; 1 − ε<sub>low</sub></th><th>落在区间里</th><th>r &gt; 1 + ε<sub>high</sub></th></tr></thead>
+<tbody>
+<tr><td><strong>A &gt; 0（想提高概率）</strong></td><td>不裁剪：概率被压得太低了，梯度照常往回拉</td><td>正常梯度</td><td>裁剪，梯度为 0：已经提得够多了</td></tr>
+<tr><td><strong>A &lt; 0（想降低概率）</strong></td><td>裁剪，梯度为 0：已经降得够多了</td><td>正常梯度</td><td>不裁剪：概率反而升高了，继续惩罚</td></tr>
+</tbody></table></div>
+<p>有一个常被忽略的事实：<strong>如果每批样本只做一次梯度更新，clip 永远不会生效。</strong>第一次更新时 π<sub>θ</sub> 就是 π<sub>old</sub>，所有 r 都等于 1，落在区间正中间。clip 只在两种情况下起作用：同一批数据被切成多个 minibatch 连续更新，从第二步起 r 才偏离 1；或者分母直接用推理引擎记录的概率，训推之间的数值差异让 r 不等于 1（第 6 章）。<a href="llm-rl-slime.html#s7">LLM-RL 精读 §7</a> 对着 slime 的实现讲了这一点：单步更新时它直接令旧概率等于当前概率的 detach，PPO loss 退化成带 advantage 的 REINFORCE。</p>
+<h3 id="rl-kl">KL 正则：不让策略离参考模型太远</h3>
+<p>除了 clip 限制“这一步走多远”，还常加一项 <strong>KL 散度</strong>惩罚，限制“整体离一个参考模型 π<sub>ref</sub>（通常是 SFT 后的模型）多远”，防止模型为了刷分把语言能力练坏。它有两种放法：放进奖励（每个 token 的奖励减去 β · KL<sub>t</sub>，再进 advantage 计算，经典 PPO-RLHF 这样做），或者放进损失（损失加上 β 乘以 KL 的估计，GRPO 原论文这样做）。单样本的 KL 估计有 k1、k2、k3 三种写法（Schulman 的记法），k3 = e<sup>−ℓ</sup> − 1 + ℓ（ℓ 是两个策略的对数概率差）非负且方差小，最常用。很多面向推理的 RLVR 配方干脆把 KL 去掉，因为可验证奖励本身不容易被语言退化刷高；这在 agent 任务上不一定成立。</p>
+
+<blockquote class="take"><p>PPO 的 clip 不是“限制策略变化”，它只限制“往有利方向走过头”。</p><cite>往不利方向它照常惩罚；而且只有同一批数据被更新不止一次，或者分母换成推理引擎的概率时，它才会被触发。很多配置以为开了 PPO 就有信任域保护，实际每批只更新一次，r 恒等于 1，clip 一次都没触发。判断 clip 有没有在工作，看训练日志里的 clipfrac（被裁剪的 token 比例），而不是看配置里有没有写 ε。</cite></blockquote>
+</section>
+
+<section class="part" id="rl-recap">
+<h2><span class="dot"></span>1.8 小结与自测</h2>
+<div class="recap"><ol>
+<li>RL 的目标是 E<sub>τ∼π<sub>θ</sub></sub>[回报]，数据由当前策略自己产生，这是它和监督学习的根本差别。</li>
+<li>策略梯度用对数导数技巧绕开“采样不可导”：∇J = E[R · ∇log π]。代码里写成 <code>-A.detach() * log_prob</code>，loss 的数值本身没有意义。</li>
+<li>Score 在自己的分布下均值为零，所以减去任何不依赖当前动作的 baseline 都不改变期望，只降低方差；R − b 估计的是 advantage。</li>
+<li>GAE 用 λ 在“一步 TD（低方差、依赖 critic）”和“蒙特卡洛（无偏、高方差）”之间插值；LLM 常用 γ = λ = 1，即 R − V(h<sub>t</sub>)。</li>
+<li>重要性采样是精确恒等式，但序列级连乘的方差随长度指数增长，实践中只用 token 级比值，这是一个有偏的近似。</li>
+<li>PPO-clip 是悲观的局部代理目标，只限制有利方向的步长；每批只更新一次时它不生效。</li>
+</ol></div>
+<div class="quiz">
+<details><summary>1. 一个同事说：“我们的 policy loss 一直在 −0.3 到 +0.5 之间乱跳，训练是不是不收敛？”你怎么回答？</summary><div><p>不能据此判断。代理损失 −A · log π 的数值取决于这一批采到了什么样本、advantage 的正负比例和尺度，它不是目标函数，只是梯度的载体。应该看 reward 曲线（训练集和留出集）、熵、KL、clipfrac 等诊断量。</p></div></details>
+<details><summary>2. 把所有奖励都加 100，REINFORCE 的梯度期望会变吗？实际训练会变吗？</summary><div><p>期望不变：加常数相当于加了一个 baseline 的相反数，而 score 的均值为零。实际训练会变差：每个样本的权重都变成一个很大的正数，方差暴涨，被采到的动作都被大幅推高，学习信号被噪声淹没（1.4 的实验）。如果同时减去平均奖励，这个常数会被完全抵消。</p></div></details>
+<details><summary>3. GAE 的 λ 取 0 一定比取 1 更稳定吗？</summary><div><p>方差更小，但不一定更“对”。λ = 1 时 critic 只以 V(s<sub>t</sub>) 的形式被减掉，相当于一个 baseline，它学不准只会增加方差，不会让梯度有偏；λ 越小，critic 对未来的估计 V(s<sub>t+1</sub>) 越多地进入 advantage，它的误差就变成偏差。哪个更好取决于 critic 学得多准。LLM 场景奖励只在结尾，常取 λ = 1。</p></div></details>
+<details><summary>4. 为什么不直接用整条回答的重要性权重 Π ρ<sub>t</sub> 来修正旧样本？</summary><div><p>连乘的方差随长度指数增长：哪怕每个 token 只差一点，几千个 token 乘下来，少数样本的权重会大到主导整个 batch。所以实践中只用 token 级比值，接受“不修正前缀分布”带来的偏差。</p></div></details>
+<details><summary>5. 配置里写了 eps_clip = 0.2，但日志里 clipfrac 一直是 0。哪里可能出了问题？</summary><div><p>多半不是问题：如果每个 rollout 只做一次优化器更新，并且分母用的是训练端重算的旧概率，r 恒等于 1，clip 本来就不会触发。想让 clip 起作用，需要同一批数据做多个 minibatch 更新，或者用推理引擎的概率作分母。</p></div></details>
+</div>
+<p class="deeper">想读得更深：<a href="llm-rl-slime.html#s3">LLM-RL 精读 §3 策略梯度</a>（含 softmax score 的交互实验）、<a href="llm-rl-slime.html#s5">§5 GAE 与 slime 的分块实现</a>、<a href="llm-rl-slime.html#s7">§7 PPO-clip 与 KL 估计器</a>；路线图里的 <a href="map.html#pg">策略梯度定理</a>、<a href="map.html#ppo">PPO：clip 与 KL</a>。</p>
+</section>

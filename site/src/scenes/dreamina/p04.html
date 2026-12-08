@@ -1,0 +1,291 @@
+
+<!-- ============================ 4 Harness ============================ -->
+<section class="part" id="p4" style="--lc:#e6261f">
+<h2><span class="dot"></span>4. Agent Harness：模型看到什么、能做什么</h2>
+<p class="lede">从这一部分开始进入即梦特有的问题。Harness 不只是“System Prompt + 几个工具接口”，它决定了模型的观测空间（看到什么）和动作空间（能做什么），也就决定了 RL 的 MDP。本部分先讲清 Harness 的组成和边界，再讲 Skill、画布投影、上下文引擎、Agent Loop 和日志，最后总结它如何反过来约束 RL。</p>
+
+<h3 id="p4-what">4.1 Harness 由什么组成</h3>
+<p>一个常用的拆法是 <strong>Harness = Plumbing + Skills + Loop</strong>：Plumbing 是底座（画布状态同步、上下文与内存管理、事件审计），Skills 是按需注入的领域方法论，Loop 是控制循环、多会话调度和确定性守卫。按职能可以再细分成四个子系统：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:26%">子系统</th><th>负责什么</th></tr></thead>
+<tbody>
+<tr><td><strong>上下文引擎</strong>（Context Engine）</td><td>拼装每一轮的输入：历史视觉折叠、画布资产注入、子任务委派、提示词组装。</td></tr>
+<tr><td><strong>工具运行时与守卫</strong>（Tool Runtime &amp; Guardrails）</td><td>并发执行工具、超时熔断、重试退避、权限与安全风控兜底、积分预算硬上限。</td></tr>
+<tr><td><strong>工作区与资产注册表</strong>（Workspace &amp; Asset Registry）</td><td>维护画布上所有图/视频/音频的 asset_id 及其生成关系；用户手动删改画布后，保证模型拿到的状态与前端一致。</td></tr>
+<tr><td><strong>只追加的事件日志</strong>（Append-Only Event Log）</td><td>不可篡改地记录发生过的一切，并能从中还原多个视角：用户看到的对话、模型实际吃进的上下文、派生的画布状态。离线评测、坏例复盘和 RL 训练都依赖它（4.8 详述）。</td></tr>
+</tbody></table></div>
+<figure class="fig" id="fig-harness">
+<div class="fig-h">Harness 的组成：只有中间的 VLM 被训练</div>
+<p class="fig-s">灰色是确定性代码，黄色是按需加载的文档，虚线框是外部生成模型。</p>
+<div class="sx w720"><svg viewBox="0 0 860 330" role="img" aria-label="Harness 组成示意"><defs><marker id="hcA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<text x="30" y="26" font-size="12" font-weight="800" fill="var(--mute)">PLUMBING（底座）</text>
+<rect x="30" y="36" width="230" height="68" rx="10" fill="var(--soft)" stroke="var(--line)"/>
+<text x="46" y="64" font-size="14.5" font-weight="800" fill="var(--ink)">上下文引擎</text><text x="46" y="88" font-size="12.5" fill="var(--ink2)">视觉折叠 · 资产注入 · 提示词组装</text>
+<rect x="30" y="160" width="230" height="68" rx="10" fill="var(--soft)" stroke="var(--line)"/>
+<text x="46" y="188" font-size="14.5" font-weight="800" fill="var(--ink)">工作区与资产注册表</text><text x="46" y="212" font-size="12.5" fill="var(--ink2)">asset_id · 生成关系 · 与前端同步</text>
+<rect x="330" y="96" width="200" height="88" rx="12" fill="#0a5cff"/>
+<text x="430" y="134" font-size="16" font-weight="800" fill="#fff" text-anchor="middle">VLM（策略模型）</text><text x="430" y="158" font-size="12.5" fill="#dbe6ff" text-anchor="middle">RL 只训练这一块</text>
+<text x="600" y="26" font-size="12" font-weight="800" fill="var(--mute)">SKILLS（按需加载）</text>
+<rect x="600" y="36" width="230" height="52" rx="10" fill="var(--amber-s)" stroke="var(--line)"/>
+<text x="616" y="59" font-size="14.5" font-weight="800" fill="var(--ink)">Skill 手册</text><text x="616" y="79" font-size="12.5" fill="var(--ink2)">商业导演、海报排版、风控改写…</text>
+<text x="600" y="112" font-size="12" font-weight="800" fill="var(--mute)">LOOP（控制循环）</text>
+<rect x="600" y="120" width="230" height="64" rx="10" fill="var(--soft)" stroke="var(--line)"/>
+<text x="616" y="146" font-size="14.5" font-weight="800" fill="var(--ink)">工具运行时与守卫</text><text x="616" y="169" font-size="12.5" fill="var(--ink2)">Pre/Post-Hook · 熔断 · 积分预算</text>
+<rect x="600" y="204" width="230" height="40" rx="10" fill="none" stroke="var(--mute)" stroke-dasharray="4 4"/>
+<text x="616" y="229" font-size="12.5" fill="var(--ink2)">Seedream / Seedance / 剪辑工具</text>
+<rect x="30" y="270" width="800" height="46" rx="10" fill="var(--grey-s)" stroke="var(--line)"/>
+<text x="46" y="298" font-size="14" font-weight="800" fill="var(--ink)">只追加的事件日志</text><text x="180" y="298" font-size="12.5" fill="var(--ink2)">记录一切：前端视图、模型实际输入、logprob 与策略版本都从这里还原（4.8）</text>
+<g fill="none" stroke="var(--ink2)" stroke-width="1.8" marker-end="url(#hcA)">
+<path d="M260 70 C300 70,296 124,328 124"/><path d="M530 150 H598"/><path d="M715 184 V202"/><path d="M600 224 H262"/><path d="M145 160 V106"/><path d="M598 60 L262 50"/>
+</g>
+<path d="M430 184 V268" stroke="var(--mute)" stroke-width="1.6" stroke-dasharray="4 4" fill="none"/>
+<text x="276" y="104" font-size="12" fill="var(--ink2)">每轮输入</text><text x="536" y="142" font-size="12" fill="var(--ink2)">工具调用</text><text x="454" y="218" font-size="12" fill="var(--ink2)">新资产写回</text><text x="153" y="138" font-size="12" fill="var(--ink2)">画布状态投影</text><text x="330" y="44" font-size="12" fill="var(--ink2)">load_skill：追加到上下文尾部</text><text x="438" y="258" font-size="12" fill="var(--mute)">logprob · 策略版本</text>
+</svg></div>
+<figcaption><b>Harness 决定了 VLM 的输入和输出范围</b>：上下文引擎、资产注册表、Skill 决定 VLM 每一轮“看到什么”，工具运行时与守卫决定它“能做什么”。所以 4.10 会说：Harness 的每个设计，都在定义 RL 的状态空间、动作空间和奖励。</figcaption>
+</figure>
+
+<h3 id="p4-bound">4.2 什么写进 Harness，什么交给模型</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">归属</th><th>应该放进去的逻辑</th><th>即梦例子</th><th style="width:24%">原因</th></tr></thead>
+<tbody>
+<tr><td><strong>写进 Harness</strong>（确定性边界）</td><td>安全与计费风控、机械性重试、格式与 ID 校验、显存/上下文硬截断</td><td>API 502 自动退避重试；单任务积分上限；发请求前校验 asset_id 是否存在；高分图超过 4 张触发折叠</td><td>代码执行 100% 确定且零推理成本，不该占用模型容量去记运维规则</td></tr>
+<tr><td><strong>交给模型</strong>（智能决策边界）</td><td>模糊意图转译、多图指代消歧、动态工具路由、审美判断与纠错策略</td><td>把“王家卫雨夜高级感”翻译成运镜和光影参数；判断画坏了该局部重绘还是推倒重抽；被风控拦截后合规改写</td><td>开放世界的长尾太多，硬编码会变成无法维护的 if-else</td></tr>
+<tr><td><strong>随时间迁移</strong></td><td>冷启动时用厚 Harness 兜底，后训练变强后逐步削薄</td><td>初期写死“必须先出角色图再出分镜”；RL 训出自主规划后撤掉，允许模型跳过冗余步骤</td><td>过厚的 Harness 会锁死上限（强迫所有简单修图都走分镜流程）</td></tr>
+</tbody></table></div>
+<div class="def"><span class="t">The Bitter Lesson<small>苦涩的教训</small></span><p>Rich Sutton 2019 年的文章：长期来看，依赖算力和通用学习方法的系统，总会超过依赖人类手工知识的系统。放在 Agent 上，意思是 Harness 里手写的规则终将被模型学到的能力取代；后训练工程师的一项核心工作，就是定期识别哪些 Harness 补丁已经可以内化进模型权重。</p></div>
+<blockquote class="take"><p>能用确定性代码 100% 解决的事，不该占用模型的参数容量；涉及审美和意图的事，不该写成 if-else。</p><cite>前者是 Harness 的领地，后者是后训练的领地。两者的边界不是固定的：冷启动时 Harness 要厚，让模型的初始成功率进入可学区间；模型变强后 Harness 要主动变薄，否则它就成了天花板。</cite></blockquote>
+
+<h3 id="p4-skill">4.3 Skill：按需加载的专业手册</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">维度</th><th>Tool（原子工具）</th><th>Skill（领域技能包）</th><th>Workflow（硬编排工作流）</th></tr></thead>
+<tbody>
+<tr><td><strong>本质</strong></td><td>确定性的执行接口</td><td>按需注入的领域知识、SOP 与审美标准</td><td>代码写死的状态机</td></tr>
+<tr><td><strong>即梦例子</strong></td><td><code>seedream_t2i</code>、<code>inpaint_image</code>、<code>seedance_i2v</code></td><td>电影分镜 Skill（景别节奏规范 + 运镜词表 + 自检清单）、电商主图排版 Skill</td><td>写脚本 → 必出 4 张图 → 必选第 1 张生视频</td></tr>
+<tr><td><strong>谁做决策</strong></td><td>不做决策，给参数就执行</td><td>模型读完手册，结合画布自主决定怎么组合工具</td><td>Harness 代码推进，模型只填空</td></tr>
+</tbody></table></div>
+<p>工程上 Skill 是一个声明式、可版本化热更新的目录包：</p>
+<div class="code"><pre><code>skills/cinematic_storyboard/
+├── SKILL.md               # 核心 SOP：如何拆剧本、锁定主参考节点、控制景别起承转合
+├── prompt_grammar.yaml    # 适配 Seedream / Seedance 的光影、焦段、运镜词表
+├── visual_checklist.json  # 审片自检项：跨镜服装一致、防跳轴、防多指、防画面静止
+├── style_anchors/         # 少量风格样图的资产 ID，按需挂载
+└── tool_subset.json       # 激活本技能时优先暴露的高阶工具（如多帧首尾衔接）</code></pre></div>
+<div class="def"><span class="t">Progressive Disclosure<small>渐进式披露</small></span><p>如果把 40 个垂直技能（电影分镜、漫剧三视图、小红书排版、电商 KV、表情包套图……）全塞进 System Prompt，首轮还没干活上下文就有三五万 token，注意力被稀释、首字时延升高。渐进式披露分三层给：<strong>Tier 0</strong> 在 System Prompt 里只常驻一张一句话的技能目录（300–500 token）；<strong>Tier 1</strong> 模型判断需要时主动调 <code>load_skill("cinematic_storyboard")</code>，Harness 才注入 SKILL.md 正文、词表和专属工具 Schema；<strong>Tier 2</strong> 庞大的风格样例库、完整剧本草稿放在工作区文件里，用 <code>read_ref</code> 按需局部读取。</p></div>
+<p>这里有一个很容易踩的坑：<strong>Skill 加载进来后放在哪里</strong>。</p>
+<figure class="fig">
+<div class="fig-h">Skill 正文拼进 System Prompt，会让之后所有内容的 KV Cache 失效</div>
+<p class="fig-s">推理引擎的前缀缓存只认“从第一个 token 起字节级相同”。改动越靠前，失效的范围越大。</p>
+<div style="font-size:14px;font-weight:700;margin:8px 0 2px">错误：把 SKILL.md 拼进顶部 System Prompt 后重发</div>
+<div class="strip"><span class="la" style="flex:3">System Prompt（已被改动）</span><span class="ln" style="flex:5">历史轮次与画布图像（全部重算）</span><span class="la" style="flex:1.2">本轮</span></div>
+<div style="font-size:14px;font-weight:700;margin:12px 0 2px">正确：System + Tier 0 冻结，SKILL.md 作为本轮工具返回追加在尾部</div>
+<div class="strip"><span class="l1" style="flex:2">System + Tier 0（冻结）</span><span class="l1" style="flex:5">历史轮次与画布图像（命中）</span><span class="la" style="flex:1.6">tool_return: SKILL.md</span><span class="la" style="flex:1.2">本轮</span></div>
+<div class="key"><span><i style="background:#0a5cff"></i>命中缓存</span><span><i style="background:#e6261f"></i>需要重新 prefill</span><span><i style="background:#ffb400"></i>新增或改动的内容</span></div>
+</figure>
+<div class="def"><span class="t">Pinned Prefix<small>冻结前缀</small> <span class="tag c"></span></span><p>System Prompt 加 Tier 0 目录在整个会话里保持字节级不变。所有动态内容（Skill 正文、画布变化、新图像）只往尾部追加。这样前缀在推理引擎（如 SGLang RadixAttention）里始终命中。</p></div>
+
+<h3 id="p4-canvas">4.4 把二维画布投影成一维 token</h3>
+<p>人在二维画布上操作，VLM 只能读一维 token 序列。Harness 在这里相当于一个实时编译器。每当用户发起新指令，它抓取画布的轻量化元数据视图：</p>
+<ul>
+<li><code>active_selection</code>：用户此刻框选或 @ 指向的节点 ID，注意力优先级最高。</li>
+<li><code>principal_nodes</code>：被标记为核心角色、商品主体或全局风格的锁定资产。</li>
+<li><code>lineage_edges</code>：资产之间的生成关系（例如 <code>kf_002</code> 由 <code>char_001</code> + <code>kf_001</code> 经局部重绘派生），防止模型张冠李戴。第 6 部分的信用分配直接建立在这张图上。</li>
+<li><code>spatial_groups</code>：画布上的分组标签（“第 1 幕分镜区”“废稿区”），帮助模型理解用户的空间意图。</li>
+</ul>
+<p>多图指代是即梦独有的难点：用户经常一边框选素材一边说“把图 1 的人物穿上图 2 的滑雪服，保持图 3 的构图，生成 4 张不同动作，最后把第 2 张动起来”。模型必须分清哪张是主体 ID、哪张是服装参考、哪张是构图参考。大项目画布上可能躺着 40 张图、6 段视频，全部编码会直接 OOM，所以视觉内容分三级分辨率注入：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">级别</th><th>注入什么</th><th style="width:26%">大约 token 数</th></tr></thead>
+<tbody>
+<tr><td><strong>高分辨率原图</strong></td><td>active_selection 框选图 + 最近 1–2 轮刚生成、正在审片的图</td><td>每张 1,000–1,500</td></tr>
+<tr><td><strong>低分辨率缩略图</strong></td><td>principal_nodes 主参考资产，用来保持视觉对齐</td><td>每张 128–256</td></tr>
+<tr><td><strong>纯文本句柄</strong></td><td>其余历史节点只传 <code>{asset_id, type, short_caption}</code>；需要细节时模型调 <code>inspect_canvas_node(asset_id, crop_box)</code> 拉取原图</td><td>每个几十</td></tr>
+</tbody></table></div>
+<figure class="fig" id="fig-proj">
+<div class="fig-h">同一块画布，三级注入：只有正在讨论的图按原图进入上下文</div>
+<p class="fig-s">红框是用户框选的 active_selection，黄框是 principal_nodes（锁定的主参考），其余是普通历史节点。token 数为示意量级。</p>
+<div class="sx w720"><svg viewBox="0 0 860 292" role="img" aria-label="画布投影示意"><defs><marker id="pjA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs><text x="10" y="20" font-size="13" font-weight="800" fill="var(--ink)">无限画布（二维）</text><rect x="10" y="30" width="340" height="250" rx="12" fill="var(--soft)" stroke="var(--line)"/><rect x="26" y="46" width="210" height="96" rx="8" fill="none" stroke="var(--mute)" stroke-dasharray="4 4"/><text x="34" y="64" font-size="11.5" fill="var(--mute)">第 1 幕分镜区</text><rect x="36" y="84" width="44" height="34" rx="5" fill="var(--paper)" stroke="var(--mute)" stroke-width="1"/><text x="58" y="104.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">kf_001</text><rect x="85" y="84" width="44" height="34" rx="5" fill="var(--paper)" stroke="var(--mute)" stroke-width="1"/><text x="107" y="104.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">kf_002</text><rect x="134" y="84" width="44" height="34" rx="5" fill="var(--paper)" stroke="#e6261f" stroke-width="2.5"/><text x="156" y="104.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">kf_003</text><rect x="183" y="84" width="44" height="34" rx="5" fill="var(--paper)" stroke="#e6261f" stroke-width="2.5"/><text x="205" y="104.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">kf_004</text><rect x="252" y="52" width="82" height="48" rx="5" fill="var(--paper)" stroke="#ffb400" stroke-width="2.5"/><text x="293" y="79.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">char_001 ★</text><rect x="252" y="112" width="82" height="40" rx="5" fill="var(--paper)" stroke="#ffb400" stroke-width="2.5"/><text x="293" y="135.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">style_ref ★</text><rect x="26" y="170" width="162" height="92" rx="8" fill="none" stroke="var(--mute)" stroke-dasharray="4 4"/><text x="34" y="188" font-size="11.5" fill="var(--mute)">废稿区</text><rect x="36" y="206" width="44" height="34" rx="5" fill="var(--paper)" stroke="var(--mute)" stroke-width="1"/><text x="58" y="226.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">old_01</text><rect x="85" y="206" width="44" height="34" rx="5" fill="var(--paper)" stroke="var(--mute)" stroke-width="1"/><text x="107" y="226.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">old_02</text><rect x="134" y="206" width="44" height="34" rx="5" fill="var(--paper)" stroke="var(--mute)" stroke-width="1"/><text x="156" y="226.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">old_03</text><rect x="212" y="196" width="58" height="40" rx="5" fill="var(--paper)" stroke="var(--mute)" stroke-width="1"/><text x="241" y="219.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">vid_001</text><rect x="282" y="204" width="56" height="30" rx="5" fill="var(--paper)" stroke="var(--mute)" stroke-width="1"/><text x="310" y="222.5" class="mono" font-size="9.5" fill="var(--ink2)" text-anchor="middle">bgm_001</text><path d="M356 155 H392" stroke="var(--ink2)" stroke-width="2" marker-end="url(#pjA)"/><text x="374" y="146" font-size="12" fill="var(--ink2)" text-anchor="middle">编译</text><text x="404" y="20" font-size="13" font-weight="800" fill="var(--ink)">投影后的一维序列（宽度 ∝ token 数）</text><text x="404" y="48" font-size="12.5" font-weight="700" fill="var(--red)">active_selection → 高清原图</text><rect x="404" y="56" width="180" height="28" rx="4" fill="#e6261f"/><text x="412" y="74" font-size="11.5" fill="#fff">kf_003 ≈ 1,200</text><rect x="588" y="56" width="180" height="28" rx="4" fill="#e6261f"/><text x="596" y="74" font-size="11.5" fill="#fff">kf_004 ≈ 1,200</text><text x="404" y="110" font-size="12.5" font-weight="700" fill="var(--amber)">principal_nodes → 低分辨率缩略图</text><rect x="404" y="118" width="30" height="26" rx="3" fill="#ffb400"/><rect x="438" y="118" width="30" height="26" rx="3" fill="#ffb400"/><text x="478" y="136" font-size="11.5" fill="var(--ink2)">char_001、style_ref 各 ≈ 200</text><text x="404" y="170" font-size="12.5" font-weight="700" fill="var(--ink2)">其余节点 → 纯文本句柄</text><rect x="404" y="178" width="6" height="22" rx="1.5" fill="var(--mute)"/><rect x="413" y="178" width="6" height="22" rx="1.5" fill="var(--mute)"/><rect x="422" y="178" width="6" height="22" rx="1.5" fill="var(--mute)"/><rect x="431" y="178" width="6" height="22" rx="1.5" fill="var(--mute)"/><rect x="440" y="178" width="6" height="22" rx="1.5" fill="var(--mute)"/><rect x="449" y="178" width="6" height="22" rx="1.5" fill="var(--mute)"/><rect x="458" y="178" width="6" height="22" rx="1.5" fill="var(--mute)"/><text x="476" y="194" font-size="11.5" fill="var(--ink2)">7 个 {asset_id, type, short_caption}，各几十</text><text x="404" y="224" font-size="12.5" font-weight="700" fill="var(--ink2)">lineage_edges · spatial_groups → 文本</text><rect x="404" y="232" width="18" height="18" rx="2" fill="var(--ink2)"/><text x="430" y="246" font-size="11.5" fill="var(--ink2)">生成关系边、分组标签，约 120</text><text x="404" y="280" font-size="12.5" font-weight="700" fill="var(--ink)">合计约 3,200 token；11 个节点全部按高清注入约 13,200 token</text></svg></div>
+<figcaption><b>投影丢掉的是像素，不是信息</b>：被降级成文本句柄的节点仍然带着 asset_id、类型和一句描述，模型需要时用 <code>inspect_canvas_node</code> 拉原图。生成关系边和分组标签几乎不占 token，却是多图指代消歧和第 6 部分血缘归因的基础。</figcaption>
+</figure>
+
+<h3 id="p4-ctx">4.5 上下文引擎：按稳定性分区，按水位折叠</h3>
+<p>为了跑完 10–15 轮（乃至 50 轮）而不丢约束、不爆显存，上下文按“稳定性从高到低”分成四个区：</p>
+<figure class="fig">
+<div class="fig-h">Context Window 的四个区：越靠前越稳定，越靠后变化越频繁</div>
+<div style="display:grid;gap:4px;margin-top:8px">
+<div style="background:#0a5cff;color:#fff;border-radius:8px;padding:10px 14px"><b>区 1 · 冻结前缀</b><br><span style="font-size:14px">System Prompt + 基础工具集 + Tier 0 技能目录（约 500 token）。字节级不变，始终命中前缀缓存。</span></div>
+<div style="background:var(--grey-s);border-radius:8px;padding:10px 14px"><b>区 2 · 历史轮次（可逆折叠区）</b><br><span style="font-size:14px;color:var(--ink2)">早期对话；已过审的中间图被折叠为“asset_id + 一句话视觉摘要”，指针保留，可随时重新调出原图。</span></div>
+<div style="background:var(--blue-s);border-radius:8px;padding:10px 14px"><b>区 3 · 当前工作记忆</b><br><span style="font-size:14px;color:var(--ink2)">以 tool_return 追加的 SKILL.md；最近 1–2 轮的高分辨率原图或视频抽帧拼图。</span></div>
+<div style="background:var(--amber-s);border-radius:8px;padding:10px 14px"><b>区 4 · 画布增量与用户本轮输入</b><br><span style="font-size:14px;color:var(--ink2)">只注入“相比上一轮，用户在画布上新增、删除、框选了什么”的 diff，加上本轮指令。</span></div>
+</div>
+</figure>
+<ul>
+<li><strong>为什么注入画布增量（Canvas Delta <span class="tag c"></span>）而不是每轮重写全量画布？</strong>既省 token，又能让模型敏锐察觉“用户刚才手动删掉了 kf_003、新上传了 upload_09”，自然顺着用户的最新编辑继续。</li>
+<li><strong>为什么折叠必须可逆？</strong>用户可能在第 9 轮反悔：“还是把第 2 轮那张草图的背景搬过来”。只要 asset_id 和文件指针还在，模型就能重新调出原图。</li>
+</ul>
+<p>折叠时机是一个 KV Cache 问题。只要修改了历史区里的一个 token，<strong>从那个位置往后的所有前缀缓存都会失效</strong>。如果每走一轮就把倒数第 3 轮的图折叠掉，等于每一轮都在全量重算 prefill。</p>
+<div class="def"><span class="t">高水位迟滞折叠<small>watermark hysteresis compaction</small> <span class="tag c"></span></span><p>设一条上下文高水位线（如窗口的 65%–70%，或高分图超过 4 张）。平时只追加、不修改历史；只有冲破水位线时，才一次性把最早的 3–4 轮视觉 token 批量折叠成文本摘要。“迟滞”指折叠后水位要降到明显低于阈值，避免在阈值附近反复触发。代价是 1 次重算，换来接下来连续若干轮的缓存命中。</p></div>
+<figure class="fig" id="fig-wm">
+<div class="fig-h">24 轮任务中的活跃 token 数，以及两种折叠策略下每轮是否需要重算前缀（示意）</div>
+<div class="sx w560"><svg id="wmSvg" viewBox="0 0 760 220" role="img" aria-label="活跃 token 随轮次上升，越过 70% 水位线时批量折叠回落，呈锯齿形"></svg></div>
+<div style="font-size:13.5px;font-weight:700;margin:10px 0 2px">高水位批量折叠：每轮的前缀缓存</div>
+<div class="cells" id="wmA"></div>
+<div style="font-size:13.5px;font-weight:700;margin:10px 0 2px">逐轮折叠（保留最近 2 张原图，其余每轮折叠）</div>
+<div class="cells" id="wmB"></div>
+<div class="key"><span><i style="background:#0a5cff"></i>前缀命中</span><span><i style="background:#ffb400"></i>折叠，重算一次</span><span><i style="background:#e6261f"></i>历史被改，重算</span></div>
+<div class="out" id="wmOut"></div>
+</figure>
+<blockquote class="take"><p>在多轮 Agent 里，“改历史”比“加内容”贵得多。</p><cite>加内容只需要 prefill 新增的那几百个 token；改历史会让改动点之后的几千个视觉 token 全部重算。动态改 System Prompt、逐轮删旧图，这两种看起来很“干净”的做法，都会让每一轮重新 prefill，rollout 吞吐随之下降——而第 8 部分会看到，吞吐直接决定 GRPO 能不能跑到足够大的 batch。</cite></blockquote>
+
+<h3 id="p4-loop">4.6 Agent Loop：一轮之内 VLM 和 Harness 各做什么</h3>
+<p>即梦的运行是两层嵌套的循环。<strong>外层</strong>是人机会话：用户发指令或框选画布 → 内层自主运行直到交付或发起澄清 → 用户在画布上微调或追问 → 下一次外层循环。<strong>内层</strong>是单次指令触发的多轮自主循环，也就是 RL rollout 时在环境里展开的轨迹单元。内层的每一轮走五个阶段：</p>
+<figure class="fig">
+<div class="fig-h">内层循环的五个阶段：灰色由 Harness 代码执行（零推理成本），蓝色由 VLM 执行</div>
+<div class="sx w720"><svg viewBox="0 0 860 232" role="img" aria-label="上下文组装、视觉编码与前缀复用、结构化解码、Pre-Hook 校验与异步执行、Post-Hook 感知加工，然后回到下一轮">
+<defs><marker id="ah3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g style="color:var(--ink)" font-size="13" text-anchor="middle">
+<rect x="10" y="62" width="165" height="78" rx="10" fill="var(--soft)" stroke="var(--ink)" stroke-width="1.2"/><text x="92.5" y="92" font-weight="800">① 上下文组装</text><text x="92.5" y="112" fill="var(--ink2)" font-size="12">冻结前缀 · 折叠历史</text><text x="92.5" y="128" fill="var(--ink2)" font-size="12">图像-ID 绑定 · 画布增量</text>
+<rect x="190" y="62" width="140" height="78" rx="10" fill="var(--blue-s)" stroke="#0a5cff" stroke-width="1.5"/><text x="260" y="92" font-weight="800">② 编码与 prefill</text><text x="260" y="112" fill="var(--ink2)" font-size="12">只编码本轮新图</text><text x="260" y="128" fill="var(--ink2)" font-size="12">历史命中前缀缓存</text>
+<rect x="345" y="62" width="140" height="78" rx="10" fill="#0a5cff"/><text x="415" y="92" font-weight="800" fill="#fff">③ 结构化解码</text><text x="415" y="112" fill="#fff" font-size="12">&lt;thought&gt; 规划或审片</text><text x="415" y="128" fill="#fff" font-size="12">→ 五选一动作 → 停机</text>
+<rect x="500" y="62" width="165" height="78" rx="10" fill="var(--soft)" stroke="var(--ink)" stroke-width="1.2"/><text x="582.5" y="92" font-weight="800">④ Pre-Hook + 执行</text><text x="582.5" y="112" fill="var(--ink2)" font-size="12">校验 Schema·ID·预算·死循环</text><text x="582.5" y="128" fill="var(--ink2)" font-size="12">通过的调用异步并发</text>
+<rect x="680" y="62" width="170" height="78" rx="10" fill="var(--soft)" stroke="var(--ink)" stroke-width="1.2"/><text x="765" y="92" font-weight="800">⑤ Post-Hook + 落盘</text><text x="765" y="112" fill="var(--ink2)" font-size="12">画布落点 · 视频抽帧拼图</text><text x="765" y="128" fill="var(--ink2)" font-size="12">报错翻译 · 写事件日志</text>
+<path d="M175 101 H190 M330 101 H345 M485 101 H500 M665 101 H680" stroke="currentColor" stroke-width="1.5" marker-end="url(#ah3)"/>
+<path d="M765 140 V196 H92.5 V140" stroke="#0a5cff" stroke-width="2" fill="none" marker-end="url(#ah3)"/><text x="430" y="216" fill="var(--blue)" font-size="12.5">进入第 t+1 轮</text>
+<path d="M415 62 V28" stroke="#e6261f" stroke-width="1.8" marker-end="url(#ah3)"/><text x="425" y="20" text-anchor="start" fill="var(--red)" font-size="12.5">final_response / ask_user：退出内层循环，交还用户</text>
+<text x="582.5" y="162" fill="var(--red)" font-size="12">被拦截 → 结构化报错直接作为下一轮 observation</text>
+</g></svg></div>
+</figure>
+<h4>① 上下文组装：图像必须和 asset_id 绑在一起</h4>
+<p>每注入一张画布原图或视频抽帧拼图，Harness 都把它的句柄紧贴在视觉占位符前面，例如 <code>[Asset: kf_001 | role: scene_keyframe | source: turn_3] &lt;|vision_start|&gt;…&lt;|vision_end|&gt;</code>。这样模型在 attention 里才能把“画面右下角那只多了一根手指的手”锚定到 <code>kf_001</code>，调 <code>inpaint_image</code> 时不会填错 ID。</p>
+<h4>② 编码与 prefill：只为新增内容付费</h4>
+<p>只有本轮新增的高分图或视频拼图送入视觉编码器（动态分辨率 ViT + 空间压缩，把图像 patch 投影到语言模型的表示空间）；历史图片已经在 KV Cache 里，完全跳过编码器。冻结前缀和未改动的历史轮次直接复用缓存，只对本轮追加的工具返回、新视觉 token 和画布增量做增量 prefill。</p>
+<h4>③ 结构化解码：先想，再五选一</h4>
+<p>&lt;thought&gt; 承担两种不同的任务：第 1 轮是<strong>规划</strong>（把感性需求翻译成景别/运镜/画幅，决定是否加载 Skill，规划哪些工具串行、哪些并行）；之后各轮主要是<strong>视觉审片</strong>（把新图与 principal_nodes 和 Skill 自检清单逐项比对，判断是验收通过、局部精修，还是整体重抽）。&lt;/thought&gt; 之后，模型必须在五类动作里选一个，并在命中 stop sequence（<code>&lt;/tool_call&gt;</code> 或 <code>&lt;|im_end|&gt;</code>）时立即停机：</p>
+<div class="tw"><table class="stack"><thead><tr><th style="width:22%">动作</th><th>含义</th></tr></thead><tbody>
+<tr><td><code>load_skill</code></td><td>按需挂载专业手册</td></tr>
+<tr><td><code>tool_calls</code></td><td>发出 1 个或多个可并行的原子工具调用（生图、局部重绘、图生视频、<code>inspect_canvas_node</code> 查看旧图、时间轴合成）</td></tr>
+<tr><td><code>spawn_subagent</code></td><td>把繁重的批量子任务（并行生成 4 个分镜并各自自检）委派给隔离上下文的 worker</td></tr>
+<tr><td><code>ask_user</code></td><td>需求极度模糊且成本高时，挂起内层循环，给出轻量选项请用户确认</td></tr>
+<tr><td><code>final_response</code></td><td>画布资产全部验收完毕，输出简洁交付说明，结束内层循环</td></tr>
+</tbody></table></div>
+<h4>④ Pre-Hook 与异步执行</h4>
+<p>VLM 停机后控制权回到 Harness 代码。真正发请求烧算力之前，依次过四道闸：JSON Schema 参数校验；asset_id 在画布上是否还存在（防用户刚手删）；积分与最大步数红线；死循环检测（同一张图连续重绘超过阈值）。任何一道没过，<strong>不发下游请求</strong>，直接构造结构化报错作为下一轮的 observation。通过校验的调用用 <code>asyncio.gather</code> 并发下发到外部模型池，推理槽位立刻释放给其他请求。</p>
+<h4>⑤ Post-Hook：把原始结果加工成模型容易消化的形态</h4>
+<ul>
+<li><strong>画布自动落点</strong>：在画布上找空位排布新节点、连好生成关系边。绝不让大模型去算像素坐标 (x, y)。</li>
+<li><strong>视频转拼图（contact sheet）</strong>：Seedance 返回 10 秒视频后，按运动变化率抽 4–6 帧拼成带时间戳（0.0s / 2.5s / 5.0s / 7.5s）的网格图，让 VLM 一眼看出跨帧人脸是否漂移、主体是否穿模。</li>
+<li><strong>报错语义化</strong>：把底层晦涩的 HTTP 500 或风控码翻译成可行动的诊断，例如 <code>code: SAFETY_BLOCKED, hint: "avoid violent keywords in prompt"</code>，降低下一轮自愈的难度。</li>
+<li><strong>落盘</strong>：写入只追加的事件日志，然后回到 ① 开启下一轮。</li>
+</ul>
+<div class="code"><div class="ch">Agent Loop 控制流（白板面试级精简版）</div><button class="cp" type="button">复制</button><pre><code>async def run_dreamina_agent_loop(session, user_msg, canvas_client):
+    loop_state = LoopState(step=0, max_steps=12, budget_used=0.0, asset_retry_map={})
+    session.append_user_turn(user_msg, canvas_delta=canvas_client.get_delta())
+
+    while loop_state.step &lt; loop_state.max_steps:
+        # 1. 高水位折叠判定：只有越过水位线才批量折叠，平时只追加
+        if session.active_token_count() &gt; COMPACTION_WATERMARK:
+            session.reversible_visual_compact(keep_last_highres=2)
+
+        # 2. 组装多模态输入：冻结前缀 + 折叠历史 + 已挂载 Skill + 当前高分图 + 画布增量
+        inputs = session.build_vlm_inputs()
+
+        # 3. VLM 编码与结构化解码（命中前缀缓存）
+        raw = await vlm_engine.generate(inputs=inputs,
+                                        stop_sequences=["&lt;/tool_call&gt;", "&lt;|im_end|&gt;"])
+        thought, action = parse_structured_output(raw)
+        session.record_audit_event("model_step", thought=thought, action=action)
+
+        # 4. 终止或交还用户
+        if action.type in ("final_response", "ask_user"):
+            return action.payload
+
+        # 5. Skill 以 tool_return 追加在尾部，不改 System Prompt
+        if action.type == "load_skill":
+            session.append_tool_return(action.call_id, content=skill_registry.load(action.skill_id))
+            loop_state.step += 1
+            continue
+
+        # 6. Pre-Hook：Schema / 资产存在性 / 预算 / 重复重绘熔断
+        valid_calls, blocked = run_pre_tool_hooks(action.tool_calls, canvas_client, loop_state)
+        if blocked:
+            session.append_tool_returns(blocked)
+            if not valid_calls:          # 全部被拦截：让模型下一轮重新规划
+                loop_state.step += 1
+                continue
+
+        # 7. 异步并发执行工具或子会话，支持用户中途取消
+        results = await asyncio.gather(*[
+            dispatch_tool_or_subagent(c, cancel_token=session.cancel_token) for c in valid_calls])
+
+        # 8. Post-Hook：画布落点、视频抽帧拼图、报错翻译
+        session.append_tool_returns(run_post_tool_hooks(results, canvas_client, loop_state))
+        loop_state.step += 1
+
+    return graceful_fallback_delivery(session)   # 触及步数上限时汇总已有资产交付</code></pre></div>
+
+<h4>运行期的三个真实问题</h4>
+<p><strong>(1) 重复重绘越修越差</strong>。VLM 审片很严格：看到 kf_001 手指有瑕疵调 inpaint，修完觉得招牌有点糊再调 inpaint，连续修 5 轮把积分烧光，多次局部重绘还让画面越来越脏。这种现象本文称为<strong>审美死锁</strong> <span class="tag c"></span>（英文可以说 critique thrashing，借用操作系统里 thrashing 的含义：反复做无效工作）。Harness 侧的解法是在 loop state 里维护 <code>asset_retry_map</code>，同一资产连续修改达到上限（如 2 次）时，Pre-Hook 拦截并提示“禁止继续原地重绘，请换 seed 全图重抽，或若瑕疵微小直接进入下一步”；RL 侧再用成本惩罚让模型自己学会“边际收益递减时收手”。</p>
+<p><strong>(2) 长耗时渲染中，用户插话或删图</strong>。内层循环正在等 Seedance 渲染时，用户删了原图，或发来“算了，换成雪景赛博朋克”。循环必须是非阻塞、事件驱动的，并支持协作式取消（cancellation token）：每当工具返回或收到前端中断事件，先检查 cancel_token 和 canvas_version；若用户中途改向，立即中止尚未完成的渲染，但<strong>保留已经落盘的中间资产</strong>，带着新的画布增量和用户插话开始下一轮规划，而不是把整个会话报错清空。</p>
+<p><strong>(3) 这个循环就是 RL 的 MDP</strong>。只有第 3 步 <code>vlm_engine.generate()</code> 产出的 &lt;thought&gt; + 动作 + 结束符属于策略 π<sub>θ</sub>(a<sub>t</sub>|s<sub>t</sub>)，<code>loss_mask = 1</code>；第 5 步挂载的 SKILL.md、第 6 步的拦截报错、第 7–8 步的图片和视频拼图都是环境转移 P(s<sub>t+1</sub>|s<sub>t</sub>, a<sub>t</sub>)，<code>loss_mask = 0</code>。一旦第 1 步触发折叠，或第 3 步派生了子会话，这条轨迹就不再是首尾相连的单一序列，而是“多段折叠上下文 + 父子会话树”——这是第 7 部分要解决的问题。</p>
+
+<h3 id="p4-multi">4.7 多会话并行与确定性守卫</h3>
+<p>把所有活放在一个大循环里串行做，不仅慢，还会造成<strong>上下文污染（context poisoning）</strong>：同时探索 3 种风格的海报，3 套思路混在一个窗口里互相干扰。Dreamina 在产品层支持单画布多会话并行，对应到 Harness 内部是 orchestrator → worker 委派：</p>
+<ul>
+<li><strong>主 Agent（类似导演/制片）</strong>：理解全局意图、加载统筹类 Skill、拆解子任务，并行派发——比如 worker A 做角色三视图，worker B 做场景氛围图，worker C 做 BGM 与旁白。</li>
+<li><strong>Worker 子会话</strong>：各自在干净的独立上下文里挂载细分 Skill，完成“生图 → 自检 → 局部修图”的反复试错，最后<strong>只把通过自检的成品 asset_id + 约 100 字的交付简报</strong>回报给主 Agent。几千 token 的中间试错被隔离在主上下文之外。</li>
+</ul>
+<figure class="fig" id="fig-multi">
+<div class="fig-h">主控与 Worker：试错留在 Worker 的上下文里</div>
+<p class="fig-s">横向是时间，每一行是一份独立的上下文。黄线是派发，蓝线是交付简报。</p>
+<div class="sx w720"><svg viewBox="0 0 860 300" role="img" aria-label="主控与 Worker 子会话的上下文示意"><defs><marker id="muA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs><text x="10" y="62" font-size="13" font-weight="800" fill="var(--ink)">主 Agent</text><rect x="110" y="40" width="90" height="34" rx="4" fill="var(--grey-s)"/><text x="155" y="61" font-size="11.5" fill="var(--ink)" text-anchor="middle">System + Skill</text><rect x="202" y="40" width="38" height="34" rx="4" fill="var(--grey-s)"/><text x="221" y="61" font-size="11.5" fill="var(--ink)" text-anchor="middle">用户</text><rect x="242" y="40" width="54" height="34" rx="4" fill="var(--grey-s)"/><text x="269" y="61" font-size="11.5" fill="var(--ink)" text-anchor="middle">规划</text><rect x="298" y="40" width="50" height="34" rx="4" fill="#ffb400"/><text x="323" y="61" font-size="11.5" fill="#111" text-anchor="middle">派发</text><line x1="352" x2="636" y1="57" y2="57" stroke="var(--mute)" stroke-dasharray="4 4"/><text x="494" y="50" font-size="11.5" fill="var(--mute)" text-anchor="middle">主上下文在这段时间不增长</text><rect x="640" y="40" width="48" height="34" rx="4" fill="var(--blue-s)"/><text x="664" y="61" font-size="11.5" fill="var(--blue)" text-anchor="middle">简报 A</text><rect x="690" y="40" width="48" height="34" rx="4" fill="var(--blue-s)"/><text x="714" y="61" font-size="11.5" fill="var(--blue)" text-anchor="middle">简报 B</text><rect x="740" y="40" width="48" height="34" rx="4" fill="var(--blue-s)"/><text x="764" y="61" font-size="11.5" fill="var(--blue)" text-anchor="middle">简报 C</text><rect x="790" y="40" width="60" height="34" rx="4" fill="var(--grey-s)"/><text x="820" y="61" font-size="11.5" fill="var(--ink)" text-anchor="middle">验收</text><text x="10" y="142" font-size="12.5" font-weight="700" fill="var(--ink2)">Worker A 角色</text><rect x="350" y="122" width="56" height="30" rx="4" fill="var(--soft)"/><text x="378" y="141" font-size="11.5" fill="var(--ink)" text-anchor="middle">Skill</text><rect x="408" y="122" width="48" height="30" rx="4" fill="var(--soft)"/><text x="432" y="141" font-size="11.5" fill="var(--ink)" text-anchor="middle">生图</text><rect x="458" y="122" width="42" height="30" rx="4" fill="var(--soft)"/><text x="479" y="141" font-size="11.5" fill="var(--ink)" text-anchor="middle">自检</text><rect x="502" y="122" width="48" height="30" rx="4" fill="var(--soft)"/><text x="526" y="141" font-size="11.5" fill="var(--ink)" text-anchor="middle">修图</text><rect x="552" y="122" width="42" height="30" rx="4" fill="var(--soft)"/><text x="573" y="141" font-size="11.5" fill="var(--ink)" text-anchor="middle">自检</text><rect x="596" y="122" width="42" height="30" rx="4" fill="#0a5cff"/><text x="617" y="141" font-size="11.5" fill="#fff" text-anchor="middle">交付</text><path d="M320 74 C320 137,330 137,348 137" fill="none" stroke="#ffb400" stroke-width="1.6" marker-end="url(#muA)"/><path d="M640 137 C660 137,665 122,665 77" fill="none" stroke="#0a5cff" stroke-width="1.6" marker-end="url(#muA)"/><text x="10" y="192" font-size="12.5" font-weight="700" fill="var(--ink2)">Worker B 场景</text><rect x="350" y="172" width="48" height="30" rx="4" fill="var(--soft)"/><text x="374" y="191" font-size="11.5" fill="var(--ink)" text-anchor="middle">Skill</text><rect x="400" y="172" width="42" height="30" rx="4" fill="var(--soft)"/><text x="421" y="191" font-size="11.5" fill="var(--ink)" text-anchor="middle">生图</text><rect x="444" y="172" width="62" height="30" rx="4" fill="var(--red-s)"/><text x="475" y="191" font-size="11.5" fill="var(--red)" text-anchor="middle">风控拦截</text><rect x="508" y="172" width="62" height="30" rx="4" fill="var(--soft)"/><text x="539" y="191" font-size="11.5" fill="var(--ink)" text-anchor="middle">改写重试</text><rect x="572" y="172" width="28" height="30" rx="4" fill="var(--soft)"/><text x="586" y="191" font-size="11.5" fill="var(--ink)" text-anchor="middle">自检</text><rect x="602" y="172" width="36" height="30" rx="4" fill="#0a5cff"/><text x="620" y="191" font-size="11.5" fill="#fff" text-anchor="middle">交付</text><path d="M326 74 C326 187,330 187,348 187" fill="none" stroke="#ffb400" stroke-width="1.6" marker-end="url(#muA)"/><path d="M640 187 C660 187,715 172,715 77" fill="none" stroke="#0a5cff" stroke-width="1.6" marker-end="url(#muA)"/><text x="10" y="242" font-size="12.5" font-weight="700" fill="var(--ink2)">Worker C 配乐</text><rect x="350" y="222" width="56" height="30" rx="4" fill="var(--soft)"/><text x="378" y="241" font-size="11.5" fill="var(--ink)" text-anchor="middle">Skill</text><rect x="408" y="222" width="86" height="30" rx="4" fill="var(--soft)"/><text x="451" y="241" font-size="11.5" fill="var(--ink)" text-anchor="middle">生成 BGM</text><rect x="496" y="222" width="68" height="30" rx="4" fill="var(--soft)"/><text x="530" y="241" font-size="11.5" fill="var(--ink)" text-anchor="middle">试听自检</text><rect x="566" y="222" width="72" height="30" rx="4" fill="#0a5cff"/><text x="602" y="241" font-size="11.5" fill="#fff" text-anchor="middle">交付</text><path d="M332 74 C332 237,330 237,348 237" fill="none" stroke="#ffb400" stroke-width="1.6" marker-end="url(#muA)"/><path d="M640 237 C660 237,765 222,765 77" fill="none" stroke="#0a5cff" stroke-width="1.6" marker-end="url(#muA)"/><text x="110" y="290" font-size="12" fill="var(--ink2)">每个 Worker 在自己的干净上下文里反复试错，交回主 Agent 的只有成品 asset_id + 约 100 字简报</text></svg></div>
+<figcaption><b>Worker B 的两轮风控拦截与改写，主 Agent 完全看不到</b>，它只收到一张通过自检的场景图和一句简报。代价是这些试错轮次不在主 Agent 的样本里，训练时必须按 session 拆成独立样本（7.2），否则要么丢掉 Worker B 学纠错的机会，要么让主 Agent 在训练时看到它推理时没见过的内容。</figcaption>
+</figure>
+<p>Pre-Hook 和 Post-Hook 在 4.6 已经讲过。值得再强调的一点：Hook 不只是“防错”，它在重新定义模型的观测空间——视频变成带时间戳的拼图、晦涩错误码变成可读诊断，相当于把一个很难探索的原始环境，改造成了对 VLM 友好的环境。</p>
+
+<h3 id="p4-log">4.8 双轨事件日志：为什么一份 messages 列表不够</h3>
+<div class="def"><span class="t">Append-Only<small>只追加</small></span><p>写普通多轮对话代码时，大家习惯维护一个可变列表 <code>messages = […]</code>，触发压缩时直接原地改写 <code>messages[2]</code>，把高分图换成一句摘要。这会把历史现场毁掉。只追加的日志像数据库的预写日志（WAL）：发生过的事只往后追加新事件，永远不修改、不删除。</p></div>
+<p>为什么还需要“两条轨”<span class="tag c"></span>？因为在长程多模态 Agent 里，<strong>“业务上发生了什么”</strong>和<strong>“模型在第 t 步前向时实际吃进了什么 token”</strong>已经不是同一份数据。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%"></th><th>轨道 A：业务与画布事实</th><th>轨道 B：模型执行现场</th></tr></thead>
+<tbody>
+<tr><td><strong>记什么</strong></td><td>原图与高清视频的存储 URI、资产生成关系边（char_01 → kf_02 → vid_02）、每次工具调用的积分与耗时、用户手动删改、最终导出的成片</td><td>每次调用推理引擎时的精确快照：<code>session_id</code>（主 Agent 还是 worker B）、喂给模型的<strong>精确上下文</strong>（第 1–9 轮已是摘要而非原图）、输出的 token id 与推理侧 logprob、采样所用的策略版本（θ<sub>k</sub> 还是 θ<sub>k+1</sub>）</td></tr>
+<tr><td><strong>谁读它</strong></td><td>前端画布（给人看）；Reward Model（看真实高清成片打分）；信用分配（沿完整生成关系做反向切片）</td><td>RL Trainer（切分训练段、打 loss_mask、计算重要性比率 π<sub>train</sub>/π<sub>infer</sub>）</td></tr>
+</tbody></table></div>
+<figure class="fig" id="fig-log">
+<div class="fig-h">双轨日志：同一段时间，两份记录，两类读者</div>
+<p class="fig-s">事件为示意。轨道 B 里的“折叠事件”和每次调用的策略版本，是 Trainer 正确切段和计算重要性比率的依据。</p>
+<div class="sx w720"><svg viewBox="0 0 860 236" role="img" aria-label="双轨事件日志示意"><defs><marker id="dlA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs><rect x="110" y="40" width="560" height="64" rx="10" fill="var(--soft)"/><rect x="110" y="130" width="560" height="64" rx="10" fill="var(--blue-s)"/><text x="10" y="68" font-size="14" font-weight="800" fill="var(--ink)">轨道 A</text><text x="10" y="88" font-size="12" fill="var(--ink2)">业务与画布事实</text><text x="10" y="158" font-size="14" font-weight="800" fill="var(--blue)">轨道 B</text><text x="10" y="178" font-size="12" fill="var(--ink2)">模型执行现场</text><rect x="120" y="58" width="150" height="28" rx="6" fill="var(--paper)" stroke="var(--line)"/><text x="128" y="76.5" font-size="11.5" fill="var(--ink)">char_01 生成 · 0.8 积分</text><rect x="278" y="58" width="168" height="28" rx="6" fill="var(--paper)" stroke="var(--line)"/><text x="286" y="76.5" font-size="11.5" fill="var(--ink)">kf_02 ← char_01 + kf_01</text><rect x="454" y="58" width="108" height="28" rx="6" fill="var(--paper)" stroke="var(--line)"/><text x="462" y="76.5" font-size="11.5" fill="var(--ink)">用户删除 kf_00</text><rect x="570" y="58" width="92" height="28" rx="6" fill="var(--paper)" stroke="var(--line)"/><text x="578" y="76.5" font-size="11.5" fill="var(--ink)">vid_02 · 40 秒</text><rect x="120" y="148" width="148" height="28" rx="6" fill="var(--paper)" stroke="var(--line)"/><text x="128" y="166.5" font-size="11.5" fill="var(--ink)">call#9 · θk · 原图上下文</text><rect x="276" y="148" width="100" height="28" rx="6" fill="#ffb400" stroke="var(--line)"/><text x="284" y="166.5" font-size="11.5" fill="#111">折叠事件 @T10</text><rect x="384" y="148" width="168" height="28" rx="6" fill="var(--paper)" stroke="var(--line)"/><text x="392" y="166.5" font-size="11.5" fill="var(--ink)">call#15 · θk+1 · 摘要上下文</text><rect x="560" y="148" width="102" height="28" rx="6" fill="var(--paper)" stroke="var(--line)"/><text x="568" y="166.5" font-size="11.5" fill="var(--ink)">worker B 子会话</text><rect x="706" y="30" width="146" height="26" rx="7" fill="var(--paper)" stroke="var(--ink2)"/><text x="716" y="47.5" font-size="12.5" font-weight="700" fill="var(--ink)">前端画布</text><rect x="706" y="60" width="146" height="26" rx="7" fill="var(--paper)" stroke="var(--ink2)"/><text x="716" y="77.5" font-size="12.5" font-weight="700" fill="var(--ink)">Reward Model</text><rect x="706" y="90" width="146" height="26" rx="7" fill="var(--paper)" stroke="var(--ink2)"/><text x="716" y="107.5" font-size="12.5" font-weight="700" fill="var(--ink)">信用分配（血缘切片）</text><rect x="706" y="142" width="146" height="44" rx="7" fill="var(--paper)" stroke="var(--ink2)"/><text x="716" y="160" font-size="12.5" font-weight="700" fill="var(--ink)">RL Trainer</text><text x="716" y="177" font-size="11" fill="var(--ink2)">切段 · mask · 重要性比率</text><g fill="none" stroke="var(--ink2)" stroke-width="1.5" marker-end="url(#dlA)"><path d="M672 72 C690 72,688 43,704 43"/><path d="M672 72 H704"/><path d="M672 72 C690 72,688 103,704 103"/><path d="M672 162 H704"/></g><text x="110" y="222" font-size="12" fill="var(--ink2)">同一时刻两条轨各记一份：A 记“业务上发生了什么”，B 记“模型在那一刻实际吃进了什么、用哪个版本生成的”</text></svg></div>
+</figure>
+<p>如果只存一份普通 messages 交给 Trainer，会直接出三个 bug：</p>
+<ol>
+<li><strong>折叠导致条件分布错位</strong>：推理到第 15 轮时，模型看的是折叠后的摘要 s<sub>15</sub><sup>folded</sup>，据此生成了 a<sub>15</sub>。没有轨道 B 记录“第 10 轮发生过折叠”，Trainer 会用轨道 A 的全量原图重放，算出 π<sub>train</sub>(a<sub>15</sub>|s<sub>15</sub><sup>unfolded</sup>)——条件都不一样，比率毫无意义；也不知道该在哪里切段、把折叠前缀置 0。</li>
+<li><strong>子会话串台</strong>：worker B 内部跑了 5 轮风控改写，只把成品 kf_02 交回主 Agent。单轨日志要么丢掉 worker B 内部的纠错轨迹，要么把它硬插进主 Agent 的序列——主 Agent 在训练时被迫“看见”它推理时从没见过的内容。有了 <code>session_id</code> 和 <code>parent_call_id</code>，Trainer 才能把主 Agent 和每个 worker 拆成各自上下文干净的训练样本。</li>
+<li><strong>策略版本失明</strong>：Partial Rollout 后，同一条轨迹的第 1–21 轮来自 θ<sub>k</sub>，第 22–46 轮来自 θ<sub>k+1</sub>。没有每个生成事件上的 <code>policy_version</code> 和 <code>infer_logprobs</code> 邮戳，GSPO、decoupled objective、IcePop 都拿不到正确的行为策略概率。</li>
+</ol>
+<blockquote class="take why"><p>普通聊天机器人里，用户看到的、模型看到的、裁判看到的是同一串字；长程多模态 Agent 里，这三个视角已经分裂了。</p><cite>双轨日志的价值，是把“裁判该看的高清事实”和“梯度该对齐的真实上下文与概率现场”物理分开、用 event_id 精确锚定。没有这层记录，后面任何精细的多轮 RL 算法，算的都是错误的梯度。</cite></blockquote>
+
+<h3 id="p4-prod">4.9 横向对比：五个视频创作产品的编排边界</h3>
+<p>这五个产品覆盖了从“强确定性流水线”到“高自由度画布”的完整光谱。对比时不看功能清单，看四个工程维度：工作区如何抽象、编排控制权在谁手里、底座差异、对即梦后训练的启示。以下产品信息来自公开报道与产品形态，细节以官方为准。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:13%">产品</th><th>工作区与状态</th><th>编排范式与控制权</th><th>底座与差异化</th><th style="width:26%">对即梦的启示</th></tr></thead>
+<tbody>
+<tr><td><strong>即梦 / Dreamina</strong>（字节）</td><td>自由无限画布 + 右侧 Agent 对话</td><td>中低约束的自主 Agent：画布实时同步，由模型决定走单图精修、批量组图、设计排版还是多帧图生视频</td><td>深度绑定 Seedream + Seedance，追求生成上限与泛创作覆盖</td><td>自由度最高、容错最难；模型必须具备很强的多图指代、路由和视觉自检能力</td></tr>
+<tr><td><strong>Seko</strong>（商汤）</td><td>剧本/分镜流 + 成片编辑器</td><td>导演式阶段状态机：剧本 → 角色/场景锁定 → 分镜图 → 视频 → 配音成片，带分镜上下文记忆</td><td>多模型聚合路由，按风格选型；自研长时长口型同步</td><td>说明跨镜头角色库 + 异构模型路由是强需求；弱点是叙事模板化，非剧情类的自由设计不如画布灵活</td></tr>
+<tr><td><strong>TapNow</strong></td><td>节点连线图（DAG 画布）</td><td>显式资产血缘 + 人机共创：用户用 @节点名声明输入用途（@产品图 保结构，@灯光参考 只学光线），Agent 产出作为新节点连回画布</td><td>统一调度多模型与创意工作流，面向专业创作者和团队</td><td>把隐式指代变成显式连线，明显降低多图参考错乱；可借鉴到即梦的资产引用协议</td></tr>
+<tr><td><strong>小云雀</strong>（字节）</td><td>轻量对话流 + 垂直入口（智能成片 / 数字人 / AI 设计 / 换背景）</td><td>重封装、高确定性的 workflow：一句话直出成片，内部封装“脚本 → 视觉 → 剪辑”，一次并行出 4 版供挑选</td><td>同属剪映团队，主打零门槛一键成片</td><td>与即梦错位互补：小云雀用厚 Harness + Best-of-4 换下限，即梦用强模型攻深度迭代</td></tr>
+<tr><td><strong>剪映 / CapCut</strong></td><td>非线性时间轴工程（草稿协议）</td><td>结构化剪辑协议：理解已有素材后，调用剪辑 API 精确编排轨道、切点、转场、字幕、花字、卡点与 BGM</td><td>最成熟的音视频渲染管线、素材库与剪辑生态</td><td>即梦向长片成品延伸时，最后一步要能输出可被精确二次编辑的结构化剪辑草稿（draft JSON）</td></tr>
+</tbody></table></div>
+<p>如果被问到怎么看字节内部的产品矩阵，可以收成一句话：<strong>小云雀用厚 Harness 换下限，剪映做时间轴协议的结构化编辑，即梦站在自由画布上，负责把多模态生成 Agent 的自主规划和创意上限做上去。</strong></p>
+
+<h3 id="p4-rl">4.10 Harness 的六个设计，分别决定了 RL 的什么</h3>
+<p>这是 Harness 与后面几部分的接口。每一行左边是 Harness 的工程选择，中间是它让 RL 能做的事，右边是没做好时 RL 的典型失败方式。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:26%">Harness 设计</th><th>解锁的 RL 机制</th><th style="width:34%">没做好会怎样</th></tr></thead>
+<tbody>
+<tr><td><strong>强类型 asset_id + 画布生成关系 DAG</strong></td><td>基于图的信用分配（沿 DAG 反向切片，6.3）；按资产槽位增量计算过程奖励（5.7）</td><td>只能沿时间轴均摊总分，画面崩了把满分 BGM 一起罚</td></tr>
+<tr><td><strong>画布状态可序列化，提供 snapshot()</strong></td><td>里程碑快照分叉，主动构造相同的中间状态（6.2）</td><td>连续像素永不撞态，GiGPO 退化为 GRPO；每组从头生图，渲染成本失控</td></tr>
+<tr><td><strong>渐进式 load_skill + 隔离子会话</strong></td><td>层级化动作空间；Skill 清单进入 Rubric（7.3）；子会话展平与混合优势（6.4）</td><td>40 个 Skill 塞满上下文；并发子任务互相污染、彼此连坐</td></tr>
+<tr><td><strong>尾部追加 + 高水位折叠</strong></td><td>按折叠边界切段的训练（7.1）；前缀缓存命中带来的 rollout 吞吐</td><td>每轮打穿 KV Cache，吞吐大降，跑不到 GRPO 需要的大 batch</td></tr>
+<tr><td><strong>确定性 Pre/Post-Hook</strong></td><td>观测空间重构（拼图、报错翻译）；零渲染成本的拦截负反馈；SFT/RL mask 反转（7.4）</td><td>大量探索步数浪费在猜错误码、原地重绘和无意义超时上</td></tr>
+<tr><td><strong>双轨事件日志 + 训练环境与线上同构</strong></td><td>精确的 loss_mask 与比率；训推环境一致（7.5）；线上数据回流（第 11 部分）</td><td>离线涨分、上线掉分；线上用户的重绘信号无法自动回流</td></tr>
+</tbody></table></div>
+<blockquote class="take why"><p>Harness 的本质是一个“二维画布到一维 token 序列的编译器”，它在物理上提前定义了 RL 的 MDP。</p><cite>状态空间长什么样（投影和折叠）、动作空间有哪些出口（五类动作和 Skill）、因果能不能切开（DAG）、能不能低成本分叉（snapshot）、梯度算得对不对（双轨日志），全部由 Harness 决定。所以 Harness 工程师和 RL 工程师不是上下游关系，而是在共同设计同一个 MDP。</cite></blockquote>
+</section>

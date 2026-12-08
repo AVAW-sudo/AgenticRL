@@ -1,0 +1,222 @@
+
+<!-- ============================ 4 ============================ -->
+<section class="part" id="p4" style="--lc:#e6261f">
+<h2><span class="dot"></span>4. Agent Harness：截图、动作空间与守卫</h2>
+<p class="lede">从这一部分开始进入 CUA 特有的问题。Harness 决定了模型的观测空间（看到什么）和动作空间（能做什么），也就决定了 RL 面对的 MDP。CUA 的 Harness 比创作类 Agent 的更“薄”——没有复杂的工具编排——但它在三个地方的选择会直接改变训练：截图怎么取、怎么留；坐标怎么换算、动作怎么执行；哪些动作必须拦下来。</p>
+
+<h3 id="p4-what">4.1 Harness 由什么组成</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:26%">子系统</th><th>负责什么</th></tr></thead>
+<tbody>
+<tr><td><strong>观测构造器</strong></td><td>等待界面稳定后截图；按需附上 a11y 树、DOM 或带编号标记的截图；统一缩放与压缩。</td></tr>
+<tr><td><strong>上下文引擎</strong></td><td>决定历史截图保留几张、更早的步骤怎么压缩成文字；拼装任务描述、动作空间说明和记忆。</td></tr>
+<tr><td><strong>动作解析与执行器</strong></td><td>把模型输出解析成结构化动作，坐标换算回屏幕像素，再通过 xdotool / pyautogui（桌面）、adb（安卓）、Playwright（浏览器）发出真实的鼠标键盘事件。</td></tr>
+<tr><td><strong>守卫</strong>（Guardrails）</td><td>动作合法性校验（格式、坐标越界、动作空间外）；危险动作拦截与确认；步数、时长上限；死循环检测。</td></tr>
+<tr><td><strong>环境管理</strong>（训练时）</td><td>快照、重置、健康检查、验证脚本执行（3.5）。线上没有这一块，取而代之的是用户的真实设备。</td></tr>
+<tr><td><strong>只追加的事件日志</strong></td><td>记录模型看到了什么、输出了什么、环境实际发生了什么（4.8）。离线评测、坏例复盘和 RL 训练都依赖它。</td></tr>
+</tbody></table></div>
+<figure class="fig" id="fig-harness">
+<div class="fig-h">CUA Harness 的组成：只有中间的 VLM 被训练</div>
+<p class="fig-s">灰色是确定性代码，红色虚线框是操作系统与应用（环境本身）。</p>
+<div class="sx w720"><svg viewBox="0 0 860 300" role="img" aria-label="CUA Harness 组成示意">
+<defs><marker id="ghA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<rect x="30" y="30" width="230" height="64" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="46" y="57" font-size="14.5" font-weight="800" fill="var(--ink)">观测构造器</text><text x="46" y="80" font-size="12.5" fill="var(--ink2)">稳定等待 · 截图 · a11y / DOM</text>
+<rect x="30" y="140" width="230" height="64" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="46" y="167" font-size="14.5" font-weight="800" fill="var(--ink)">上下文引擎</text><text x="46" y="190" font-size="12.5" fill="var(--ink2)">截图折叠 · 历史压缩 · 记忆</text>
+<rect x="330" y="120" width="200" height="88" rx="12" fill="#0a5cff"/><text x="430" y="158" font-size="16" font-weight="800" fill="#fff" text-anchor="middle">VLM（策略模型）</text><text x="430" y="182" font-size="12.5" fill="#dbe6ff" text-anchor="middle">输出 thought + 一个动作</text>
+<rect x="600" y="120" width="230" height="88" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="616" y="146" font-size="14.5" font-weight="800" fill="var(--ink)">守卫 + 执行器</text><text x="616" y="168" font-size="12.5" fill="var(--ink2)">格式 · 越界 · 危险动作确认</text><text x="616" y="188" font-size="12.5" fill="var(--ink2)">坐标换算 · 键鼠事件</text>
+<rect x="600" y="20" width="230" height="64" rx="10" fill="none" stroke="#e6261f" stroke-dasharray="5 4"/><text x="616" y="47" font-size="14" font-weight="800" fill="var(--red)">操作系统与应用</text><text x="616" y="69" font-size="12.5" fill="var(--ink2)">Calc · 浏览器 · 设置 · 弹窗</text>
+<rect x="30" y="244" width="800" height="44" rx="10" fill="var(--grey-s)" stroke="var(--line)"/><text x="46" y="271" font-size="14" font-weight="800" fill="var(--ink)">事件日志</text><text x="130" y="271" font-size="12.5" fill="var(--ink2)">模型看到的截图字节与上下文 · 输出与 logprob · 实际落点元素 · 状态变化 · 策略版本</text>
+<g fill="none" stroke="var(--ink2)" stroke-width="1.8" marker-end="url(#ghA)">
+<path d="M598 52 H264"/><path d="M145 94 V136"/><path d="M260 172 H326"/><path d="M530 164 H596"/><path d="M715 120 V88"/>
+</g>
+<path d="M430 208 V240" stroke="var(--mute)" stroke-width="1.6" stroke-dasharray="4 4" fill="none"/>
+<text x="430" y="44" font-size="12" fill="var(--ink2)" text-anchor="middle">界面稳定后的截图</text><text x="292" y="164" font-size="12" fill="var(--ink2)" text-anchor="middle">输入</text><text x="563" y="156" font-size="12" fill="var(--ink2)" text-anchor="middle">动作</text><text x="723" y="108" font-size="12" fill="var(--ink2)">真实事件</text>
+</svg></div>
+</figure>
+
+<h3 id="p4-bound">4.2 什么写进 Harness，什么交给模型</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">归属</th><th>应该放进去的逻辑</th><th>例子</th><th style="width:24%">原因</th></tr></thead>
+<tbody>
+<tr><td><strong>写进 Harness</strong></td><td>界面稳定检测、坐标换算、动作合法性校验、危险动作确认、步数与时长上限</td><td>截图前等待画面连续 300 毫秒无变化；把模型坐标按 x、y 各自的比例换算；发送邮件、删除文件、提交支付前要求确认</td><td>确定、零推理成本，而且错一次的代价很高，不该依赖模型每次都想到</td></tr>
+<tr><td><strong>交给模型</strong></td><td>选择操作路径、判断动作是否生效、处理意料之外的界面、决定何时求助</td><td>菜单里找不到就用快捷键；发现点偏了先撤销；遇到登录页调用 <code>call_user</code></td><td>界面和意外情况的长尾太多，写成规则会变成无法维护的 if-else</td></tr>
+<tr><td><strong>随时间迁移</strong></td><td>冷启动时用 Harness 兜底，模型变强后逐步撤掉</td><td>早期由 Harness 自动关闭已知的启动弹窗（如每日提示）；后期撤掉，让模型自己处理</td><td>自动关弹窗会让模型永远学不会处理弹窗，线上遇到新弹窗就卡住</td></tr>
+</tbody></table></div>
+<p>CUA 还有一条特有的边界：<strong>能不能绕过界面</strong>。如果应用有 API、命令行或脚本接口，许多任务用它们完成更快、更可靠，比如批量重命名文件用终端一行命令。一种做法是把界面操作和终端、API 调用放进同一个动作空间，让模型自己选；UI-TARS-2 的报告训练了这样的混合环境<span class="tag u"></span>。</p>
+<blockquote class="take"><p>能用 API 的地方就别操作界面；CUA 的价值，在没有 API 的长尾。</p><cite>但这句话对训练有一个反面：如果动作空间里总有更容易的终端可用，模型在这些任务上就学不到界面操作，到了只能用界面的软件上照样不会。所以混合动作空间要按任务配置：有的题明确只给界面操作，有的题两者都给，让模型学会在两者都可用时挑更稳的那个。</cite></blockquote>
+
+<h3 id="p4-obs">4.3 观测：截图、a11y 树、Set-of-Mark</h3>
+<div class="def"><span class="t">Set-of-Mark（SoM）<small>编号标记</small></span><p>在截图上给每个可交互元素画一个框并标上编号，模型输出“点击 [2]”而不是坐标，由 Harness 查出 [2] 的位置去执行。它把 grounding 交给了标记的生成程序（通常来自 a11y 树或检测模型），模型只需要做选择。</p></div>
+<figure class="fig" id="fig-obs">
+<div class="fig-h">同一个“保持当前格式”对话框，三种观测表示</div>
+<p class="fig-s">示意画面。a11y 树为简化后的文本。</p>
+<div class="sx w720"><svg viewBox="0 0 860 250" role="img" aria-label="截图、a11y 树和 Set-of-Mark 三种观测">
+<text x="10" y="20" font-size="13" font-weight="800" fill="var(--ink)">① 截图</text>
+<rect x="10" y="32" width="260" height="150" rx="8" fill="var(--soft)" stroke="var(--line)"/>
+<rect x="30" y="52" width="220" height="112" rx="6" fill="var(--paper)" stroke="var(--mute)"/><text x="40" y="72" font-size="12" font-weight="700" fill="var(--ink)">保持当前格式</text>
+<text x="40" y="92" font-size="10.5" fill="var(--ink2)">此文档可能包含无法以所选格式</text><text x="40" y="106" font-size="10.5" fill="var(--ink2)">保存的格式或内容……</text>
+<rect x="40" y="120" width="110" height="22" rx="4" fill="var(--blue-s)" stroke="#0a5cff"/><text x="95" y="135" font-size="9.5" fill="var(--blue)" text-anchor="middle">使用 Excel 2007-365!</text>
+<rect x="156" y="120" width="84" height="22" rx="4" fill="var(--paper)" stroke="var(--mute)"/><text x="198" y="135" font-size="9.5" fill="var(--ink)" text-anchor="middle">使用 ODF 格式!</text>
+<rect x="40" y="148" width="8" height="8" fill="#0a5cff"/><text x="52" y="156" font-size="9.5" fill="var(--ink2)">保存为非 ODF 格式时询问</text>
+<text x="300" y="20" font-size="13" font-weight="800" fill="var(--ink)">② a11y 树（文本）</text>
+<rect x="300" y="32" width="270" height="150" rx="8" fill="var(--soft)" stroke="var(--line)"/>
+<g class="mono" font-size="10.5" fill="var(--ink)"><text x="312" y="54">[dialog] "保持当前格式"</text><text x="322" y="74">[label] "此文档可能包含……"</text><text x="322" y="94">[button] "使用 Excel 2007-365!"</text><text x="340" y="110" fill="var(--mute)">bbox (786,592,898,614)</text><text x="322" y="130">[button] "使用 ODF 格式!"</text><text x="340" y="146" fill="var(--mute)">bbox (956,592,1064,614)</text><text x="322" y="166">[check box] checked</text></g>
+<text x="600" y="20" font-size="13" font-weight="800" fill="var(--ink)">③ Set-of-Mark</text>
+<rect x="600" y="32" width="250" height="150" rx="8" fill="var(--soft)" stroke="var(--line)"/>
+<rect x="616" y="52" width="218" height="112" rx="6" fill="var(--paper)" stroke="var(--mute)"/><text x="626" y="72" font-size="12" font-weight="700" fill="var(--ink)">保持当前格式</text>
+<text x="626" y="90" font-size="10.5" fill="var(--ink2)">此文档可能包含无法以所选格式</text><text x="626" y="104" font-size="10.5" fill="var(--ink2)">保存的格式或内容……</text>
+<rect x="626" y="120" width="110" height="22" rx="4" fill="var(--blue-s)" stroke="#0a5cff"/><text x="681" y="135" font-size="9.5" fill="var(--blue)" text-anchor="middle">使用 Excel 2007-365!</text>
+<rect x="742" y="120" width="84" height="22" rx="4" fill="var(--paper)" stroke="var(--mute)"/><text x="784" y="135" font-size="9.5" fill="var(--ink)" text-anchor="middle">使用 ODF 格式!</text>
+<rect x="626" y="148" width="8" height="8" fill="#0a5cff"/><text x="638" y="156" font-size="9.5" fill="var(--ink2)">保存为非 ODF 格式时询问</text>
+<g fill="none" stroke="#e6261f" stroke-width="2"><rect x="623" y="117" width="116" height="28" rx="5"/><rect x="739" y="117" width="90" height="28" rx="5"/><rect x="623" y="146" width="12" height="12" rx="2"/></g>
+<g font-size="10" font-weight="700" fill="#fff" text-anchor="middle"><rect x="623" y="105" width="15" height="13" fill="#e6261f"/><text x="630.5" y="115.5">1</text><rect x="814" y="105" width="15" height="13" fill="#e6261f"/><text x="821.5" y="115.5">2</text><rect x="760" y="146" width="15" height="13" fill="#e6261f"/><text x="767.5" y="156.5">3</text></g>
+<text x="10" y="208" font-size="12" fill="var(--ink2)">约 1,200 个视觉 token；通用，任何应用都有</text>
+<text x="300" y="208" font-size="12" fill="var(--ink2)">约 100 个文本 token；依赖应用实现</text>
+<text x="600" y="208" font-size="12" fill="var(--ink2)">模型输出 click([1])，不必给坐标</text>
+<text x="10" y="232" font-size="12" fill="var(--red)">要求模型自己做 grounding</text>
+<text x="300" y="232" font-size="12" fill="var(--red)">画布、自绘控件、远程桌面里没有</text>
+<text x="600" y="232" font-size="12" fill="var(--red)">标记漏掉的元素，模型就点不到</text>
+</svg></div>
+</figure>
+<p>公开工作的趋势是以纯截图为主：UI-TARS、Aguvis 等“原生”CUA 只吃截图、直接输出坐标，理由是截图在任何平台、任何应用上都存在，而 a11y 树的覆盖率因应用而异，网页的 DOM 又常常有几万个节点。a11y 树和 DOM 仍然很有用，但更多是作为 Harness 内部的工具：给训练数据自动标注坐标（1.2）、判断锚点状态（2.7）、检查点击落在哪个元素上（1.5、第 6 部分），而不是作为模型的输入。</p>
+
+<h3 id="p4-act">4.4 动作空间：统一、跨平台，并且能被执行</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:26%">动作</th><th style="width:18%">平台</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><code>click(x, y)</code>、<code>double_click</code>、<code>right_click</code></td><td>桌面、网页；手机为 tap</td><td>坐标按 1.3 的约定；双击和右键在手机上没有对应。</td></tr>
+<tr><td><code>long_press(x, y)</code></td><td>手机</td><td>长按弹出菜单、进入编辑模式。</td></tr>
+<tr><td><code>drag(x1, y1, x2, y2)</code></td><td>全部；手机为 swipe</td><td>拖动选区、拖动文件、滑动列表。</td></tr>
+<tr><td><code>scroll(x, y, dx, dy)</code></td><td>全部</td><td>必须带位置：同一个窗口里，滚动发生在鼠标所在的那个可滚动区域。</td></tr>
+<tr><td><code>type(text)</code></td><td>全部</td><td>文本里的 <code>\n</code> 表示回车，允许一次输入多行（0.3 的 T9）。</td></tr>
+<tr><td><code>hotkey(keys)</code></td><td>桌面、网页</td><td>组合键；键名需要统一（ctrl / cmd 在 macOS 上的映射由 Harness 处理）。</td></tr>
+<tr><td><code>press_back()</code>、<code>press_home()</code>、<code>open_app(name)</code></td><td>手机</td><td>系统级导航。</td></tr>
+<tr><td><code>wait(sec)</code></td><td>全部</td><td>模型判断界面还在加载时主动等待。</td></tr>
+<tr><td><code>finished(answer)</code>、<code>call_user(reason)</code></td><td>全部</td><td>结束任务（问答类任务带上答案）；把控制权交还用户并说明原因。</td></tr>
+</tbody></table></div>
+<p>设计动作空间时有三个常被低估的细节：</p>
+<ul>
+<li><strong>坐标还是元素编号</strong>：<code>click([2])</code> 消除了定位误差，但它的上限是标记程序的覆盖率；<code>click(x, y)</code> 通用，但定位误差由模型承担。原生 CUA 普遍选坐标，并用 1.2 的定位数据和 2.4 的单步 RL 把误差压下去。</li>
+<li><strong>中文输入</strong>：通过模拟逐个按键输入中文，会和系统输入法的状态互相干扰（输入法处于中文模式时，键入的拼音字母会被转换）。常见的实现是先写入剪贴板再粘贴，但这会改写用户的剪贴板，也有输入框禁止粘贴。这类执行细节必须在训练环境和线上保持一致，否则模型学到的“输入之后检查一下”在两边面对的是不同的失败分布。</li>
+<li><strong>动作的粒度</strong>：允许 <code>type</code> 一次输入多行、允许 <code>hotkey</code> 组合键，能显著缩短轨迹，但动作越“宏”，越接近为特定任务写的脚本，泛化越差。粒度定下来之后就不要轻易改：它直接决定了轨迹长度，也就决定了第 2 部分所有算法面对的时间尺度。</li>
+</ul>
+
+<h3 id="p4-ctx">4.5 上下文：历史截图留几张，什么时候扔</h3>
+<p>一条 50 步的轨迹，如果保留全部截图，按每张约 1,200 token 计算就是 6 万个视觉 token。所以几乎所有 CUA 都只保留最近几张截图，更早的步骤压缩成文字（“T3：点击名称框，被对话框挡住”）。问题在于<strong>怎么扔</strong>。</p>
+<div class="def"><span class="t">Prefix KV Cache<small>前缀缓存</small></span><p>推理引擎会缓存已经算过的前缀的注意力键值（KV）。下一次请求如果前缀完全相同，只需计算新增的部分。一旦前缀中间某处被改动，改动点之后的所有 token 都要重新计算（重新 prefill）。</p></div>
+<p>最直观的做法是<strong>滑动窗口</strong>：每一步都只保留最近 3 张截图，把第 4 张之前的那张换成文字。这让上下文一直很短，但从第 4 步开始，每一步都在改动历史的开头附近，前缀缓存每一步都失效，每步都要重新计算约 3,600 个视觉 token 加其后的全部文本。另一种做法是<strong>高水位批量折叠</strong>：截图先累积，达到上限（例如 8 张）时一次性折叠到只剩最近 3 张，两次折叠之间前缀保持不变，缓存一直命中。</p>
+<figure class="fig" id="fig-wm">
+<div class="fig-h">24 步任务中保留的截图数，以及两种策略的前缀缓存命中情况</div>
+<p class="fig-s">上图：蓝线为高水位批量折叠（达到 8 张时折叠到 3 张），灰色虚线为滑动窗口（始终 3 张）。下面两行格子表示每一步的前缀是否命中缓存：蓝色命中，黄色为批量折叠重算一次，红色为每步重算。</p>
+<div class="sx w640"><svg id="wmSvg" viewBox="0 0 760 220" role="img" aria-label="保留截图数随步数变化"></svg></div>
+<div style="font-size:13.5px;margin-top:8px">高水位批量折叠</div><div class="cells" id="wmA"></div>
+<div style="font-size:13.5px;margin-top:6px">滑动窗口</div><div class="cells" id="wmB"></div>
+<div class="out" id="wmOut" aria-live="polite"></div>
+</figure>
+<p>还有一个 CUA 特有的取舍：<strong>折叠时留哪几张</strong>。默认留最近的几张，但有些截图对后面的步骤是关键证据，比如 0.3 里 T6 之后那张“C1 变成了总价”的截图——如果它被折叠成文字前模型还没处理完这个问题，后面就很难发现。一个折中是让模型在 thought 里给需要保留的截图打标记，Harness 折叠时跳过它们；代价是又多了一个需要训练的行为。</p>
+<blockquote class="take"><p>“每一步都只看最近 3 张截图”是最省显存的上下文策略，也是最费算力的。</p><cite>它让每一步的前缀都和上一步不同，前缀缓存在整条轨迹上几乎完全失效。上千台虚拟机同时跑的时候，重复 prefill 的视觉 token 会成为推理服务最大的开销。显存省下的那一点，换不回反复重算的时间。</cite></blockquote>
+
+<h3 id="p4-loop">4.6 Agent Loop：一步之内 Harness 和 VLM 各做什么</h3>
+<figure class="fig" id="fig-loop">
+<div class="fig-h">一步的五个阶段：灰色由 Harness 执行，蓝色由 VLM 执行</div>
+<div class="sx w720"><svg viewBox="0 0 860 236" role="img" aria-label="Agent Loop 五个阶段">
+<defs><marker id="lpA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker><marker id="lpR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#e6261f"/></marker></defs>
+<g font-size="13">
+<rect x="10" y="62" width="165" height="78" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="92.5" y="92" text-anchor="middle" font-weight="800" fill="var(--ink)">① 等待稳定 · 截图</text><text x="92.5" y="114" text-anchor="middle" font-size="11.5" fill="var(--ink2)">画面 300 ms 无变化</text>
+<rect x="190" y="62" width="140" height="78" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="260" y="92" text-anchor="middle" font-weight="800" fill="var(--ink)">② 组装上下文</text><text x="260" y="114" text-anchor="middle" font-size="11.5" fill="var(--ink2)">折叠 · 编码 · 前缀复用</text>
+<rect x="345" y="62" width="140" height="78" rx="10" fill="#0a5cff"/><text x="415" y="92" text-anchor="middle" font-weight="800" fill="#fff">③ VLM 解码</text><text x="415" y="114" text-anchor="middle" font-size="11.5" fill="#dbe6ff">thought + 一个动作</text>
+<rect x="500" y="62" width="165" height="78" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="582.5" y="92" text-anchor="middle" font-weight="800" fill="var(--ink)">④ 解析与守卫</text><text x="582.5" y="114" text-anchor="middle" font-size="11.5" fill="var(--ink2)">格式 · 越界 · 危险动作</text>
+<rect x="680" y="62" width="170" height="78" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="765" y="92" text-anchor="middle" font-weight="800" fill="var(--ink)">⑤ 执行与记录</text><text x="765" y="114" text-anchor="middle" font-size="11.5" fill="var(--ink2)">坐标换算 · 记录落点</text>
+</g>
+<path d="M175 101 H190 M330 101 H345 M485 101 H500 M665 101 H680" stroke="var(--ink2)" stroke-width="2" marker-end="url(#lpA)" fill="none"/>
+<path d="M765 140 V196 H92.5 V140" fill="none" stroke="var(--ink2)" stroke-width="2" marker-end="url(#lpA)"/>
+<text x="430" y="214" font-size="12" fill="var(--ink2)" text-anchor="middle">下一步</text>
+<path d="M582.5 62 C582.5 34,260 34,260 58" fill="none" stroke="#e6261f" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#lpR)"/>
+<text x="421" y="24" font-size="12" fill="var(--red)" text-anchor="middle">非法或被拦截：报错写回上下文，不执行</text>
+<path d="M415 140 V176" stroke="#e6261f" stroke-width="2" marker-end="url(#lpR)" fill="none"/>
+<text x="425" y="168" font-size="12" fill="var(--red)">finished() / call_user() / 步数上限 → 结束</text>
+</svg></div>
+</figure>
+<div class="code"><button class="cp" type="button">复制</button><pre><code>def run_episode(task, env, policy, max_steps=50):
+    ctx = Context(task, action_space_doc)
+    for step in range(max_steps):
+        shot = env.wait_stable_and_capture(quiet_ms=300)        # ① Harness
+        ctx.add_screenshot(shot)                                 # ② 达到高水位才批量折叠
+        out = policy.generate(ctx.render())                      # ③ VLM：thought + action
+        log.model_call(ctx.snapshot_ids(), out.tokens, out.logprobs, policy.version)
+        act = parse(out.text)                                    # ④ 解析与守卫
+        err = guard.check(act, screen=env.size)                  #    格式 / 越界 / 动作空间
+        if err:
+            ctx.add_error(err); continue                         #    报错作为观测，不执行
+        if guard.is_dangerous(act) and not confirm(act):         #    危险动作需确认
+            ctx.add_error("BLOCKED_NEEDS_CONFIRM"); continue
+        if act.kind in ("finished", "call_user"):
+            return act
+        target = env.a11y_element_at(act.xy) if act.xy else None
+        env.execute(map_to_screen(act))                          # ⑤ x、y 分别换算
+        log.env_event(act, target, env.state_diff())             #    实际落点与状态变化
+    return Timeout()</code></pre></div>
+<p>第 ⑤ 阶段的“记录落点”是为后面准备的：执行前查一下坐标落在 a11y 树的哪个元素上（T5 会记下“C1 单元格”），执行后记录状态变化（T6 会记下“C1：数量 → 总价”）。这两条记录几乎不花成本，却是 1.5 的步级清理、第 6 部分的写入归因和“想错还是点偏”判断的原材料。</p>
+
+<h3 id="p4-split">4.7 一个模型，还是 Planner + Grounder</h3>
+<p>CUA 有两种主流架构。<strong>原生一体</strong>：一个 VLM 同时负责理解、规划和输出坐标（UI-TARS、Aguvis）。<strong>规划与定位分离</strong>：一个通用的强模型负责规划，输出“点击 D1 单元格”这样的自然语言动作，再由一个专门的定位模型把它转成坐标（Agent S2 的 Mixture of Grounding 属于这一类<span class="tag u"></span>）。</p>
+<figure class="fig" id="fig-split">
+<div class="fig-h">两种架构下，T5 的错误分别出在哪里</div>
+<div class="sx w640"><svg viewBox="0 0 860 200" role="img" aria-label="原生一体与规划定位分离两种架构">
+<defs><marker id="spA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<text x="10" y="22" font-size="13" font-weight="800" fill="var(--ink)">原生一体</text>
+<rect x="10" y="34" width="150" height="48" rx="8" fill="var(--soft)" stroke="var(--line)"/><text x="85" y="63" font-size="12.5" text-anchor="middle" fill="var(--ink)">截图 + 任务 + 历史</text>
+<rect x="210" y="34" width="290" height="48" rx="8" fill="#0a5cff"/><text x="355" y="56" font-size="12.5" text-anchor="middle" fill="#fff" font-weight="700">单一 VLM</text><text x="355" y="73" font-size="11.5" text-anchor="middle" fill="#dbe6ff">thought：“点 D1” + click(512, 198)</text>
+<rect x="550" y="34" width="290" height="48" rx="8" fill="var(--red-s)"/><text x="562" y="56" font-size="12" fill="var(--red)" font-weight="700">错在同一段输出的坐标部分</text><text x="562" y="73" font-size="11.5" fill="var(--ink2)">需要在 token 级区分（6.4）</text>
+<path d="M160 58 H206 M500 58 H546" stroke="var(--ink2)" stroke-width="1.8" marker-end="url(#spA)" fill="none"/>
+<text x="10" y="118" font-size="13" font-weight="800" fill="var(--ink)">规划与定位分离</text>
+<rect x="10" y="130" width="150" height="48" rx="8" fill="var(--soft)" stroke="var(--line)"/><text x="85" y="159" font-size="12.5" text-anchor="middle" fill="var(--ink)">截图 + 任务 + 历史</text>
+<rect x="210" y="130" width="130" height="48" rx="8" fill="#0a5cff"/><text x="275" y="152" font-size="12.5" text-anchor="middle" fill="#fff" font-weight="700">Planner</text><text x="275" y="169" font-size="11.5" text-anchor="middle" fill="#dbe6ff">“点击 D1 单元格”</text>
+<rect x="370" y="130" width="130" height="48" rx="8" fill="#7aa7ff"/><text x="435" y="152" font-size="12.5" text-anchor="middle" fill="#06215c" font-weight="700">Grounder</text><text x="435" y="169" font-size="11.5" text-anchor="middle" fill="#06215c">→ (512, 198)</text>
+<rect x="550" y="130" width="290" height="48" rx="8" fill="var(--red-s)"/><text x="562" y="152" font-size="12" fill="var(--red)" font-weight="700">错在 Grounder</text><text x="562" y="169" font-size="11.5" fill="var(--ink2)">两个模型之间的接口天然切开了责任</text>
+<path d="M160 154 H206 M340 154 H366 M500 154 H546" stroke="var(--ink2)" stroke-width="1.8" marker-end="url(#spA)" fill="none"/>
+</svg></div>
+</figure>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%"></th><th>原生一体</th><th>规划与定位分离</th></tr></thead>
+<tbody>
+<tr><td><strong>优点</strong></td><td>延迟低，只调一次模型；规划时能直接利用像素细节（“这一列很窄”）；端到端训练，目标一致</td><td>可以组合现成最强的规划模型和定位模型；错误天然分层，易于诊断；定位模型可以单独迭代</td></tr>
+<tr><td><strong>缺点</strong></td><td>想错和点偏混在一段输出里，需要额外的机制区分</td><td>自然语言接口有信息损失（“那个小三角”指哪个？）；两次调用延迟更高；联合训练困难（7.2）</td></tr>
+<tr><td><strong>后训练的含义</strong></td><td>一个模型同时承担感知和决策的训练信号</td><td>需要决定训哪个、冻结哪个、奖励怎么在两者间分配</td></tr>
+</tbody></table></div>
+
+<h3 id="p4-log">4.8 事件日志：环境事实与模型现场分开记</h3>
+<p>和所有长程多模态 Agent 一样，CUA 的日志需要“两条轨”<span class="tag c"></span>：一条记业务上发生了什么，一条记模型在每次前向时实际吃进了什么。CUA 的特殊之处在于两条轨各自都比文本场景多了几样东西。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%"></th><th>轨道 A：环境事实</th><th>轨道 B：模型现场</th></tr></thead>
+<tbody>
+<tr><td><strong>记什么</strong></td><td>每个动作实际发出的键鼠事件与屏幕坐标；执行前落点处的 a11y 元素（T5：C1 单元格）；执行后的状态变化（T6：C1 由“数量”改为“总价”）；窗口焦点切换；弹窗出现的时间；验证脚本的分项结果</td><td>每次调用推理引擎时的精确上下文：包含哪几张截图、哪些步已被折叠成文字；截图的原始字节或其哈希；输出的 token id 与推理侧 logprob；策略版本</td></tr>
+<tr><td><strong>谁读它</strong></td><td>验证与奖励（读终局状态与分项）；信用分配（按状态写入记录反向切片，第 6 部分）；数据清洗（落点与 thought 比对，1.5）</td><td>RL Trainer（按折叠边界切段、打 loss mask、用推理侧 logprob 算重要性比率、按原始字节重做预处理，3.3）</td></tr>
+</tbody></table></div>
+<p>只存一份“messages + 截图路径”交给 Trainer，会出三个 bug：折叠后的步被用未折叠的上下文重算概率，比率没有意义；截图被训练侧用另一套代码重新读取，视觉 token 不一致；状态写入记录缺失，第 6 部分的写入归因无从做起。</p>
+
+<h3 id="p4-prod">4.9 横向对比：几类公开 computer-use 系统的编排边界</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">系统</th><th>观测与动作</th><th>Harness 做了什么</th><th style="width:26%">交给模型什么</th></tr></thead>
+<tbody>
+<tr><td><strong>OpenAI Operator</strong><br><small>底层模型名为 Computer-Using Agent</small></td><td>截图；鼠标键盘动作；运行在云端浏览器</td><td>登录、支付、验证码等敏感环节交还用户接管；重要操作前请求用户确认</td><td>端到端的感知、规划、定位</td></tr>
+<tr><td><strong>Anthropic Computer Use</strong></td><td>截图；以工具调用形式输出的鼠标键盘动作</td><td>执行环境由开发者自己实现，官方提供参考容器；截图分辨率等参数由开发者配置</td><td>端到端的感知、规划、定位</td></tr>
+<tr><td><strong>UI-TARS 系列</strong></td><td>截图；统一的跨平台动作空间，坐标输出</td><td>很薄：截图、坐标换算、执行；桌面端有开源的 UI-TARS-desktop 应用</td><td>端到端，含反思与纠错</td></tr>
+<tr><td><strong>Agent S2</strong><span class="tag u"></span></td><td>截图；规划模型输出自然语言动作</td><td>组合式框架：通用模型规划，专门的定位模型给坐标</td><td>规划交给通用大模型，定位交给专门模型</td></tr>
+<tr><td><strong>browser-use 等浏览器框架</strong></td><td>DOM 中提取的可交互元素列表为主，截图为辅；按元素编号操作</td><td>DOM 解析、元素编号、浏览器控制</td><td>在编号列表里做选择与规划</td></tr>
+</tbody></table></div>
+<p>这张表的规律是：<strong>越依赖结构化信息的系统，Harness 越厚，模型的感知负担越轻，但能覆盖的界面越少</strong>。后训练团队需要清楚自己的 Harness 处在这条光谱的哪个位置，因为它决定了模型的失败里有多少比例是定位问题。</p>
+
+<h3 id="p4-rl">4.10 Harness 的六个设计，分别决定了 RL 的什么</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">Harness 设计</th><th>决定了 RL 的什么</th></tr></thead>
+<tbody>
+<tr><td><strong>观测表示</strong>（截图 / a11y / SoM）</td><td>状态空间；以及“定位错误”在失败里占多大比例。</td></tr>
+<tr><td><strong>动作空间与粒度</strong></td><td>动作空间和轨迹长度；轨迹越长，信用分配越难，探索越难。</td></tr>
+<tr><td><strong>稳定等待策略</strong></td><td>环境随机性有多大。等得不够，同一个动作的结果在“成功”和“落在弹窗上”之间随机切换。</td></tr>
+<tr><td><strong>守卫与拦截</strong></td><td>哪些动作会被真正执行、哪些会以报错的形式返回；奖励里的违规项从哪里来（7.3）。</td></tr>
+<tr><td><strong>截图折叠</strong></td><td>一条轨迹被切成几段训练样本、每段的上下文是什么（7.1）。</td></tr>
+<tr><td><strong>事件日志</strong></td><td>能不能做重要性修正、写入归因和“想错还是点偏”的区分。</td></tr>
+</tbody></table></div>
+<blockquote class="take why"><p>Harness 定义了 MDP：同一个模型，换一个等待策略，RL 面对的就是另一个环境。</p><cite>把稳定等待从 300 毫秒改成 100 毫秒，截到半渲染画面的概率上升，许多正确动作的结果变成随机的，奖励方差变大，同一批题的可学区间也会移动。所以 Harness 的任何改动都应该当作环境版本升级来对待：RL 环境同步改，评测基线重新跑。</cite></blockquote>
+</section>

@@ -1,0 +1,131 @@
+
+<!-- ============================ 6 Credit Assignment ============================ -->
+<section class="part" id="p6" style="--lc:#e6261f">
+<h2><span class="dot"></span>6. Credit Assignment：想错了还是点偏了</h2>
+<p class="lede">第 5 部分回答“这条轨迹值多少分”，这一部分回答“这个分该记在哪几步头上”。CUA 的轨迹长、单步影响小，失败的原因又分成想错、点偏和环境捣乱三种，各自需要不同的处理。下面先讲难点，再讲五条路线，重点展开两条 CUA 特有的：按状态写入记录做归因，以及在一步之内把优势分到 thought 和坐标上。</p>
+<div class="def"><span class="t">Credit Assignment<small>信用分配</small></span><p>一条轨迹只拿到一个（或几个）终局分，而轨迹由几十步决策组成。信用分配要回答：每一步对最终结果贡献了多少，从而决定更新时每一步的 token 该被推高还是压低、推多少。朴素 GRPO 的回答是“所有步平分同一个优势”，在长轨迹里，这会让好动作和坏动作互相抵消。</p></div>
+
+<h3 id="p6-hard">6.1 CUA 的三个难点</h3>
+<ol>
+<li><strong>步多，而真正决定成败的步很少。</strong>一条 50 步的轨迹里，打开文件、滚动、关闭提示框占了大部分，决定成败的可能只有两三步。0.3 的轨迹里，关键的是 T5（点偏）、T6（没核对就输入）和 T7（发现并撤销）。把同一个优势平摊到 14 步上，这三步的信号被其余 11 步稀释。</li>
+<li><strong>同样是“这一步错了”，原因有三种，处理方式相反。</strong>想错了（规划错误）要压低 thought 里的决策；点偏了（定位错误）要压低坐标，而 thought 是对的，不该被一起压低；环境捣乱（T3 的点击被突然弹出的对话框吞掉）则根本不该罚。朴素做法把三种情况一视同仁。</li>
+<li><strong>后果会延迟，也可能被修复。</strong>T6 覆盖了 C1，但 T7 撤销了，最终状态完好；如果没有撤销（下面的 τ′），这个错误要到 14 步之后的验证脚本才暴露。另一方面，删除文件、发送邮件这类动作无法撤销，错误一旦发生就决定了结局。</li>
+</ol>
+
+<h3 id="p6-routes">6.2 五条路线</h3>
+<h4>路线 1：GiGPO 的锚点状态（被动聚合）</h4>
+<p>2.7 已经讲过：图形界面的状态会重复，8 条轨迹会在同一个对话框前做出不同的选择，按结构哈希把这些步聚成一组，就能在步级比较动作的好坏。它不需要额外 rollout，是 CUA 里成本最低的步级信号。局限是只覆盖“恰好撞上”的状态，长任务的中后段，各条轨迹已经分散，很少再撞到一起。</p>
+<h4>路线 2：虚拟机快照分叉（主动构造锚点）</h4>
+<p>既然独立采样不一定撞上同一个状态，就利用虚拟机快照<strong>主动</strong>从同一个中间状态分叉。从同一个快照出发的 K 个分支，起点的屏幕、文件、应用状态完全相同，终局分的平均值是这个状态价值的估计，由此得到步级优势：</p>
+<div class="fm">V(s) ≈ <span class="fr"><span>1</span><span>K</span></span> Σ<sub>j=1</sub><sup>K</sup> R<sub>j</sub>，  A(s, a<sub>j</sub>) ≈ R<sub>j</sub> − V(s)</div>
+<figure class="fig" id="fig-fork">
+<div class="fig-h">在“对话框已关闭、下一步要选中 D1”的状态打快照，分出 4 个不同的动作</div>
+<div class="sx w640"><svg viewBox="0 0 760 270" role="img" aria-label="共享前缀 T1 到 T4 之后从虚拟机快照分出 4 条分支，各自的终局分与相对优势">
+<defs><marker id="fkA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker></defs>
+<g font-size="12.5" style="color:var(--ink)">
+<rect x="10" y="108" width="190" height="54" rx="10" fill="var(--soft)" stroke="var(--line)"/><text x="105" y="131" text-anchor="middle" font-weight="800">共享前缀 T1–T4</text><text x="105" y="150" text-anchor="middle" fill="var(--ink2)" font-size="12">只跑一次，前缀 KV 可复用</text>
+<circle cx="250" cy="135" r="16" fill="#ffb400"/><text x="250" y="140" text-anchor="middle" font-weight="800" fill="#111">s</text><text x="250" y="178" text-anchor="middle" fill="var(--ink2)" font-size="12">虚拟机快照</text>
+<path d="M200 135 H232" stroke="currentColor" stroke-width="1.5" marker-end="url(#fkA)"/>
+<g stroke="currentColor" stroke-width="1.5" fill="none"><path d="M266 128 C320 60, 330 40, 380 40" marker-end="url(#fkA)"/><path d="M266 132 C320 110, 330 105, 380 105" marker-end="url(#fkA)"/><path d="M266 138 C320 160, 330 165, 380 165" marker-end="url(#fkA)"/><path d="M266 142 C320 210, 330 230, 380 230" marker-end="url(#fkA)"/></g>
+<g><rect x="382" y="22" width="250" height="36" rx="8" fill="var(--paper)" stroke="var(--line)"/><text x="394" y="45">a₁ click(618, 198)，直接点 D1</text>
+<rect x="382" y="87" width="250" height="36" rx="8" fill="var(--paper)" stroke="var(--line)"/><text x="394" y="110">a₂ click(512, 198)，点到 C1</text>
+<rect x="382" y="147" width="250" height="36" rx="8" fill="var(--paper)" stroke="var(--line)"/><text x="394" y="170">a₃ 在名称框输入 D1 后回车</text>
+<rect x="382" y="212" width="250" height="36" rx="8" fill="var(--paper)" stroke="var(--line)"/><text x="394" y="235">a₄ Ctrl+Home，再用方向键</text></g>
+<g text-anchor="end" font-weight="700"><text x="690" y="45">R=1</text><text x="690" y="110">0</text><text x="690" y="170">1</text><text x="690" y="235">1</text></g>
+<g text-anchor="end" font-weight="800"><text x="752" y="45" fill="var(--blue)">+0.25</text><text x="752" y="110" fill="var(--red)">−0.75</text><text x="752" y="170" fill="var(--blue)">+0.25</text><text x="752" y="235" fill="var(--blue)">+0.25</text></g>
+<text x="690" y="14" text-anchor="end" fill="var(--mute)" font-size="12">终局分</text><text x="752" y="14" text-anchor="end" fill="var(--mute)" font-size="12">R − V(s)</text>
+<text x="10" y="215" fill="var(--ink2)" font-size="12">V(s) = (1 + 0 + 1 + 1) / 4 = 0.75</text>
+</g></svg></div>
+<figcaption>四个分支面对的是同一个屏幕，终局分的差别只来自这一步的选择（以及之后的随机性）。“点到 C1”被明确压低；名称框和键盘导航两种做法虽然不常见，同样被推高，这正是 5.3 担心会被误杀的那类多样性。示意数据，每个分支只采了一次；实际中每个分支可以各采 2–4 次，降低之后步骤的随机性带来的方差。</figcaption>
+</figure>
+<p>在虚拟机上分叉有几条 CUA 特有的约束：</p>
+<ul>
+<li><strong>快照不是免费的。</strong>QEMU/KVM 这类虚拟机可以连同内存一起打快照，但每份快照要存下整机的内存，保存和恢复各需要几秒；K 个分支要么同时占用 K 台虚拟机，要么排队。所以不能每一步都分叉。</li>
+<li><strong>外部状态分不了叉。</strong>访问真实网站、依赖外部服务或真实时间的任务，快照只能复原虚拟机内部，复原不了服务器端。这类任务上分叉得到的不是同一个状态，分叉只适合自建的、可以整体快照的环境。</li>
+<li><strong>只在关键步分叉。</strong>三类位置最值得：模型在这一步的动作分布熵高（拿不准）；下一步是不可逆动作（删除、发送、付款）之前；5.8 的定位不一致检查报警的步。</li>
+</ul>
+<h4>路线 3：按状态写入记录做归因（结构因果）</h4>
+<p>5.7 的状态探针记下了每一步之后哪些单元格、文件、设置发生了变化；5.2 的验证脚本本来就是一组原子断言。那就不要把断言的结果糊成一个总分再往回摊，而是让每条断言的优势，只回传给写入了它所检查的对象的那几步。6.3 展开。</p>
+<h4>路线 4：事后找第一个错误（语义判断）</h4>
+<p>轨迹跑完后，把双轨日志（每一步的截图、thought、动作、探针记录、终局的断言结果）一次性交给一个强 VLM，让它找出<strong>第一个导致失败的步</strong>，并判断错误类型（想错 / 点偏 / 环境）。第一个错误之前的步不受这次失败的牵连；第一个错误承担主要的负优势；之后的步按“有没有发现并补救”区别对待。它的成本是每条失败轨迹多一次大模型推理，准确率取决于裁判，适合在写入归因找不到负责者时（遗漏型错误）补位。</p>
+<h4>路线 5：Turn-level Critic（时间差分）</h4>
+<p>2.8 讲过：CUA 的状态结构化、进度看得出来，是少数 Critic 能训准的 Agent 场景。训好的 Critic 在每一步给出 V(s<sub>k</sub>)，靠 TD 误差把信用传回去，不需要同题多采，也不需要分叉。代价是 Critic 本身的显存与预训练，以及冷启动时估不准。</p>
+
+<h3 id="p6-write">6.3 写入归因：一条断言的优势只回传给写过它的步</h3>
+<div class="def"><span class="t">写入归因<span class="tag c"></span><small>write attribution</small></span><p>用状态探针的记录，确定验证脚本检查的每个对象（单元格、文件、设置项）最后是被哪一步写入的（写入者，depth = 1），以及这一步写在哪里是由哪一步决定的（选中单元格、打开对话框，depth = 2）。每条断言的组内相对优势只沿这两层依赖回传。名字是本文起的，思路和程序分析里的反向切片（backward slicing）相同：从结果出发，只找真正影响了它的那几步。</p></div>
+<div class="fm">A<sub>t</sub><sup>write</sup> = Σ<sub>m ∈ M(t)</sub> <span class="fr"><span>w<sub>m</sub></span><span>depth(t → m)</span></span> · Â<sup>(m)</sup><span class="c">M(t)：第 t 步写入或定位过的对象所对应的断言集合；Â<sup>(m)</sup>：第 m 条断言在组内的相对优势；w<sub>m</sub>：断言权重。不写入任何被检查对象的步（打开文件、关闭对话框、结束）属于控制步，统一使用全局优势 Â<sup>global</sup>。</span></div>
+<p>用 0.3 那条轨迹的失败版本 τ′ 来演示：T1–T6 与原轨迹相同，但 T6 覆盖 C1 之后<strong>没有撤销</strong>，模型以为表头已经写好，接着做公式和保存：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:9%">步</th><th>动作</th><th style="width:40%">结果</th></tr></thead>
+<tbody>
+<tr><td>T1–T6</td><td>与 0.3 相同</td><td>T6 把“总价”写进了 C1，覆盖了原来的“数量”</td></tr>
+<tr><td>T7′</td><td><code>click(618, 235)</code></td><td>选中 D2</td></tr>
+<tr><td>T8′</td><td><code>type("=B2*C2\n")</code></td><td>D2 写入公式</td></tr>
+<tr><td>T9′</td><td><code>click(618, 235)</code></td><td>重新选中 D2</td></tr>
+<tr><td>T10′</td><td><code>double_click(677, 235)</code></td><td>双击填充柄，公式填到 D3:D20</td></tr>
+<tr><td>T11′</td><td><code>hotkey("ctrl", "s")</code></td><td>弹出“保持当前格式”对话框</td></tr>
+<tr><td>T12′</td><td><code>click(842, 603)</code></td><td>按 xlsx 保存</td></tr>
+<tr><td>T13′</td><td><code>finished()</code></td><td>验证脚本：R1 ✗，R2 ✗，R3 ✓，R4 ✓，严格判定 R = 0</td></tr>
+</tbody></table></div>
+<figure class="fig" id="fig-write">
+<div class="fig-h">τ′ 的写入依赖图：选择一条断言，看它的优势回传给哪几步</div>
+<div class="ctrl" role="group" aria-label="选择断言"><span class="lab">断言：</span><button class="sg" type="button" data-wa="R1" aria-pressed="false">R1 D1 是“总价”</button><button class="sg" type="button" data-wa="R2" aria-pressed="true">R2 A–C 列完好</button><button class="sg" type="button" data-wa="R3" aria-pressed="false">R3 D2:D20 正确</button><button class="sg" type="button" data-wa="R4" aria-pressed="false">R4 xlsx 格式</button></div>
+<div class="sx w720"><svg id="waSvg" viewBox="0 0 860 336" role="img" aria-label="步、被写入的对象与断言之间的依赖图"></svg></div>
+<div class="key"><span><i style="background:#0a5cff"></i>写入者（depth 1）</span><span><i style="background:var(--blue-s);outline:1.5px dashed #0a5cff;outline-offset:-2px"></i>决定写入位置（depth 2）</span><span><i style="background:var(--red-s);outline:1.5px solid #e6261f;outline-offset:-2px"></i>找不到写入者</span><span><i style="background:var(--soft);outline:1px solid var(--line);outline-offset:-1px"></i>与该断言无关</span></div>
+<div class="out" id="waOut" aria-live="polite"></div>
+<p class="fig-s" style="margin-top:14px">组内各断言的相对优势（示意）：R1（w = 1.0）−1.2，R2（w = 1.0）−1.5，R3（w = 1.0）+0.4，R4（w = 0.5）+0.3。按上面的公式，每步拿到的优势如下（当前选中的断言列高亮）：</p>
+<div class="tw"><table id="waTab"></table></div>
+<figcaption><b>读法</b>：朴素做法把加权总优势 −0.61 平摊给每一步，写公式、填充、保存这些完全正确的步都被压低。写入归因之后，负优势集中在 T6（−1.5）和 T5（−0.75）上，T7′–T12′ 拿到正优势。T2 是非法动作，由 L1/L3 单独扣分；T3 的点击被环境吞掉，按 6.5 不参与这次失败的分摊。</figcaption>
+</figure>
+<p>这张图也暴露了写入归因的盲区：<strong>遗漏型错误没有写入者</strong>。R1 失败是因为 D1 从来没有被写过，写入图里找不到对它负责的步，它的优势只能进入全局项。补位的信号来自两处：一是 5.8 的定位不一致检查，T5 的 thought 说“点击 D1”，坐标却落在 C1，这把 R1 连到了 T5 的坐标 token 上；二是路线 4 的事后判断。</p>
+<blockquote class="take"><p>写入归因好不好做，几乎全看 Harness 有没有记下“哪一步改了什么”。</p><cite>验证脚本已经把任务拆成了断言，状态探针已经记下了每一步的变化，归因只是把这两份记录连起来，不需要额外的 rollout 或模型推理。反过来，如果 Harness 只存截图，同样的信息就只能靠 VLM 事后去猜。</cite></blockquote>
+
+<h3 id="p6-token">6.4 一步之内再拆一层：thought 与坐标分开记账</h3>
+<p>同样是 T5 这一步出错，原因可能完全不同。判断的方法是比较 thought 里说要点的目标，和坐标实际落在的元素（用 a11y 树或探针查）：</p>
+<ul>
+<li><strong>不一致：点偏了。</strong>thought 说“点击 D1”，坐标落在 C1。规划是对的，执行错了。负优势只给坐标 token；thought 的优势置 0，免得把正确的推理一起压低。</li>
+<li><strong>一致，但目标本身错了：想错了。</strong>thought 说“表头应该写在最后一列 C1”，坐标准确地落在 C1。执行是对的，规划错了。负优势给 thought token；坐标置 0，免得模型学到“不要准确地点 C1”这种对定位有害的东西。</li>
+</ul>
+<figure class="fig" id="fig-token">
+<div class="fig-h">T5 这一步的输出 token：两种错误，负优势落在不同的位置</div>
+<div class="ctrl" role="group" aria-label="错误类型"><span class="lab">错误类型：</span><button class="sg" type="button" data-tk="ground" aria-pressed="true">点偏了（定位错误）</button><button class="sg" type="button" data-tk="plan" aria-pressed="false">想错了（规划错误）</button></div>
+<div class="strip" id="tkStrip"></div>
+<div class="key"><span><i style="background:#e6261f"></i>承担负优势</span><span><i style="background:var(--grey-s)"></i>优势置 0</span></div>
+<div class="out" id="tkOut" aria-live="polite"></div>
+</figure>
+<p>定位错误还有一个额外的用处：<strong>它可以直接变成一条单步定位样本</strong>。这一步的截图、thought 里的目标描述“D1 单元格”，加上 a11y 树里 D1 的真实边框，正好构成 2.4 的单步定位 RL 所需的一条数据。多步 RL 里暴露出来的定位弱点，就这样回流到更便宜的单步训练里。</p>
+<p>这一层拆分在架构上还有一个替代方案：4.7 的 Planner + Grounder。两个模型之间的接口天然把“想”和“点”分开了，归因可以直接落到对应的模型上（7.2）。</p>
+
+<h3 id="p6-env">6.5 环境捣乱：不该罚的失败</h3>
+<p>0.3 的 T3 是典型例子：点击名称框的动作完全正确，只是恰在此时弹出了“每日提示”，点击落在对话框上。罚这一步，模型会学到“不要点名称框”。处理分两种情况：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">情况</th><th>怎么识别</th><th style="width:36%">怎么处理</th></tr></thead>
+<tbody>
+<tr><td><strong>环境捣乱，但模型补救了</strong></td><td>出现了不是由动作引起的新窗口（窗口创建事件早于动作执行，或与动作无关）；之后模型关闭了它</td><td>受影响的那一步优势置 0；补救的那一步（T4 关闭对话框）正常参与信用分配，这是值得学的行为。</td></tr>
+<tr><td><strong>环境捣乱，且直接导致失败</strong></td><td>页面加载超时、应用崩溃、网络错误（浏览器日志里的 5xx）、截图时界面还没稳定（事后比对发现画面在继续变化）</td><td>按 5.4 的 L0 标记整条轨迹无效，移出本组；同一道题故障频发时暂停采样，排查环境。</td></tr>
+<tr><td><strong>环境本身的随机性</strong></td><td>弹窗、加载时间、推荐内容在不同轨迹间不同</td><td>同组内用相同的随机种子（2.3 的共同随机数），让组内比较的是策略而不是运气；组与组之间再做域随机化（7.5）。</td></tr>
+</tbody></table></div>
+
+<h3 id="p6-cmp">6.6 五条路线对比</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:17%">路线</th><th>解决什么</th><th>区分想错 / 点偏</th><th>处理遗漏型错误</th><th>额外开销</th><th style="width:20%">适合的阶段</th></tr></thead>
+<tbody>
+<tr><td><strong>1. GiGPO 锚点</strong></td><td>利用自然重复的状态做步级比较</td><td>否</td><td>能（比较的是动作）</td><td>很低</td><td>所有阶段，尤其是短任务</td></tr>
+<tr><td><strong>2. 快照分叉</strong></td><td>在关键步构造完全相同的状态做对照</td><td>否</td><td>能</td><td>中：快照与额外虚拟机</td><td>自建环境中的关键步</td></tr>
+<tr><td><strong>3. 写入归因</strong></td><td>按真实的状态变化定向回传</td><td>否</td><td>不能（没有写入者）</td><td>很低：复用探针与断言</td><td>所有阶段的底座</td></tr>
+<tr><td><strong>4. 事后找第一个错误</strong></td><td>语义层面的定责</td><td>能</td><td>能</td><td>中：每条失败轨迹一次裁判推理</td><td>补写入归因的盲区</td></tr>
+<tr><td><strong>5. Turn-level Critic</strong></td><td>长轨迹、小 batch 下的端到端信用传播</td><td>否</td><td>能</td><td>高：Critic 显存与预训练</td><td>长任务、PPO 路线（第 8 部分）</td></tr>
+</tbody></table></div>
+<p>6.4 的 token 拆分和 6.5 的环境识别不是独立的路线，而是叠加在任何一条路线之上的两个修正：先决定这一步拿到多少优势，再决定这份优势落在哪些 token 上，或者干脆置 0。</p>
+
+<h3 id="p6-stack">6.7 组合起来：三层信用分配</h3>
+<figure class="fig" id="fig-castack">
+<div class="fig-h">三层各切一个维度，越往下越贵、越不确定</div>
+<div style="display:grid;gap:6px;margin-top:8px">
+<div style="background:#0a5cff;color:#fff;border-radius:8px;padding:12px 16px"><b>第一层 · 状态因果：写入归因 × 原子断言</b><br><span style="font-size:14px">零额外推理。每条断言的优势只回传给写过、定位过相关对象的步；控制步用全局优势；环境捣乱的步置 0。</span></div>
+<div style="background:var(--blue-s);border-radius:8px;padding:12px 16px"><b>第二层 · 决策对照：GiGPO 锚点 + 关键步快照分叉</b><br><span style="font-size:14px;color:var(--ink2)">自然重复的状态直接分组比较；在拿不准的步、不可逆动作之前、定位不一致报警处主动分叉，得到同一状态下的 R − V(s)。</span></div>
+<div style="background:var(--grey-s);border-radius:8px;padding:12px 16px"><b>第三层 · 语义与 token：事后找第一个错误 + thought / 坐标拆分</b><br><span style="font-size:14px;color:var(--ink2)">处理遗漏型错误；判断想错还是点偏，把负优势放到对应的 token 上。任务变长、分叉扛不住时，用积累的轨迹预训练 Turn-level Critic，过渡到第 8 部分的 PPO 路线。</span></div>
+</div>
+</figure>
+<blockquote class="take why"><p>信用分配不是挑一个算法，而是逐层问：这一维的因果，能不能用确定的信息切开？</p><cite>“哪一步改了哪个单元格”，Harness 的记录已经知道，用规则切；“换一个动作会怎样”，规则不知道，但虚拟机可以分叉，用对照实验切；剩下切不开的（漏做了什么、为什么点错），才交给 VLM 判断或学出来的价值函数。越往下越贵、越不确定，所以顺序不能反。</cite></blockquote>
+</section>

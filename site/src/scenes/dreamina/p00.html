@@ -1,0 +1,68 @@
+</head>
+<body>
+<header class="hero" id="top">
+<div class="hero-in">
+<h1>即梦 Agent 后训练拆解：从 SFT 一路走到 Reward 与 Credit Assignment</h1>
+<p class="thesis">一句话版本：<strong>SFT 让模型“能被训练”，RL 算法与 Infra 让训练“跑得起来、不训崩”，Harness 决定模型“看到什么、能做什么”</strong>。而在即梦这种没有标准答案、一条任务可能长达 50 轮的创作场景里，真正卡住训练的是最后两件事：<strong>分数怎么打（Reward System）</strong>，以及<strong>分数算在谁头上（Credit Assignment）</strong>。后半篇所有的选型，都是从这两件事倒推出来的。</p>
+<p class="caveat">说明：即梦内部实现没有公开。涉及即梦的部分，是按公开产品形态（无限画布 + Agent 对话，底层调用 Seedream 生图、Seedance 生视频）做的设计推演，数字除注明出处外均为示意。正文中标 <span class="tag c"></span> 的词是为讨论方便起的名字，不是业界通用术语；标 <span class="tag u"></span> 的说法来自复习笔记里的引用，我没能核实原始出处，面试时谨慎使用。</p>
+<figure class="metro" aria-label="全文线路图">
+<div class="mbox" id="metro"></div>
+<div class="legend"><span><i style="background:#0a5cff"></i>通用后训练</span><span><i style="background:#e6261f"></i>即梦场景特有</span><span><i style="background:#ffb400"></i>选型与协同</span><span><i style="background:#00a05a"></i>落地与迭代</span></div>
+</figure>
+</div>
+</header>
+<nav class="pnav" id="pnav" aria-label="分节"></nav>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="目录"></nav>
+<article id="doc">
+
+<!-- ============================ 0 ============================ -->
+<section class="part" id="p0" style="--lc:var(--ink)">
+<h2><span class="dot"></span>0. 先把环境和几个词讲清楚</h2>
+<p class="lede">后训练方案是从环境倒推出来的。所以先说明即梦 Agent 面对的是一个什么样的环境，再约定后文反复用到的几个词，最后给出一条贯穿全文的 7 轮轨迹：SFT 的 loss mask 在它身上画，Reward 给它打分，Credit Assignment 在它身上分配功过。</p>
+
+<h3 id="p0-env">0.1 即梦 Agent 所处的环境有五个特点</h3>
+<p>即梦（海外版 Dreamina）的核心形态是<strong>无限画布（Infinite Canvas）+ Agent 对话</strong>：用户把参考图、草稿、成片平铺在一块可以无限延展的二维画布上，在右侧对话框里下指令；Agent 调用底层的 Seedream（图像生成与编辑）、Seedance（视频生成，支持首尾帧和多参考素材）以及画布内的抠图、扩图、局部重绘、超分、时间轴合成等工具完成任务。下表把这五个环境特点和它们对训练的直接影响对齐，后文每一部分都会回到其中某一条。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">环境特点</th><th>具体表现</th><th style="width:34%">对后训练意味着什么</th></tr></thead>
+<tbody>
+<tr><td><strong>结果没有标准答案</strong></td><td>“高级感”“王家卫雨夜”这类需求只能按细则评审；同一需求的好作品可以完全不同。</td><td>无法像数学题那样用规则判对错，需要 Rubric + 多模态裁判（第 5 部分）。</td></tr>
+<tr><td><strong>轨迹长</strong></td><td>单图精修 2–5 轮；多镜头短片要锁角色、出分镜、审片修图、图生视频、配乐、剪辑，可达 40–50 轮。</td><td>一个终局分数很难分摊到几十轮上（第 6 部分）；轨迹耗时长尾严重（第 3 部分）。</td></tr>
+<tr><td><strong>工具输出是随机的</strong></td><td>同一条 Prompt 调 Seedream，这次出图完美，下次可能多一根手指、文字乱码。</td><td>必须区分“动作本身错了”和“下游模型抽卡失败”，否则会误罚好动作（第 1、6 部分）。</td></tr>
+<tr><td><strong>状态是画布，不是对话</strong></td><td>多张参考图同时在场（哪张是人物、哪张是服装、哪张是构图）；用户随时手动删图、改图。</td><td>Harness 要把二维画布投影成模型能读的一维序列；资产之间的生成关系天然构成一张有向图（第 4、6 部分）。</td></tr>
+<tr><td><strong>每次调用都有成本</strong></td><td>生视频比生图贵一个量级、慢一个量级，按积分计费；国内即梦和海外 Dreamina 的语言与审美语境也不同。</td><td>Reward 里必须有成本项；训练环境需要快速仿真版本（第 2、9 部分）；数据配比要兼顾中英文。</td></tr>
+</tbody></table></div>
+<p>需要特别强调第一条以外的业务面：即梦的高频需求不只是“拍短片”，还包括<strong>系列化批量出图</strong>（IP 延展、表情包套图、商品详情页多场景图、同一海报换 8 种色调）、<strong>创意迁移</strong>（“用图 1 的字效和排版重做图 2 的商品海报”）、以及<strong>图到视频的衔接</strong>（先出风格统一的分镜组图，再用多帧或首尾帧串成视频）。所以无论 SFT 还是 RL 的数据，都应按四个业务桶配比：<strong>单图精修、批量组图一致性、设计排版（文字渲染）、多帧/多参考视频</strong>。</p>
+
+<h3 id="p0-words">0.2 后文反复用到的八个词</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">术语</th><th>含义</th><th style="width:30%">在下面的例子里</th></tr></thead>
+<tbody>
+<tr><td><strong>Agent</strong></td><td>以“想一步、做一步、看结果、再想下一步”的方式工作的模型。它不一次性给出答案，而是反复调用工具、观察返回。</td><td>接入即梦画布的视觉语言模型（VLM）</td></tr>
+<tr><td><strong>Turn</strong>（轮）</td><td>Agent 的一次“思考 + 动作”，加上环境对这次动作的返回。</td><td>T1–T7，每行一轮</td></tr>
+<tr><td><strong>Trajectory / Rollout</strong></td><td>从用户提需求到交付，所有轮次连起来叫一条轨迹（trajectory）。在 RL 里“让模型在环境里跑一遍”这个动作叫 rollout。</td><td>T1 到 T7 整条</td></tr>
+<tr><td><strong>Policy</strong>（策略）</td><td>就是模型本身：给定当前看到的上下文，它输出下一个 token 的概率分布。训练就是调整这些概率。记作 π<sub>θ</sub>，θ 是参数。</td><td>正在被训练的 VLM</td></tr>
+<tr><td><strong>Reward</strong>（奖励）</td><td>对一条轨迹（或一步）打的分，是 RL 唯一的学习信号。</td><td>成片最终得 0.62 分</td></tr>
+<tr><td><strong>Advantage</strong>（优势）</td><td>“这次比预期好多少”。为正就提高这次所选 token 的概率，为负就降低。后文几乎所有算法的差别，都在于“预期”怎么算、advantage 分给哪些 token。</td><td>0.62 比同一组其他轨迹的平均分高还是低</td></tr>
+<tr><td><strong>Harness</strong></td><td>包在模型外面的运行时：拼上下文、执行工具、拦截非法调用、记录日志。模型“看到什么、能做什么”由它决定（第 4 部分详述）。</td><td>负责把画布投影给模型、执行 <code>generate_keyframe</code> 的那层代码</td></tr>
+<tr><td><strong>asset_id</strong></td><td>画布上每个资产（图、视频、音频）的唯一句柄。工具的输入输出都用它引用资产，而不是传像素或裸 URL。</td><td><code>char_001</code>、<code>kf_001</code>、<code>vid_001</code></td></tr>
+</tbody></table></div>
+
+<h3 id="p0-traj">0.3 贯穿全文的例子：一条 7 轮的赛博短片轨迹</h3>
+<figure class="fig" id="fig-traj">
+<div class="fig-h">用户：“帮我做一个 10 秒的国风赛博朋克短片：穿机甲汉服的少女在雨夜霓虹街巷回眸，画面高级、主角脸别崩，配点悬疑氛围音乐。”</div>
+<p class="fig-s">可用工具：generate_character_ref、generate_bgm、generate_keyframe、inpaint_image、image_to_video、render_timeline。每轮先在 &lt;thought&gt; 里规划或审片，再发工具调用。</p>
+<ol class="log">
+<li><span class="tn">T1</span><span class="act">为保证人脸一致，先锁角色；配乐与画面无依赖，<strong>并行</strong>调用：<code>generate_character_ref(…, ratio="1:1")</code> + <code>generate_bgm(style="cyberpunk_guzheng_suspense", sec=10)</code></span><span class="res">得到 <code>char_001</code>（角色定妆照）和 <code>bgm_001</code>（配乐）。</span></li>
+<li><span class="tn">T2</span><span class="act">想用宽银幕出关键帧：<code>generate_keyframe(character_ref_id="char_001", aspect_ratio="21:9")</code></span><span class="res">报错 <code>INVALID_PARAM</code>：只支持 16:9 / 9:16 / 1:1。<span class="tag r">Agent 自己的错</span></span></li>
+<li><span class="tn">T3</span><span class="act">读懂报错，改成 16:9 并在 Prompt 里补宽画幅构图描述后重试。</span><span class="res">得到 <code>kf_001</code>：构图很好，但右手有 6 根手指，背景招牌文字乱码。<span class="tag g">参数合法，下游生图随机出错</span></span></li>
+<li><span class="tn">T4</span><span class="act">审片定位两处瑕疵，不推倒重画，只做局部修复：<code>inpaint_image(kf_001, regions=[右手, 右上招牌], preserve_identity=true)</code></span><span class="res">得到 <code>kf_001_fixed</code>：五指自然，招牌“醉梦阁”清晰。</span></li>
+<li><span class="tn">T5</span><span class="act">图生视频：<code>image_to_video(start_frame_id="kf_001_fixed", camera_motion="slow_push_in", sec=10)</code></span><span class="res">得到 <code>vid_001</code>，Harness 自动抽 4 帧（0/3/6/9 秒）给模型审片：回眸流畅，人脸跨帧稳定。</span></li>
+<li><span class="tn">T6</span><span class="act">合成：<code>render_timeline(video="vid_001", audio="bgm_001", fade_in=0.5, fade_out=1.0)</code></span><span class="res">得到成片 <code>final.mp4</code>。</span></li>
+<li><span class="tn">T7</span><span class="act">向用户交付并说明关键处理，然后输出结束符。</span><span class="res">轨迹结束，等待打分。</span></li>
+</ol>
+<figcaption><b>记住这条轨迹里的三类“轮”</b>：T2 是 Agent 自己犯的错；T3 动作完全正确，但下游模型随机画坏了；T4 是“看出问题并低成本修好”的高价值动作。第 1 部分会问“这些轮该不该学”，第 6 部分会问“如果成片人脸崩了，该扣谁的分——肯定不该扣 T1 里那条配乐”。</figcaption>
+</figure>
+
+<blockquote class="take"><p>即梦 Agent 后训练的瓶颈不是“模型会不会调工具”，而是在没有标准答案、几十轮长、工具还会随机出错的轨迹里，判断“哪一步做对了”。</p><cite>调工具是 SFT 一周就能教会的格式问题；“哪一步做对了”同时卡住了 Reward（对错怎么判）、Credit Assignment（功过怎么分）和 Infra（长轨迹怎么跑）。后文所有设计，都是这同一个问题的不同侧面。</cite></blockquote>
+</section>

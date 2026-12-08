@@ -1,0 +1,135 @@
+
+<!-- ============================ 1 ============================ -->
+<section class="part" id="p1" style="--lc:#0a5cff">
+<h2><span class="dot"></span>1. Agentic SFT：先学会看准、点准</h2>
+<p class="lede">结论先行：CUA 的 SFT 要做两件性质很不一样的事。一是感知与定位，让模型读懂各种界面、把文字描述映射到像素坐标，这在本质上是大规模的视觉预训练；二是动作格式与操作常识，包括动作空间的写法、常见软件的操作路径、出错之后的恢复套路。它不负责把任务成功率刷到最高，训过头同样会让下一阶段的 RL 训不动。</p>
+
+<h3 id="p1-role">1.1 SFT 和 RL 的边界怎么划</h3>
+<p>判断一项能力该放在 SFT 还是 RL，看两个问题：这项能力的监督信号能不能逐条直接给出？它需不需要在多条路径之间做比较？</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:26%">能力</th><th style="width:16%">主要靠</th><th>原因</th></tr></thead>
+<tbody>
+<tr><td><strong>界面感知</strong>（读字、识别控件、判断状态）</td><td>SFT</td><td>需要海量多样的界面，标签可以直接给出；RL 的 0/1 终局奖励对它来说太稀疏。</td></tr>
+<tr><td><strong>Grounding</strong>（描述 → 坐标）</td><td>SFT 打底，单步 RL 精修</td><td>坐标对错能用规则判定，适合用 RL 打磨边界情况（小图标、密集列表，见 2.2）；但从零开始靠 RL 学定位太慢。</td></tr>
+<tr><td><strong>动作格式与动作空间</strong></td><td>SFT</td><td>格式是教一次就会的知识；RL 只负责把违规输出的概率继续压低。</td></tr>
+<tr><td><strong>软件操作常识</strong>（菜单路径、快捷键）</td><td>SFT 为主</td><td>来自教程和人类演示；RL 只能在已知路径之间挑，很难凭空探索出“格式 → 条件格式 → 管理规则”这种深层菜单。</td></tr>
+<tr><td><strong>长程规划与子目标分解</strong></td><td>RL</td><td>示范轨迹只给出一条路；只有 RL 能在同一个任务的多条路径之间比较，学到“哪条更稳、更短”。</td></tr>
+<tr><td><strong>环境随机性下的鲁棒性</strong>（弹窗、加载、布局变化）</td><td>RL</td><td>只有在线交互才会撞上足够多样的意外；SFT 的注入数据只能覆盖工程师想得到的几种。</td></tr>
+<tr><td><strong>何时结束、何时求助用户</strong></td><td>RL</td><td>依赖模型对自身成功率的校准，SFT 的示范轨迹几乎都以“成功并结束”收尾，教不会“该停手了”。</td></tr>
+</tbody></table></div>
+<blockquote class="take why"><p>CUA 的 SFT 有一半其实是视觉预训练：教模型“这块像素是什么、在哪里”，而不是“这个任务怎么做”。</p><cite>UI-TARS 专门构造了大量界面感知数据，Aguvis 采用“先 grounding、后规划与推理”的两阶段训练，OS-Atlas 发布了覆盖多个平台、上千万个界面元素的定位语料，背后是同一个判断：定位能力决定了上层能力的上限，而它只能靠数据量堆出来。</cite></blockquote>
+
+<h3 id="p1-tiers">1.2 三层数据：感知、定位、轨迹</h3>
+<p>按“监督信号的粒度”把 CUA 的 SFT 数据分成三层，越往下越便宜、量越大，越往上越贵、越接近任务本身。</p>
+<div class="def"><span class="t">Perception Data<small>界面感知数据</small></span><p>不涉及动作，只训练模型读懂界面。常见形式有：元素描述（“这是一个处于禁用状态的‘提交’按钮”）、界面的整体描述、界面问答、OCR，以及<strong>状态转移描述</strong>：给前后两张截图，让模型说出“这一步之后界面发生了什么变化”。最后这一种直接服务于“动作后验证”，0.3 里 T7 的能力就建立在它上面。</p></div>
+<div class="def"><span class="t">Grounding Data<small>定位数据</small></span><p>（截图，元素描述）→ 坐标或区域。网页的 DOM 和桌面、手机的 a11y 树天然带有元素的文字和边界框，可以自动生成千万级样本；专业软件（CAD、视频剪辑、科学计算）的界面元素小而密，a11y 信息往往缺失，需要人工标注。SeeClick 和 OS-Atlas 主要走自动标注这一路。</p></div>
+<figure class="fig" id="fig-tiers">
+<div class="fig-h">三层数据各长什么样</div>
+<p class="fig-s">每层一个样例。量级是常见数量级的粗略示意。</p>
+<div class="grid3">
+<div class="card"><h5>① 感知 · 千万级样本</h5><p><span class="tag g">输入</span> 两张截图：保存前、按下 Ctrl+S 之后</p><p><span class="tag g">输出</span> “出现了一个对话框，询问是保持 xlsx 格式还是改用 ODF 格式，焦点在‘使用 Excel 2007-365!’按钮上。”</p><p class="capt">学的是：看懂界面和变化。</p></div>
+<div class="card"><h5>② 定位 · 百万到千万级元素</h5><p><span class="tag g">输入</span> 截图 + “名称框右边的公式输入栏”</p><p><span class="tag g">输出</span> <code>(402, 162)</code> 或区域 <code>[160, 150, 1900, 174]</code></p><p class="capt">学的是：从描述到像素。标签可由 a11y 树或 DOM 自动生成。</p></div>
+<div class="card"><h5>③ 轨迹 · 万到十万级</h5><p><span class="tag g">输入</span> 任务 + 历史截图与动作 + 当前截图</p><p><span class="tag g">输出</span> <code>&lt;thought&gt;名称框显示 C1，不是 D1……&lt;/thought&gt;</code> <code>hotkey("ctrl","z")</code></p><p class="capt">学的是：在任务上下文里决定下一步。</p></div>
+</div>
+<figcaption><b>三层的配比随训练阶段移动</b>：早期以 ① ② 为主，把感知和定位打牢；后期以 ③ 为主，并保留一定比例的 ① ② 防止遗忘。只训 ③ 的模型常见的症状是“计划写得头头是道，坐标总差一点”。</figcaption>
+</figure>
+
+<h3 id="p1-mask">1.3 Loss mask 与坐标：哪些 token 该学，坐标怎么写</h3>
+<div class="def"><span class="t">Loss Mask<small>损失掩码</small></span><p>多轮轨迹被拼成一条长序列送进模型，但只有一部分 token 参与计算 loss（掩码为 1），其余只作为上下文（掩码为 0）。规则是：系统提示、用户指令、截图的视觉 token、Harness 返回的报错，一律为 0；模型自己生成的 thought 和动作为 1；模型生成的、但本身是错误的步，在 SFT 里要单独处理。</p></div>
+<p>错误步的处理是 CUA SFT 里最容易出分歧的地方。以 0.3 的轨迹为例：T2（输出了动作空间外的动作）、T5（点偏）、T6（没核对就输入）都是错误步，SFT 里掩码设为 0，但<strong>它们必须留在上下文里</strong>：T7 的“发现并撤销”只有在看见 T5、T6 造成的后果时才有意义。T3 的动作本身正确，只是被弹窗吞掉了，掩码为 1；如果把它也当错误步删掉，模型会学到“点名称框是错的”。</p>
+<figure class="fig" id="fig-mask">
+<div class="fig-h">同一条轨迹，SFT 与 RL 的 loss mask：差别全在三个错误步上</div>
+<p class="fig-s">色带宽度按 token 数比例绘制（每张截图按缩放后约 1,200 个视觉 token 计，保留全部历史截图）。悬停可看每段内容。</p>
+<div class="ctrl"><span class="lab">训练方式</span><button class="sg" type="button" data-gm2="sft" aria-pressed="true">SFT</button><button class="sg" type="button" data-gm2="rl" aria-pressed="false">RL：轨迹级优势</button><button class="sg" type="button" data-gm2="rlc" aria-pressed="false">RL：加步级信用分配</button></div>
+<div class="strip" id="maskStrip"></div>
+<div class="key"><span><i style="background:#0a5cff"></i><em>参与 loss，优势为正</em></span><span><i style="background:#e6261f"></i><em>参与 loss，优势为负</em></span><span><i style="background:var(--grey-s)"></i><em>只作上下文（掩码 0）</em></span></div>
+<div class="out" id="maskOut" aria-live="polite"></div>
+</figure>
+<p>第三种模式要到第 6 部分才能实现，这里先记住结论：<strong>在 RL 里，错误步的掩码是 1，但它拿到什么符号的优势，取决于信用分配做得多细</strong>。轨迹级的 GRPO 会给一条成功轨迹里的所有步相同的正优势，包括 T5 那次点偏。</p>
+
+<h4>坐标怎么写：两种约定，一个常见 bug</h4>
+<div class="def"><span class="t">坐标表示<small>coordinate convention</small></span><p>模型输出的坐标有两种常见约定：<strong>归一化坐标</strong>，把屏幕宽高各映射到 [0, 1000) 的整数，与分辨率无关；<strong>绝对坐标</strong>，以模型实际看到的那张（经过缩放的）图像的像素为单位。Qwen2-VL 用前者，Qwen2.5-VL 的技术报告说明改用了后者，理由是绝对坐标让模型直接感知真实尺寸。两种都能用，关键是训练标签、推理换算、Harness 执行三处必须一致。</p></div>
+<p>VLM 的图像预处理会把截图缩放到 patch 尺寸（如 28 像素）的整数倍，并限制总像素数。按常用的上限，一张 1920×1080 截图会被缩放成 1316×728。两个方向的缩放比例不同：宽是 1316/1920 ≈ 0.685，高是 728/1080 ≈ 0.674，因为两边各自取整。</p>
+<figure class="fig" id="fig-coord">
+<div class="fig-h">从模型坐标到屏幕坐标：x、y 必须分别换算</div>
+<p class="fig-s">模型在缩放后的 1316×728 图像上输出坐标，Harness 再换算回 1920×1080 的屏幕坐标执行。</p>
+<div class="sx w640"><svg viewBox="0 0 860 250" role="img" aria-label="截图缩放与坐标换算示意">
+<defs><marker id="cdA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<rect x="20" y="40" width="240" height="135" rx="6" fill="var(--soft)" stroke="var(--line)"/>
+<text x="20" y="28" font-size="13" font-weight="800" fill="var(--ink)">① 原始截图 1920×1080</text>
+<rect x="330" y="58" width="164" height="91" rx="6" fill="var(--blue-s)" stroke="#0a5cff"/>
+<text x="330" y="28" font-size="13" font-weight="800" fill="var(--ink)">② 模型看到的 1316×728</text>
+<text x="330" y="46" font-size="11.5" fill="var(--ink2)">宽、高各自取整到 28 的倍数</text>
+<circle cx="485" cy="77" r="5" fill="#e6261f"/><text x="476" y="168" font-size="12" class="mono" fill="var(--red)" text-anchor="end">模型输出 (1300, 132)</text>
+<path d="M262 108 H326" stroke="var(--ink2)" stroke-width="2" marker-end="url(#cdA)"/><text x="294" y="100" font-size="11.5" fill="var(--ink2)" text-anchor="middle">缩放</text>
+<path d="M498 108 H560" stroke="var(--ink2)" stroke-width="2" marker-end="url(#cdA)"/><text x="529" y="100" font-size="11.5" fill="var(--ink2)" text-anchor="middle">换算</text>
+<text x="570" y="28" font-size="13" font-weight="800" fill="var(--ink)">③ Harness 换算回屏幕</text>
+<rect x="570" y="44" width="276" height="58" rx="8" fill="var(--green-s)"/>
+<text x="582" y="66" font-size="12.5" font-weight="700" fill="var(--green)">正确：x、y 分别乘各自的比例</text>
+<text x="582" y="88" font-size="12" class="mono" fill="var(--ink)">x = 1300 × 1920/1316 ≈ 1897</text>
+<rect x="570" y="112" width="276" height="62" rx="8" fill="var(--red-s)"/>
+<text x="582" y="134" font-size="12.5" font-weight="700" fill="var(--red)">错误：两个方向共用 1080/728</text>
+<text x="582" y="156" font-size="12" class="mono" fill="var(--ink)">x = 1300 × 1080/728 ≈ 1929（越界）</text>
+<text x="20" y="208" font-size="12.5" fill="var(--ink2)">偏差随 x 线性增大：屏幕左侧几乎看不出来，右侧约 30 像素，超过一个表格单元格的宽度。</text>
+<text x="20" y="230" font-size="12.5" fill="var(--ink2)">这类 bug 的症状是“右半屏的点击成功率明显低于左半屏”，很容易被误诊为模型的定位能力问题。</text>
+</svg></div>
+</figure>
+<p>相关的另一个约定是<strong>动作的落点语义</strong>：<code>click(x, y)</code> 的标签应该是元素的中心，还是元素内任意一点？如果训练数据来自人类演示，标签是人实际点的位置，分布偏向文字起始处；来自 a11y 树自动标注的数据，标签是边界框中心。两种来源混在一起而不加说明，模型会学到一个模糊的落点分布。常用做法是统一改写成中心点，或者在 2.2 的单步 RL 里用“落在框内即可”的奖励把两种分布都接受下来。</p>
+
+<h3 id="p1-data">1.4 五类轨迹数据分别怎么合成</h3>
+<p>“拿强模型在任务上跑一遍”只能拿到最普通的正向轨迹，而且前提是已经有任务和验证脚本。CUA 的轨迹数据有五个来源，成本和覆盖面差别很大。</p>
+<figure class="fig" id="fig-synth">
+<div class="fig-h">五类轨迹数据：从哪里起步、靠什么手段、教会模型什么</div>
+<p class="fig-s">只有 ④ 依赖现成的任务与验证脚本。① ② ③ 解决“任务从哪里来”，⑤ 解决“错误从哪里来”。</p>
+<div class="pipe">
+<div class="pr ph"><span>来源</span><span>起点</span><span></span><span>关键手段</span><span></span><span>教会模型什么</span></div>
+<div class="pr"><span class="pl"><i style="background:#0a5cff"></i>① 人类演示</span><span class="pb">标注员在真实电脑上完成真实任务</span><span class="pa" aria-hidden="true">→</span><span class="pb">录屏并记录键鼠事件，合并成动作空间里的动作；thought 由人写或由强模型看前后截图补写</span><span class="pa" aria-hidden="true">→</span><span class="pb o">贴近真实用户分布的任务与操作习惯</span></div>
+<div class="pr"><span class="pl"><i style="background:#e6261f"></i>② 反向合成</span><span class="pb">在环境里先探索式交互，不预设任务</span><span class="pa" aria-hidden="true">→</span><span class="pb">记录（前截图，动作，后截图），由 VLM 反推每步意图，再串成高层任务；轨迹奖励模型过滤</span><span class="pa" aria-hidden="true">→</span><span class="pb o">大量冷门界面与操作，不需要先写任务</span></div>
+<div class="pr"><span class="pl"><i style="background:#ffb400"></i>③ 教程回放</span><span class="pb">网上的软件图文教程、视频教程</span><span class="pa" aria-hidden="true">→</span><span class="pb">解析成步骤，在真实环境里逐步回放，回放成功的才保留</span><span class="pa" aria-hidden="true">→</span><span class="pb o">常用软件的标准操作路径与快捷键</span></div>
+<div class="pr"><span class="pl"><i style="background:#00a05a"></i>④ Teacher 采样</span><span class="pb">已有任务 + 验证脚本</span><span class="pa" aria-hidden="true">→</span><span class="pb">强模型或多模型工作流跑 N 次，按验证结果与步数挑选</span><span class="pa" aria-hidden="true">→</span><span class="pb o">在可验证任务上的高效路径</span></div>
+<div class="pr"><span class="pl"><i style="background:var(--ink2)"></i>⑤ 错误与恢复</span><span class="pb">成功轨迹；第一版模型在沙盒里的真实失败</span><span class="pa" aria-hidden="true">→</span><span class="pb">在中途注入扰动（弹窗、坐标偏移、慢加载），或截断到出错那一步，由 Teacher 接管写出发现与修复</span><span class="pa" aria-hidden="true">→</span><span class="pb o">动作前核对、动作后验证、撤销与重试</span></div>
+</div>
+</figure>
+<div class="def"><span class="t">Reverse Task Synthesis<small>反向任务合成</small></span><p>先有交互、后有任务：Agent 在环境里探索，Harness 记下每一步的前后截图；强 VLM 先为每一步写出低层描述（“在设置页打开了深色模式开关”），再把一段连续的步骤概括成一条高层任务（“把系统切换到深色模式”），最后由轨迹奖励模型给这条“任务—轨迹”对打分过滤。OS-Genesis 是这一路线的代表。它的偏差在于：反推出的任务是“探索时碰巧做成的事”，难度和真实用户的任务分布不同，需要和 ① ③ 配合。</p></div>
+<p>⑤ 是 CUA 的 SFT 数据里最值得投入的一类。注入扰动的方式要贴着 0.3 的四类步来设计：</p>
+<div class="code"><pre><code>[原轨迹 T8]   click(618, 198)                         → 选中 D1
+[扰动注入]    把坐标改为 click(512, 198) 并真实执行   → 选中 C1（相邻单元格）
+[Teacher 接管 T9] &lt;thought&gt;名称框显示 C1，不是 D1。C 列比预想的窄，D1 在右边一列。
+                 先不要输入，重新点 D1。&lt;/thought&gt;
+                 click(618, 198)
+[可选：后果版] 不让 Teacher 在 T9 发现，继续执行 type("总价\n") 覆盖 C1，
+                 从 T10 开始再接管：发现表头被改 → hotkey("ctrl","z")</code></pre></div>
+<p>同一个注入点做出两个版本，分别教“动作前核对”（损害发生前发现）和“动作后验证”（损害发生后撤销）。环境随机性的注入（在点击前一刻弹出对话框、把页面加载延迟 3 秒）教的则是第三件事：<strong>动作没生效时，先判断是不是环境的原因，再决定重试还是换路</strong>。UI-TARS 的报告把这类“错误步—纠正步”配对的数据用于反思调优（reflection tuning）<span class="tag u"></span>。</p>
+<p>还有一类数据量小但不可缺：<strong>求助用户</strong>。遇到登录、验证码、支付确认、任务描述有歧义（“把那个文件发给他”），正确的动作是调用 <code>call_user()</code> 说明原因，而不是猜。这类数据占比通常控制在个位数百分比，过多会让模型什么都先问。</p>
+
+<h3 id="p1-clean">1.5 清洗：回放验证是 CUA 独有的一级</h3>
+<figure class="fig" id="fig-funnel">
+<div class="fig-h">四级漏斗：CUA 轨迹比文本轨迹多一道“能不能重放”的检查</div>
+<p class="fig-s">各级留存量为示意。</p>
+<div class="fun">
+<div class="r"><span class="l">原始轨迹</span><div class="tr"><i style="width:100%;opacity:.35"></i></div><span class="v">200,000</span><span class="d"></span></div>
+<div class="r"><span class="l">L1 规则校验</span><div class="tr"><i style="width:76%;opacity:.5"></i></div><span class="v">152,000</span><span class="d">格式错、坐标越界、动作空间外、死循环</span></div>
+<div class="r"><span class="l">L2 回放验证</span><div class="tr"><i style="width:46%;opacity:.65"></i></div><span class="v">92,000</span><span class="d">重放后验证脚本不通过、截图对不上</span></div>
+<div class="r"><span class="l">L3 步级清理</span><div class="tr"><i style="width:36%;opacity:.82"></i></div><span class="v">72,000</span><span class="d">无效步、thought 与坐标不一致</span></div>
+<div class="r"><span class="l">L4 分布配平</span><div class="tr"><i style="width:23%;opacity:1"></i></div><span class="v">46,000</span><span class="d">按平台 × 应用 × 步数 × 语言重采样</span></div>
+</div>
+</figure>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">层级</th><th style="width:30%">检测什么</th><th>怎么实现</th></tr></thead>
+<tbody>
+<tr><td><strong>L1 规则校验</strong></td><td>动作格式错、坐标超出屏幕、动作空间外的动作、死循环</td><td>解析器 + 规则；连续 3 次相同点击且前后截图几乎不变，判为死循环。</td></tr>
+<tr><td><strong>L2 回放验证</strong></td><td>这条轨迹在同版本环境里还能不能复现成功</td><td>从同一个初始快照按动作序列重放，比对每步截图的相似度，最后跑验证脚本。人类演示常因时序问题重放失败（人等了加载，记录里没有等待），这时补一个 <code>wait()</code> 再重放，而不是直接丢弃。</td></tr>
+<tr><td><strong>L3 步级清理</strong></td><td>不产生任何变化的步；thought 说“点 D1”，坐标却落在 C1</td><td>用前后截图差分找出无效步（等待类动作除外）；用 a11y 树查出坐标实际落在哪个元素，和 thought 里提到的目标比对，不一致的要么修正标签，要么整条丢弃。</td></tr>
+<tr><td><strong>L4 分布配平</strong></td><td>浏览器与办公软件占大头，专业软件和系统设置被淹没；中英文界面失衡</td><td>按“平台 × 应用类别 × 步数区间 × 界面语言”分层采样；混入通用多模态问答和 1.2 的感知、定位数据，防止底座能力退化。</td></tr>
+</tbody></table></div>
+<p>L3 的“thought 与坐标比对”值得多说一句：它同时是数据清洗工具和一个廉价的过程信号。第 6 部分会用同一套机制，在 RL 里区分“想错了”和“点偏了”。</p>
+
+<h3 id="p1-train">1.6 训练侧最容易出事的三个地方</h3>
+<ul>
+<li><strong>分辨率与缩放比例</strong>：训练和推理用同一套图像缩放规则（同样的最小、最大像素数），坐标标签按模型实际看到的图像换算（1.3）。数据里要混入多种分辨率和系统缩放比例（100%、125%、150%），否则模型在 4K 屏或高缩放比例下的定位会整体漂移。</li>
+<li><strong>历史截图的数量</strong>：训练样本里保留几张历史截图、更早的步怎么压缩成文字，推理时必须完全一致。训练时看 5 张、推理时看 3 张，等于让模型在一个没见过的上下文分布上做决策（4.5 和 7.1 会展开）。</li>
+<li><strong>熵与过拟合</strong>：和所有 Agentic SFT 一样，训过头会让策略分布坍缩，进入 RL 后同一道题采 8 次几乎一模一样，组内没有方差。SFT 通常控制在 1–3 个 epoch，早停看验证集上 Pass@1 与 Pass@8 的平衡。CUA 还有一个特有症状：定位数据配比过高，模型会变得“只会点、不会想”，thought 越来越短，在需要多步推理的任务上明显变差。</li>
+</ul>
+<div class="def"><span class="t">Pass@k</span><p>对同一道题采样 k 次，至少有一次成功的比例。Pass@1 衡量单次可靠性；Pass@8 衡量“采 8 次能不能覆盖到正确解”，直接决定 RL 有没有东西可学。</p></div>
+<blockquote class="take"><p>CUA 的 SFT 数据里最值钱的不是成功轨迹，而是“点错之后怎么发现”的那几步。</p><cite>成功轨迹教的是一条路，线上的 Agent 每天都在走偏。T7 这样的步在自然采样和人类演示里都很少出现（人点错了会下意识撤销，录屏里只留下一个一闪而过的 Ctrl+Z），必须靠扰动注入和真实失败回收专门造。一个能稳定发现自己点偏的模型，在 RL 阶段才有“自救”的轨迹可以被奖励。</cite></blockquote>
+</section>

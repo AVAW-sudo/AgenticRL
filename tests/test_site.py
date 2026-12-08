@@ -13,12 +13,17 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = {'index.html', 'map.html', 'rollout.html', 'reader.html', 'llm-rl-slime.html', 'rl-infra-slime.html',
-         'agentic-rl-slime.html', 'env-sandbox-slime.html', 'nano-videogym.html', 'infra-roadmap.html'}
+SRC = ROOT / 'site' / 'src'
 
 
 def read(path):
     return Path(path).read_text(encoding='utf-8')
+
+
+COURSE = [entry for part in json.loads(read(SRC / 'course.json'))['parts'] for entry in part['chapters']]
+PAGES = {'index.html', 'map.html', 'rollout.html', 'reader.html', 'llm-rl-slime.html', 'rl-infra-slime.html',
+         'agentic-rl-slime.html', 'env-sandbox-slime.html', 'nano-videogym.html', 'infra-roadmap.html'}
+PAGES |= {entry['file'] for entry in COURSE}
 
 
 def test_site_builds_pages_the_artifact_host_can_serve(tmp_path):
@@ -47,20 +52,33 @@ def test_site_builds_pages_the_artifact_host_can_serve(tmp_path):
             assert src.startswith('https://cdnjs.cloudflare.com/ajax/libs/'), (name, src)
         for href in re.findall(r'<link rel="stylesheet" href="([^"]+)"', text):
             assert href.startswith('https://fonts.googleapis.com/'), (name, href)
-        if node and name in ('index.html', 'map.html', 'rollout.html'):
+        if node and (name in ('index.html', 'map.html', 'rollout.html') or name.startswith(('learn-', 'scene-'))):
             for i, script in enumerate(re.findall(r'<script>(.*?)</script>', text, flags=re.S)):
                 path = tmp_path / f'{name}-{i}.js'
                 path.write_text(script, encoding='utf-8')
                 subprocess.run([node, '--check', str(path)], check=True, capture_output=True)
 
 
+def test_every_course_entry_is_written():
+    """build.py skips a missing chapter with a warning; the test does not."""
+    assert len({entry['file'] for entry in COURSE}) == len(COURSE)
+    for entry in COURSE:
+        if entry['kind'] == 'chapter':
+            text = read(SRC / (entry['src'] + '.html'))
+            assert text.lstrip().startswith('<header class="chead">'), entry['src']
+        else:
+            assert (SRC / entry['src']).is_dir(), entry['src']
+
+
 def test_every_css_variable_in_use_is_defined():
     css = [ROOT / 'survey' / 'web' / f'{n}.css' for n in ('tokens', 'base', 'core', 'environment', 'systems', 'vision', 'research')]
-    css += sorted((ROOT / 'site' / 'src').glob('*.css'))
+    css += sorted(SRC.rglob('*.css'))
     sources = [read(p) for p in css]
     sources += [read(p) for p in (ROOT / 'survey' / 'web').glob('*.html')]
-    sources += [read(p) for p in (ROOT / 'site' / 'src').glob('*.js')]
+    sources += [read(p) for p in SRC.rglob('*.js')]
+    sources += [read(p) for p in (SRC / 'learn').glob('*.html')]
     infra = [read(p) for p in (ROOT / 'survey' / 'RL-Infra').glob('*.html')]
+    infra.append(read(ROOT / 'scripts' / 'site' / 'build.py'))  # inline style="--lc:..." on course pages
     defined = {m for text in sources + infra for m in re.findall(r'(--[\w-]+)\s*:', text)}
     used = {m for text in sources for m in re.findall(r'var\((--[\w-]+)\s*[,)]', text)}
     assert not used - defined, f'undefined CSS variables: {sorted(used - defined)}'
