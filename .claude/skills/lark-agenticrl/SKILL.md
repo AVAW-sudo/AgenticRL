@@ -5,7 +5,7 @@ description: 维护 AgenticRL 项目的飞书文档：首页（项目描述 / On
 
 # AgenticRL 的飞书文档
 
-AgenticRL 的研究记录以飞书为准。这个 skill 从 AutoCredit 的 `lark-autocredit` 搬过来：写法和改页面的流程是用户在 AutoCredit 上一条条确认过的，照用；页面结构见 [references/page-structures.md](references/page-structures.md)，可以按 AgenticRL 的需要改。用户对这些页面的要求是：**读起来有逻辑、有因果，只写研究需要的信息**。通用的研究写作原则见 `report` skill（`/Users/wangjing/code/WJ-Skills/skills/report`，Why → What → How → Evidence → Takeaway），写之前先读。
+AgenticRL 的研究记录以飞书为准。这个 skill 从 AutoCredit 的 `lark-autocredit` 搬过来：写法和改页面的流程是用户在 AutoCredit 上一条条确认过的，照用；页面结构见 [references/page-structures.md](references/page-structures.md)，可以按 AgenticRL 的需要改。用户对这些页面的要求是：**读起来有逻辑、有因果，只写研究需要的信息**。通用的研究写作原则见 `wj-report` skill（`/Users/wangjing/code/WJ-Skills/skills/research/wj-report`，Why → What → How → Evidence → Takeaway），写之前先读。
 
 研究方向还没定。用户确认方向以前，页面上只放结构和灰字的写法提示（2026-10-29 建页时写的），不替用户写研究内容；填正式内容时把对应的灰字提示删掉。
 
