@@ -4,7 +4,7 @@ Usage: python scripts/site/build.py [--out DIR] [--standalone DIR]
 Needs the same build-only requirements as scripts/survey/build.py (markdown-it-py).
 
 The top bar is 首页 · 原理 · 场景 · 路线图 · 资料库. 原理 and 场景 are the course (site/src/course.json):
-chapters numbered in list order, the principle chapters first, then the two scenes. The roadmap and the
+chapters numbered in list order, the principle chapters first, then the scenes. The roadmap and the
 library are both indexes into that one course.
 
 Pages:
@@ -208,10 +208,10 @@ def document(title, description, head, body):
 
 PART_NOTES = {
     'base': '监督学习给答案，强化学习只给评价。从策略梯度推到 PPO，再看 LLM 上为什么改用组内比较。',
-    'agent': '模型被放进循环里：谁生成了哪些 token、哪些进梯度；环境由哪几样东西组成，怎样回到起点。',
+    'agent': '模型被放进循环里：谁生成了哪些 token、哪些进梯度；环境由哪几样东西组成，harness 替模型做了哪些决定，SFT 怎样给 RL 打底。',
     'system': '生成和训练是两个引擎。它们怎样分 GPU、怎样同步，以及等不及最慢的轨迹时付出什么代价。',
     'feedback': '分数从哪里来、会错在哪里、会被怎样钻空子；一条长轨迹只有一个分数时，功过怎样分到每一步。',
-    'scenes': '同一套零件，在没有标准答案的创作和步步要点准的电脑操作里，会长成两种完全不同的方案。',
+    'scenes': '同一套零件，在没有标准答案的创作、步步要点准的电脑操作和有测试可跑的代码仓库里，会长成不同的方案；最后一章拆一份公开的大规模 RL 报告。',
     'research': '拿到一项新工作，先找它改了哪一步，再问分数的提高支持哪一种进步、新名字背后是哪个经典问题。',
 }
 
@@ -237,9 +237,9 @@ def build_index():
     return ('<title>Great RL</title>\n'
             '<meta name="claude:viewport-fit-sides" content="cover">\n'
             '<meta name="description" content="Great RL：从零读起的 Agentic RL 课程，从策略梯度讲到环境、训练系统、奖励与信用分配，'
-            '再把零件装进即梦和 CUA 两个场景；附按章整理的路线图和资料库。">\n'
-            '<meta name="claude:search" content="Great RL，一本从零读起的 Agentic RL 课程读本：首页是一张课程线路图，十一章从强化学习基础、LLM 上的 RL、'
-            'Agent 轨迹与环境、训练系统与异步，讲到奖励、信用分配、研究判断和两个产品场景。每章有定义块、机制图、可操作的小实验、暴论和自测，章末列出延伸阅读。类似图解教科书或交互学习笔记。">\n'
+            '再加上 Agent Harness 与 Agentic SFT，最后把零件装进即梦、CUA、SWE Agent 三个场景，并拆解 MiMo-V2.6 的 RL 报告；附按章整理的路线图和资料库。">\n'
+            '<meta name="claude:search" content="Great RL，一本从零读起的 Agentic RL 课程读本：首页是一张课程线路图，十五章从强化学习基础、LLM 上的 RL、'
+            'Agent 轨迹、环境、Harness 与 SFT、训练系统与异步，讲到奖励、信用分配、研究判断，再到四个场景（即梦、CUA、SWE Agent、MiMo-V2.6）。每章有定义块、机制图、可操作的小实验、暴论和自测，章末列出延伸阅读。类似图解教科书或交互学习笔记。">\n'
             f'{FONTS}\n{BOOK_FONTS}\n{styles("site.css", "book.css", "home.css")}\n{THEME_INIT}\n'
             f'{nav("index")}\n{body}\n'
             f'<script>\n{{\n{read(SRC / "book-lib.js")}\n{data}{read(SRC / "home.js")}\n}}\n</script>\n'
@@ -408,7 +408,7 @@ def scene_files(ch):
 
 
 def build_scene(ch):
-    """A scene page (即梦, CUA): the same sources as its standalone artifact, with the site's skin and course outline."""
+    """A scene page (即梦, CUA, SWE, MiMo): the same sources as its standalone artifact, with the site's skin and course outline."""
     parts, js = scene_files(ch)
     text = ''.join(read(p) for p in parts)
     text = re.sub(r'^\s*</head>\s*<body>\s*', '', text)

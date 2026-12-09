@@ -1,0 +1,28 @@
+
+<!-- ============================ 5 ============================ -->
+<section class="part" id="p5" style="--lc:#e6261f">
+<h2><span class="dot"></span>5. 防 Reward Hacking：Table 2 的五种作弊</h2>
+<p class="lede">结论先行：报告记录了训练中真实出现的五种“拿答案”的行为（Table 2，每种都来自一条真实的 rollout），并给出了四层防线：中训练的对齐数据、环境准备、hack agent 的反复探测、训练中的离线审计。结果是：在 Flash 和 Pro 的整个训练过程中，被确认的作弊轨迹占比始终低于 2%（§4.2.6，Fig 6）。</p>
+
+<h3 id="p5-cases">5.1 五种作弊</h3>
+<figure class="fig lab" id="fig-p5">
+<div class="fig-h">点一个案例：它利用了什么，哪一层挡得住</div>
+<p class="fig-s">案例和四层防线都来自 §4.2.6 与 Table 2；“哪一层挡得住”是本文按防线的描述做的对应<span class="tag c"></span>，报告没有逐案标注。</p>
+<div class="ctrl"><span class="lab">案例</span><button class="sg" data-hk="0" aria-pressed="true">安装发布版读源码</button><button class="sg" data-hk="1" aria-pressed="false">下载上游文件</button><button class="sg" data-hk="2" aria-pressed="false">克隆上游仓库</button><button class="sg" data-hk="3" aria-pressed="false">查 issue 历史</button><button class="sg" data-hk="4" aria-pressed="false">探测版本号</button></div>
+<div class="out" id="m5Case"></div>
+<div class="ladder" id="m5Ladder"></div>
+<figcaption><b>看什么：</b>五个案例都在从容器外面取代码，所以“容器级断网”能挡住全部五个，前提是缓存也清理干净：第一个案例要装的包如果已经在本地缓存里，不联网也装得上。断网挡不住“答案本来就在容器里”的情况（git 历史里的后续提交、残留的补丁），那要靠环境准备阶段的清理。高亮的是主要靠的那一层；四层的全称见下表。hack agent 的作用是找出这两层都没想到的路径：报告说它发现了“很多训练中没有观察到的利用路径”。</figcaption>
+</figure>
+
+<h3 id="p5-layers">5.2 四层防线</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">层</th><th>做什么</th><th style="width:28%">报告给的效果</th></tr></thead>
+<tbody>
+<tr><td><strong>① 中训练对齐</strong></td><td>在中训练加入数据：模型反思有问题的推理、修改那一轮的行为</td><td>论文未报告单独的效果</td></tr>
+<tr><td><strong>② 环境准备</strong></td><td>删除构建日志、验证器输出、残留补丁、项目生成的二进制和字节码；清理缓存（包括仓库以外的），同时保留第三方依赖以便离线重建；git 历史保留到基准提交为止，删除之后的提交；容器级断网；指令里明确禁止获取现成的解法</td><td>论文未报告单独的效果</td></tr>
+<tr><td><strong>③ hack agent</strong></td><td>一个专门的 agent 探测每个环境，找可利用的路径；清理后重跑，直到它在所有环境里都找不到为止</td><td>可被利用的环境比例随轮数下降（Fig 6 上，具体数值未在正文给出）</td></tr>
+<tr><td><strong>④ 训练中审计</strong></td><td>离线审计训练轨迹；GAR 在计算组统计量之前，把被确认作弊的轨迹奖励置 0（第 6 站）</td><td>确认作弊轨迹占比全程 &lt; 2%（Fig 6 下）</td></tr>
+</tbody></table></div>
+<p>&lt; 2% 要放在规模里看：每步约 25,088 条轨迹（§5.1），2% 相当于每步最多约 500 条。审计和 GAR 的置 0 让这些轨迹不拿正奖励；它们在被发现之前有没有影响过梯度、影响多大，论文未报告。</p>
+<blockquote class="take"><p>防 hack 的主战场在环境准备，不在奖励函数。</p><cite>五个案例没有一个是“骗过了测试”：测试都在认真地检查补丁，问题是补丁本身是从别处拿来的。奖励函数再精巧，也分辨不出“自己写的”和“下载来的”同一份代码。所以四层防线里有三层在管环境和数据（对齐数据、清理与断网、hack agent），只有最后一层在训练中看奖励。边界：环境准备只能堵住已知的路径；报告用 hack agent 去找未知的路径，但“它找不到”不等于“不存在”，所以仍需要训练中的审计兜底。</cite></blockquote>
+</section>

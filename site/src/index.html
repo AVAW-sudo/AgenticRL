@@ -2,13 +2,13 @@
   <section class="h-hero">
     <p class="h-kicker">Great RL · Agentic RL 课程 · 2026 年 12 月</p>
     <h1>从一次任务，到一次参数更新</h1>
-    <p class="lead">一个模型会看网页、会调工具、会改代码，并不等于它在做强化学习。<strong>Agentic RL</strong> 关心的是另一件事：让模型去做任务，把这次经历记下来、打一个分，再用这个分数改变它以后的选择。这本读本从策略梯度讲起，一章回答一个问题，最后把所有零件装进两个真实场景：做创作的即梦，和操作电脑的 CUA。</p>
+    <p class="lead">一个模型会看网页、会调工具、会改代码，并不等于它在做强化学习。<strong>Agentic RL</strong> 关心的是另一件事：让模型去做任务，把这次经历记下来、打一个分，再用这个分数改变它以后的选择。这本读本从策略梯度讲起，一章回答一个问题，最后把所有零件装进四个真实场景：做创作的即梦、操作电脑的 CUA、写代码的 SWE Agent，以及一次完整公开的大规模 RL：MiMo-V2.6。</p>
     <div class="cta"><a class="pill solid" href="@@FIRST@@">从第 1 章读起 →</a><a class="pill" href="#course">先看课程地图</a></div>
   </section>
 
   <section class="h-map" id="course" aria-labelledby="course-title">
     <h2 id="course-title">课程地图：@@COUNT@@ 站，从策略梯度一路走到真实产品</h2>
-    <p class="sub">前八章各讲一个零件，每一章都假设你只读过它前面的章节；第 9 章讲怎样读一项新工作：它改了哪一步，分数的提高说明了什么。这九章是原理。最后两章是场景，把零件装进即梦和 CUA，看它们在真实约束下怎样互相牵制。点任意一站直接进入。</p>
+    <p class="sub">前十章各讲一个零件，每一章都假设你只读过它前面的章节；第 11 章讲怎样读一项新工作：它改了哪一步，分数的提高说明了什么。这十一章是原理。最后四章是场景：即梦、CUA、SWE Agent 把零件装进具体产品，看它们在真实约束下怎样互相牵制；MiMo-V2.6 拆解一份公开的技术报告，重点是它的数据工程。点任意一站直接进入。</p>
     <figure class="metro" aria-label="课程线路图"><div class="mbox" id="cmetro"></div><div class="legend">@@LEGEND@@</div></figure>
     <ol class="h-parts">@@PARTS@@</ol>
   </section>
@@ -29,8 +29,8 @@
     <h2 id="ways-title">从哪里读起</h2>
     <p class="sub">顶栏的四项对应四种用法：原理和场景是课程本身，路线图和资料库都按课程的章来组织。</p>
     <div class="h-ways">
-      <a class="h-way" href="@@FIRST@@"><b>原理：从头读</b><span>第一次接触 agentic RL，或者想把零散的名词串起来。第 1–9 章按顺序读，每章开头写着先修哪几章、读完应该能回答什么。</span><i>第 1 章：强化学习从零 →</i></a>
-      <a class="h-way" href="@@SCENE@@"><b>场景：看零件怎样装起来</b><span>已经熟悉 PPO、GRPO，想知道放进具体产品时怎样选型、哪里会出问题。第 10、11 章各有完整的推演和面试问答。</span><i>即梦与 CUA →</i></a>
+      <a class="h-way" href="@@FIRST@@"><b>原理：从头读</b><span>第一次接触 agentic RL，或者想把零散的名词串起来。第 1–11 章按顺序读，每章开头写着先修哪几章、读完应该能回答什么。</span><i>第 1 章：强化学习从零 →</i></a>
+      <a class="h-way" href="@@SCENE@@"><b>场景：看零件怎样装起来</b><span>已经熟悉 PPO、GRPO，想知道放进具体产品时怎样选型、哪里会出问题。第 12–14 章各有一次完整的推演；第 15 章逐条拆一份公开的技术报告。</span><i>即梦、CUA、SWE、MiMo →</i></a>
       <a class="h-way" href="map.html"><b>路线图：按知识点查</b><span>把 @@COUNT@@ 章拆成 @@POINTS@@ 个知识点，每一项写清是什么、为什么重要、先学什么，并链到课程里讲它的那一节。适合复习和查漏。</span><i>路线图 →</i></a>
       <a class="h-way" href="library.html"><b>资料库：读完一章之后</b><span>九步图解、RL Infra 精读和调研原文，按章归位，每一份写明日期和对应的章。每章末尾的“延伸阅读”也来自这里。</span><i>资料库 →</i></a>
     </div>
@@ -40,6 +40,7 @@
     <h2 id="updates-title">最近更新</h2>
     <p class="sub">每篇调研保留写作时的日期；新的判断写进新文，不改写旧文的记录。</p>
     <ol class="updates">
+      <li><time datetime="2026-12-09">2026-12-09</time><p>新增两章原理：<a href="learn-harness.html">第 5 章 Agent Harness</a>（工具、上下文、守卫与训推同构）和 <a href="learn-sft.html">第 6 章 Agentic SFT</a>（轨迹来源、loss 配比与冷启动）；新增两个场景：<a href="scene-swe.html">SWE Agent</a> 和 <a href="scene-mimo.html">MiMo-V2.6 RL 全解析</a>，后者以数据工程为主。原第 5–11 章顺延为第 7–13 章，路线图和资料库同步补上。</p></li>
       <li><time datetime="2026-12-08">2026-12-08</time><p>改成课程结构：九章原理和<a href="scene-dreamina.html">即梦</a>、<a href="scene-cua.html">CUA</a> 两个场景章，每章有动手小实验、暴论和自测，章末列出延伸阅读。顶栏改为原理、场景、路线图、资料库：<a href="map.html">路线图</a>按章重建并补上场景的知识点；精读、图解和调研原文按章收进<a href="library.html">资料库</a>，早期的九章导读存档。</p></li>
       <li><time datetime="2026-11-19">2026-11-19</time><p>新增<a href="rollout.html">九步图解</a>：沿着一条示意轨迹算到 GRPO 损失，经过 loss mask、组内 advantage、训推差异和 PPO clip，每一格都能点开看算式。</p></li>
       <li><time datetime="2026-11-18">2026-11-18</time><p>全站换成统一的阅读样式，新增首页、<a href="map.html">路线图</a>和深色模式。</p></li>

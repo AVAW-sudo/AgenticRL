@@ -1,0 +1,29 @@
+
+<!-- ============================ 8 ============================ -->
+<section class="part" id="p8" style="--lc:#ffb400">
+<h2><span class="dot"></span>8. 路线选择：SFT、RL 还是 workflow</h2>
+<p class="lede">结论先行：公开的 SWE 后训练大致有四条路线：只做 SFT、只做 RL、SFT 再 RL、先训 workflow 再适配 agent。它们报告的分数放在一张表里很诱人，但底座、尺寸、harness、评测口径几乎都不同。能比较的是“每条路线在自己的设置里解决了什么问题”，而不是分数的排名。</p>
+
+<h3 id="p8-table">8.1 公开结果，以及它们为什么不能直接比</h3>
+<figure class="fig lab" id="fig-p8">
+<div class="fig-h">SWE-bench Verified 上的公开结果</div>
+<p class="fig-s">每一行都是作者报告的数，口径写在右边。按钮按路线筛选；“只看 32B”只留底座是 32B 的几行。</p>
+<div class="ctrl"><span class="lab">路线</span><button class="sg" data-rt="all" aria-pressed="true">全部</button><button class="sg" data-rt="sft" aria-pressed="false">只 SFT</button><button class="sg" data-rt="rl" aria-pressed="false">只 RL</button><button class="sg" data-rt="sftrl" aria-pressed="false">SFT + RL</button><button class="sg" data-rt="wf" aria-pressed="false">workflow 先行</button><button class="sg" data-rt="32" aria-pressed="false">只看 32B</button></div>
+<div class="bars wide" id="p8Bars"></div>
+<div class="out" id="p8Out"></div>
+<figcaption><b>看什么：</b>只看 32B 的四行，SFT 的三份数据（20.6、34.4、40.2）和纯 RL 的 DeepSWE（42.2）相差不大，但 DeepSWE 的底座是更新的 Qwen3-32B，SFT 的三行是 Qwen2.5-Coder-32B。MiMo 那一行分数最高，可它的底座 Qwen3.5-9B 在 SFT 之前就有 60.0。表里没有一对“只差路线、其他都相同”的对照，所以这张表回答不了“SFT 和 RL 哪个好”，只能回答“各家在自己的条件下走到了哪里”。</figcaption>
+</figure>
+
+<h3 id="p8-guide">8.2 怎样选</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">你的条件</th><th>倾向的路线</th><th style="width:36%">依据</th></tr></thead>
+<tbody>
+<tr><td>有强教师、环境少、算力少</td><td>SFT（蒸馏 + 封顶）</td><td>SWE-smith：5,016 条轨迹把 32B 拉到 40.2；成本主要在环境构建（第 1、9 站）</td></tr>
+<tr><td>环境多、能大批量跑测试，底座已经会用工具</td><td>直接 RL</td><td>DeepSWE：Qwen3-32B 不做 SFT，6 天 64 张 H100，23% → 42.2%</td></tr>
+<tr><td>底座不熟悉目标 harness，且有强教师</td><td>少量 SFT 再 RL</td><td>MiMo-V2.6 的 9B：SFT 统一格式、缩小 harness 差距，RL 再整体上推（第 7 站）</td></tr>
+<tr><td>只有 PR 数据、建不起可执行环境</td><td>相似度奖励的 RL，或 workflow 式训练</td><td>SWE-RL：27.3 万个 PR，不跑测试，41.0%（Agentless Mini）</td></tr>
+<tr><td>希望模型在 agent 和 workflow 两种用法下都能用</td><td>先训分阶段的技能，再适配 agent</td><td>Kimi-Dev：workflow 下 60.4%，再用 5k 条轨迹 SFT 适配 SWE-agent，48.6%</td></tr>
+</tbody></table></div>
+<p>两条在公开报告里都出现过的经验值得记住：一是 SFT 之后 RL 可能训不动（DeepSWE 用 Claude 轨迹冷启动后 100 次迭代没有提升，第 6 章 6.5 讨论了原因）；二是 RL 的题目难度要和模型匹配（DeepSWE 在 SWE-smith、SWE-Gym 的题上收效有限，因为太多题一次都做不出来）。</p>
+<blockquote class="take"><p>选路线之前，先问“我的瓶颈是格式、是能力，还是数据”。</p><cite>格式不对（工具调用写不对、harness 不熟）是 SFT 一两千条轨迹就能解决的问题；能力不够（定位不准、修不对）需要 RL 在大量可验证的任务上反复比较；数据不够（环境建不起来）则任何算法都救不了，要先解决任务生产（第 9 站）。公开工作的路线差别，大多能从它们当时的瓶颈解释。边界：三者常常同时存在，这个问题只是帮你决定先花钱在哪里。</cite></blockquote>
+</section>

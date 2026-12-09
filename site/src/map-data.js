@@ -153,7 +153,51 @@
       learn: ['多 harness 训练', '评测时固定还是变化 harness', '过拟合脚手架的信号'],
       pre: ['policy-harness', 'env-four'], links: [['harness 多样性与过拟合 §12', E + 's12']] },
 
-    /* ---------- 5 训练系统 ---------- */
+    /* ---------- 5 Agent Harness ---------- */
+    { id: 'aci', n: 'ACI：给模型设计的工具', ch: 'harness', sec: 'hn-tools', lines: ['loop'], meta: 'SWE-agent；Anthropic 的工具写作建议',
+      s: '模型和计算机之间的这层接口叫 ACI（agent-computer interface）。SWE-agent 的四条原则：动作简单好懂、动作紧凑高效、反馈充分但简洁、用守卫阻止错误扩散。SWE-bench Lite 上默认设置 18.0%；只给 shell 是 11.0%，不提供编辑命令是 10.3%。',
+      w: '给人用的命令行对模型未必好用：cat 一个两千行的文件，模型只能全部读进上下文。工具的形状决定了模型要学的动作空间；Anthropic 说他们做 SWE-bench agent 时，花在优化工具上的时间比优化整体 prompt 还多。',
+      learn: ['ACI 的四条原则', '查看器行数、搜索条数这类细节为什么影响分数', '报错要告诉模型下一步怎么改'],
+      pre: ['policy-harness'], links: [['harness 多样性与过拟合 §12', E + 's12']] },
+    { id: 'ctx-mgmt', n: '上下文管理：折叠、清除与 compaction', ch: 'harness', sec: 'hn-ctx', lines: ['loop'], meta: 'Anthropic context engineering；SWE-agent',
+      s: '常见的五种做法：完整历史、观测折叠（SWE-agent 只保留最近 5 轮观测的全文）、清除旧工具结果、compaction（接近上限时让模型总结历史）、笔记与子 agent。SWE-agent 的消融里，改回完整历史反而从 18.0% 降到 15.0%。',
+      w: '上下文策略是 harness 替模型做的第一个决定：被删掉的东西，模型就不可能再想起来。每一种改写历史的做法，还会改变训练样本的形状。',
+      learn: ['五种做法各自的代价', 'context rot', '保留量为什么应该可调'],
+      pre: ['multiturn', 'budget'], links: [] },
+    { id: 'harness-seq', n: 'Harness 决定训练样本的形状', ch: 'harness', sec: 'hn-seq', lines: ['loop', 'sync'], meta: 'MiMo-V2.6 §6.1',
+      s: '只往后追加时，一条轨迹就是一条序列，前缀的 KV cache 一直复用，一次前向算完所有轮。一旦折叠、清除或 compaction 改写了过去，第 t 轮的上下文就不再是后面的前缀：训练时要按模型当时看到的版本切成几段，每段共享同一个奖励。',
+      w: '每一个改写历史的机制，都要配一个“训练时怎样还原”的说明；否则训练用的序列和模型当时看到的不一样，等于在训另一个策略。',
+      learn: ['追加式与改写式 harness', '切段训练与共享奖励', 'Sample → Sequence → Context → Segment'],
+      pre: ['loss-mask', 'tito', 'ctx-mgmt'], links: [['Token 进、token 出 §9', A + 's9']] },
+    { id: 'harness-iso', n: '训练 harness 与上线 harness', ch: 'harness', sec: 'hn-iso', lines: ['env', 'loop'], meta: 'MiMo-V2.6 §4.2.5',
+      s: '原则是训推同构：训练时模型看到的上下文，应该和上线时属于同一种分布；但同构不等于同一份代码。MiMo-V2.6 认为产品级 harness 里有大量奖励看不到的安全措施和提示，实现紧耦合，不适合直接做 RL；他们从同一个最小 agent 循环派生出 4 个精简的训练 harness，把 Codex、Claude Code、mini-swe-agent 留作评测。',
+      w: '只出现在训练 harness 里的特征会被当成线索利用，上线时这些线索不在了。把训练 harness 做精简、做多样，相当于告诉模型哪些东西不可依赖。',
+      learn: ['训推同构的含义', '精简的训练 harness', '留出没见过的 harness 做评测'],
+      pre: ['harness-div', 'harness-seq'], links: [['harness 多样性与过拟合 §12', E + 's12']] },
+
+    /* ---------- 6 Agentic SFT ---------- */
+    { id: 'sft-rl-role', n: 'SFT 和 RL 的分工', ch: 'sft', sec: 'sft-role', lines: ['algo', 'research'], meta: 'DeepSeek-R1；SFT Memorizes, RL Generalizes；DeepSWE；MiMo-V2.6 §7',
+      s: 'Agentic SFT 用多轮示范轨迹做监督微调。公开证据并不一致：DeepSeek-R1 用少量冷启动数据定格式和可读性；DeepSWE 先 SFT 再 RL 时 100 次迭代没有提升；MiMo-V2.6 的 9B 蒸馏模型做完 RL，11 项评测全部高于 SFT。',
+      w: 'SFT 决定 RL 从哪里出发，RL 决定能走多远；SFT 走得太远，RL 就没路可走。判断要看 SFT 之后训练题上的正确率分布，而不是 SFT 的步数。',
+      learn: ['SFT 在 agent 训练里负责什么', '几份公开证据各说明了什么'],
+      pre: ['rlvr', 'policy-harness'], links: [] },
+    { id: 'rejection-sft', n: '拒绝采样与按题封顶', ch: 'sft', sec: 'sft-source', lines: ['feedback'], meta: 'SWE-Gym；SWE-smith；AgentTuning',
+      s: '同一道题采多条，只留通过验证的轨迹。AgentTuning 从 35,341 条 GPT-4 轨迹里只留下 1,866 条（5.29%）。容易的题更容易留下轨迹，难题会被稀释；常见对策是每道题最多留几条：SWE-Gym 取 2，SWE-smith 取 3。',
+      w: '示范的来源决定模型能学到什么：蒸馏只能学到教师做得出的题，拒绝采样偏向容易的题，自生成容易强化已有的偏差。SWE-Gym 把 868 条自己的成功轨迹加进去，Lite 反而从 15.3% 降到 8.7%。',
+      learn: ['四种轨迹来源的偏差', '按题封顶', '难度分布与效果的关系（证据不一）'],
+      pre: ['verifier'], links: [] },
+    { id: 'sft-tokens', n: '多轮 SFT 学哪些 token', ch: 'sft', sec: 'sft-mask', lines: ['loop'], meta: 'AgentTuning；Agent-FLAN；R2E-Gym',
+      s: '把轨迹写成多轮对话，只对模型写的 assistant 轮算 loss；工具结果是环境写的，学着预测它，模型可能在推理时自己编出工具返回。R2E-Gym 对比了带思考和去掉思考的同一批轨迹：32B 模型在 SWE-bench Verified 上 34.4% 对 30.4%。',
+      w: '一条 agent 轨迹里，模型自己写的 token 往往只占三分之一。成功轨迹里的错误步留在上下文里、loss 掩掉；被 harness 改写过的历史按当时的上下文切段。',
+      learn: ['assistant 轮与工具轮', '思考要不要学', '错误步：保留上下文、掩掉 loss'],
+      pre: ['loss-mask'], links: [['Loss mask §3', A + 's3']] },
+    { id: 'cold-start', n: '冷启动：给 RL 留出空间', ch: 'sft', sec: 'sft-cold', lines: ['algo', 'feedback'], meta: '',
+      s: '正确率为 p 的题，一组 G 条里有对有错的概率是 1 − pᴳ − (1 − p)ᴳ。冷启动要做的不是让正确率尽量高，而是让尽量多的训练题落在有对有错的区间。',
+      w: 'SFT 太弱，大多数题组组全错；SFT 太强，或者 SFT 和 RL 用了同一批题，大多数题组组全对，再加上熵低，组内的回答几乎一样。两种情况下第一步 RL 都没有信号。',
+      learn: ['有信号的题占多少', 'SFT 的强度与数据来源', '和 4.3 题库被做空的区别'],
+      pre: ['grpo-bias', 'sft-rl-role', 'curriculum'], links: [] },
+
+    /* ---------- 7 训练系统 ---------- */
     { id: 'planes', n: '一轮 RL 与四个平面', ch: 'system', sec: 'sys-planes', lines: ['infra'], meta: 'RL Infra §1',
       s: 'RL 是闭环：策略产生数据，数据又改变策略。一轮按时间经过生成、打分、组 batch、训练、同步权重五站；控制面定节拍，数据面搬样本，状态面存运行时，权重面搬参数。',
       w: '任何 infra 选项都可以先问一句“它改的是哪一面”。这样六块积木和各家团队的共性问题，就能放进同一张图里比较。',
@@ -185,7 +229,7 @@
       learn: ['框架之间的真实差异', '版本与能力边界', '框架之外还要检查什么'],
       pre: ['loss-mask', 'ray'], links: [['原文：训练框架对比', R + 'doc-frameworks'], ['原文：开源项目代码调研', R + 'doc-projects']] },
 
-    /* ---------- 6 异步与训推一致 ---------- */
+    /* ---------- 8 异步与训推一致 ---------- */
     { id: 'amdahl', n: 'Amdahl 与环境开销', ch: 'async', sec: 'as-amdahl', lines: ['sync', 'infra'], meta: '',
       s: '整体能省多少时间，取决于被加速的部分原来占多少。一次任务 100 秒里 80 秒在等网页和工具，生成加速十倍，整项任务也只从 100 秒变成 82 秒。',
       w: '一条 agentic 样本的墙钟时间里，GPU 只在 decode 那一小段工作。先算清时间花在哪里，才知道该优化模型、调度还是环境。',
@@ -222,7 +266,7 @@
       learn: ['跨版本轨迹', '上下文压缩带来的不一致', '对应的处理方式'],
       pre: ['staleness', 'loss-mask'], links: [['off-policy 的新来源 §6', A + 's6']] },
 
-    /* ---------- 7 奖励 ---------- */
+    /* ---------- 9 奖励 ---------- */
     { id: 'verifier', n: 'Verifier 与 reward', ch: 'reward', sec: 'rw-src', lines: ['feedback'], meta: 'Agentic RL §5',
       s: 'Verifier 是查证任务要求的程序或模型；训练系统再把检查结果变成数值 reward。检查哪些内容，决定了奖励能发现哪些错误。',
       w: 'agentic 任务的奖励本身是一个有延迟、会失败、可能被攻击的服务。页面看上去完成、检查器判成功、任务实际满足要求，是三件不同的事。',
@@ -254,7 +298,7 @@
       learn: ['事件奖励与状态奖励的区别', 'PBRS 的定义，以及中间项为什么会抵消', '“过程分在涨、结果分不涨”这个监控信号'],
       pre: ['verifier', 'hacking'], links: [] },
 
-    /* ---------- 8 信用分配 ---------- */
+    /* ---------- 10 信用分配 ---------- */
     { id: 'credit', n: 'Credit assignment', ch: 'credit', sec: 'cr-broadcast', lines: ['feedback', 'algo'], meta: 'Agentic RL §4',
       s: 'Credit assignment 研究回报该怎样影响前面的动作。GRPO 把回答级 advantage 广播给所有 token；多轮时，一条 20 轮的轨迹只有一个结果，前面兜圈子的动作也会拿到正向信号。',
       w: 'Advantage 衡量的是“比 baseline 好多少”，要先固定比较条件。给某一步写入一个分数只完成了训练接口，这个分数有没有比较对对象，需要另外检查。',
@@ -276,7 +320,7 @@
       learn: ['四条路线各自的做法与代价', '跳过观测 token 的 GAE：把 loss mask 的思想搬到价值估计上', 'Hindsight：把失败轨迹重标成新任务'],
       pre: ['credit', 'shaping'], links: [['稀疏奖励与信用分配 §16', I + 's16'], ['原文：开源项目代码调研', R + 'doc-projects']] },
 
-    /* ---------- 9 研究判断 ---------- */
+    /* ---------- 11 研究判断 ---------- */
     { id: 'trends', n: '近期工作改了哪一步', ch: 'research', sec: 'rs-where', lines: ['research'], meta: '',
       s: '沿着 policy、rollout、trajectory、harness 的过程，找每篇论文实际改了哪个环节：训推一致、verifier、credit assignment 还是计算预算。发表与修订分开看。',
       w: '判断一篇工作的贡献，先看它改了哪一步、和简单 baseline 比是否公平，再看结论能推广多远。',
@@ -313,7 +357,7 @@
       learn: ['五件事各对应哪一章', '代码任务与真实网站上的 CUA 任务有什么不同', '区分“怎样利用经验”和“能获得什么样的经验”'],
       pre: ['reset', 'verifier'], links: [] },
 
-    /* ---------- 10 即梦：创作 Agent ---------- */
+    /* ---------- 12 即梦：创作 Agent ---------- */
     { id: 'dm-env', n: '即梦的五个环境特点', ch: 'dreamina', sec: 'p0-env', lines: ['env', 'feedback'], meta: '',
       s: '即梦是“无限画布 + Agent 对话”：Agent 调用 Seedream、Seedance 和画布内的工具完成创作。它的环境有五个特点：结果没有标准答案；轨迹长，多镜头短片可达 40–50 轮；工具输出是随机的；状态是画布而不是对话；每次调用都有成本。',
       w: '后训练方案从环境倒推。没有标准答案，决定了要用评分细则和多模态裁判；轨迹长，带来信用分配和长尾问题；工具随机，要求区分“动作错了”和“下游模型抽卡失败”；画布状态决定 harness 怎样投影；成本要写进奖励。',
@@ -355,7 +399,7 @@
       learn: ['五个闭环各连接哪几方', '冷启动靠课程，不靠新 loss', '上线之后为什么是第五个闭环'],
       pre: ['async', 'curriculum', 'rubric-reward'], links: [] },
 
-    /* ---------- 11 CUA：操作电脑的 Agent ---------- */
+    /* ---------- 13 CUA：操作电脑的 Agent ---------- */
     { id: 'cua-env', n: 'CUA 的五个环境特点', ch: 'cua', sec: 'p0-env', lines: ['env', 'loop'], meta: '',
       s: 'CUA（Computer-Use Agent）直接操作电脑、手机的图形界面：输入是截图，输出是鼠标和键盘动作。它的环境有五个特点：观测是像素，一张截图约 2,600 个视觉 token；动作是坐标，需要像素级精度；有状态，很多动作不可逆；环境有随机性，弹窗、加载和通知随时出现；结果多数可验证，但验证器贵且会错。',
       w: '每一条都直接决定后训练的做法：历史截图必须折叠，“看懂界面”和“找准位置”需要专门的数据；失败要分成“想错了”和“点偏了”；训练只能在可快照、可重置的沙盒里做；要区分动作错误和环境捣乱；可训练题目的数量受限于验证器的编写成本。',
@@ -386,10 +430,58 @@
       w: '思路和程序分析里的反向切片相同，只找真正影响结果的那几步。把“想”和“点”拆开，避免把正确的推理或准确的定位一起压低；定位错误还能直接变成一条单步定位样本，回流到更便宜的训练里。',
       learn: ['写入者与定位者两层依赖', 'thought 与坐标分开记账', '环境捣乱时把优势置 0'],
       pre: ['credit', 'checker'], links: [] },
+    /* ---------- 14 SWE Agent：写代码的 Agent ---------- */
+    { id: 'swe-env', n: 'SWE 的五个环境特点', ch: 'swe', sec: 'p0-env', lines: ['env', 'loop'], meta: 'SWE-bench；SWE-Gym；SWE-bench Verified',
+      s: 'SWE 任务给定一个仓库在某次提交时的快照和一段问题描述，agent 改代码，用隐藏的 F2P、P2P 测试判分。环境有五个特点：状态是一整个仓库；观测是文本但很长；动作的后果可以回滚，最终产物是一个 diff；结果能执行验证，但测试不完整；任务可以批量合成。',
+      w: '每一条都对应后训练的一个工程问题：镜像的构建和存储、工具输出与历史折叠、容器里的网络和 git 历史可能泄露答案、测试太严和太松两类错误、合成任务的成本。OpenAI 标注 SWE-bench 时，61.1% 的样本被标出 F2P 测试可能错判正确的解法。',
+      learn: ['F2P 与 P2P', '五个特点各影响后训练的哪一部分', '和 CUA 环境的区别'],
+      pre: ['env-four'], links: [['三个场景与奖励契约 §8', E + 's8']] },
+    { id: 'repo-image', n: '镜像：按实例还是按仓库', ch: 'swe', sec: 'p3-image', lines: ['env', 'infra'], meta: 'SWE-smith Table 2',
+      s: '每个任务实例一个镜像，实例一多存储就爆：SWE-Gym 2.4k 个实例约 6 TB。SWE-smith 每个仓库只建一个镜像，所有 bug 都在同一个能跑测试的仓库状态上注入，5 万个实例、128 个仓库只要 295 GB。',
+      w: 'RL 一步要同时起几百上千个容器，镜像的存储和分发是 SWE Infra 的大头。按仓库建镜像也让造题更便宜，这是任务合成和 Infra 互相牵制的一个例子。',
+      learn: ['两种建镜像方式的存储', '一步训练同时运行多少容器'],
+      pre: ['sandbox-life', 'scale'], links: [['隔离技术谱系 §2', E + 's2']] },
+    { id: 'swe-reward', n: 'SWE 的奖励契约与测试的漏洞', ch: 'swe', sec: 'p5-contract', lines: ['feedback', 'env'], meta: 'MiMo-V2.6 §4.2.6',
+      s: '奖励契约三步：把测试补丁涉及的文件恢复到基准提交，应用测试补丁，跑测试命令，全部通过记 1。测试没写到的地方，RL 会当成“随便怎么做都行”；答案还可能就在环境里，MiMo-V2.6 记录了训练中真实出现的五种拿答案的做法。',
+      w: '完美的测试不存在，所以公开的大规模工作都在测试之外加了第二层（rubric、组内比较、离线审计），并在环境准备阶段清理 git 历史、断网。',
+      learn: ['奖励契约的三步', '测试太严与太松', '环境泄露答案的几种路径'],
+      pre: ['verifier', 'hacking'], links: [['三个场景与奖励契约 §8', E + 's8']] },
+    { id: 'swe-synth', n: '批量造 SWE 任务', ch: 'swe', sec: 'p9-line', lines: ['env'], meta: 'SWE-smith',
+      s: 'SWE-smith 在 128 个仓库上用五种方法造 bug：LM Modify、LM Rewrite、Procedural、Combine、PR Mirror；只保留至少让一个原本通过的测试失败的候选，题面由 LLM 根据补丁和失败的测试写出来。',
+      w: '可训练的题有多少，取决于造一道题要花多少钱。按仓库建镜像、程序化造 bug，都是在压低这一项成本。',
+      learn: ['五种造 bug 的方法', '为什么要求让原本通过的测试失败'],
+      pre: ['env-routes'], links: [] },
+
+    /* ---------- 15 MiMo-V2.6 RL 全解析 ---------- */
+    { id: 'mimo-ledger', n: 'MiMo-V2.6 的数据工程账本', ch: 'mimo', sec: 'p0-ledger', lines: ['env', 'research'], meta: 'MiMo-V2.6 技术报告',
+      s: '按数据工序列出报告写了什么、没写什么：来源（代码五条路径、数千个通用环境、数万个 OSS-Fuzz 实例）、过滤与去重、验证（4 次试做 + 审计、F2P / P2P、8 次重跑）、难度（动态采样）、配比（68 / 13 / 12 / 4 / 3）。去污染、难度估计、配比的来由和数据工序的消融，论文未报告。',
+      w: '写得最细的是验证，最粗的是“每一步筛掉多少”和“配比怎么定”。复现时，没有消融的环节要自己做实验，不能照抄数字。',
+      learn: ['数据工序的七个环节', '哪些环节有消融', '名义配比和梯度里的实际配比'],
+      pre: ['env-routes', 'verifier'], links: [['MiMo-V2.6 案例卡 §17', E + 's17']] },
+    { id: 'rollout-audit', n: '试做审计与重跑：检查题目本身', ch: 'mimo', sec: 'p2-audit', lines: ['feedback', 'env'], meta: 'MiMo-V2.6 §4.2.1',
+      s: '每道代码题先让编程 agent 做 4 次，审计 agent 同时看 4 次的全部材料，标出假阳性和假阴性交人复查；测试还要在打补丁前后满足 F2P / P2P，并在 8 次重跑里结果一致。',
+      w: '让 agent 真的去做，产生的补丁和测试结果就是对测试的一组探针。8 次重跑能挡住严重的 flaky 测试，但每次 90% 通过的轻度 flaky 测试有 43.0% 的机会混过去。',
+      learn: ['假阳性与假阴性', '试做次数与发现概率', '重跑检验的检出力'],
+      pre: ['verifier', 'noise'], links: [] },
+    { id: 'gar', n: 'Groupwise Grading：GRS 与 GAR', ch: 'mimo', sec: 'p6-gar', lines: ['feedback'], meta: 'MiMo-V2.6 §4.3',
+      s: 'GRS 用离线 rubric 把奖励写成 R_test · S_sol · S_beh；GAR 让一个 agentic grader 在组内给通过的补丁排序，按排序重新分配 advantage，λ 保证通过者的 advantage 总和不变，被确认作弊的轨迹在计算组统计量之前置 0。',
+      w: '这相当于字典序的奖励：先比通过与否，再比质量，避开了“质量分和测试分怎样加权”的问题。报告的消融里，不加评分时轮数和 token 数快速增长、提升停滞；加评分后提升持续到第 52 步。',
+      learn: ['λ 为什么保持总和不变', 'grader 的影响范围怎样被限制', '长度惩罚只加在高通过率的组上'],
+      pre: ['grpo', 'grader', 'shaping'], links: [] },
+    { id: 'sample-mixer', n: 'Sample Mixer：按来源速度分配并发', ch: 'mimo', sec: 'p7-eq', lines: ['sync', 'infra'], meta: 'MiMo-V2.6 §6.3',
+      s: '25 个数据来源的平均生成长度差 90 倍，rollout 时长差 66 倍。调度权重 w = α·B/r + (1 − α)·(B − A)₊/r：α = 1 只看目标，α = 0 只看缺口，报告启动时取 0.5。',
+      w: '配比定好了不等于每一步的 batch 按这个比例到齐；不专门调度，batch 里就全是快的来源。速度估计不准时（比如重启后），只看目标会多收、变慢，只看缺口会频繁改派。',
+      learn: ['开环与闭环两种分配', '预测式派发与 KV 容量', '重启后的偏差'],
+      pre: ['async', 'amdahl'], links: [] },
+    { id: 'router-freeze', n: '冻结 MoE router 与训推一致', ch: 'mimo', sec: 'p9-router', lines: ['sync'], meta: 'MiMo-V2.6 §5.4、§6.4',
+      s: 'router 可训练时，Pro 第 9 层 384 个专家的负载变异系数在前 20 步从 0.78 升到 2.0，冷专家从 0.5% 升到 22%；冻结后保持在约 0.7 和约 1%。报告还用 R3 路由重放、top-p 候选集重放、对专家量化再反量化，让训练和推理看到同一个模型。',
+      w: '异步、长轨迹、MoE 让训练的模型和生成的模型越来越不像同一个：算法要么放宽容忍（四界裁剪），要么消除差别（冻结 router、各种重放）。',
+      learn: ['router 漂移的三个指标', '训推一致的几项措施', '四界裁剪'],
+      pre: ['mismatch', 'r3'], links: [] },
   ];
 
   /* 时间不够时先掌握的知识点，按章排列。 */
-  const ROUTE = ['pg', 'baseline', 'ppo', 'grpo', 'policy-harness', 'rollout', 'multiturn', 'loss-mask', 'env-four', 'reset', 'planes', 'async', 'staleness', 'mismatch', 'verifier', 'hacking', 'credit', 'score-claims'];
+  const ROUTE = ['pg', 'baseline', 'ppo', 'grpo', 'policy-harness', 'rollout', 'multiturn', 'loss-mask', 'env-four', 'reset', 'harness-seq', 'cold-start', 'planes', 'async', 'staleness', 'mismatch', 'verifier', 'hacking', 'credit', 'score-claims'];
 
   window.AGENTIC_MAP = { LINES, POINTS, ROUTE };
 })();

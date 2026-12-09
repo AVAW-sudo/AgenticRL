@@ -1,0 +1,50 @@
+
+<!-- ============================ 11 ============================ -->
+<section class="part" id="p11" style="--lc:#00a05a">
+<h2><span class="dot"></span>11. 结果与开放：Table 3、Table 6 与开源环境</h2>
+<p class="lede">结论先行：和上一代比，提升非常大，DeepSWE v1.1 从 19.0 升到 71.9（Table 3）。和闭源的前沿模型比，V2.6-Pro 在 10 个有对照的 benchmark 里有 2 个最高，其余大多落后几分，漏洞利用（ExploitBench）落后最多。对想复现的人，更有用的是第二部分：一个 9B 蒸馏模型的完整 SFT + RL 流程，加上约 7,700 个开源 RL 环境。</p>
+
+<h3 id="p11-t3">11.1 Table 3：和谁比、差多少</h3>
+<figure class="fig lab" id="fig-p11">
+<div class="fig-h">选一个 benchmark，看六个模型的分数</div>
+<p class="fig-s">数字全部来自 Table 3。表里没有写指标（pass@1 还是 avg@k），对比模型的设置（harness、思考预算）也没有说明；对比模型的名字按表头简写。“–”表示表里没有这一格。</p>
+<div class="ctrl" id="m11Btns"><span class="lab">benchmark</span><button class="sg" data-tb="0" aria-pressed="true">DeepSWE v1.1</button><button class="sg" data-tb="1" aria-pressed="false">ProgramBench</button><button class="sg" data-tb="2" aria-pressed="false">MiMo Code Bench</button><button class="sg" data-tb="3" aria-pressed="false">AutomationBench</button><button class="sg" data-tb="4" aria-pressed="false">Toolathlon-Verified</button><button class="sg" data-tb="5" aria-pressed="false">Terminal Bench 2.1</button><button class="sg" data-tb="6" aria-pressed="false">Terminal Bench 4.0</button><button class="sg" data-tb="7" aria-pressed="false">OSWorld-Verified</button><button class="sg" data-tb="8" aria-pressed="false">CyberGym</button><button class="sg" data-tb="9" aria-pressed="false">ExploitBench</button><button class="sg" data-tb="10" aria-pressed="false">MiMo Visual Coding</button></div>
+<div class="bars wide" id="m11Bars"></div>
+<div class="out" id="m11Out"></div>
+<figcaption><b>看什么：</b>在 10 个有外部对照的 benchmark 里，V2.6-Pro 只在 AutomationBench（53.1）和 Terminal Bench 2.1（89.9）上最高；差得最多的是 ExploitBench，47.9 对 78.5。Flash 的激活参数只有 Pro 的三分之一多一点，可 11 个 benchmark 里有 8 个只比 Pro 低 0.5 到 4.0 分；ExploitBench 例外，低 22.6 分；CyberGym 上 Flash 反而高 1.1 分。CyberGym 只有 MiMo 自己的三个分数：报告说它用 §4.2.4 的方法修正了 CyberGym 里有问题的评测环境（Table 3 脚注），所以这一行和其他地方报告的 CyberGym 分数不能直接比较。</figcaption>
+</figure>
+<p>还有一处对不上：§4.1 和 Fig 3 说 DeepSWE 上 Pro 从 58.4 升到 72.6、Flash 从 48.7 升到 65.7（avg@3），而 Table 3 里两者是 71.9 和 67.9。Flash 在 Table 3 里比 Fig 3 的终点还高 2.2 分。可能是两处的指标或评测设置不同，报告没有解释。</p>
+
+<h3 id="p11-9b">11.2 一个可以复现的流程：9B 蒸馏 + RL（§7）</h3>
+<p>报告的开源部分用 Qwen3.5-9B 做底座，先做蒸馏 SFT（Table 4：77.4B token，27.2B 算 loss），再做 RL，四个训练 harness 一起训（§7.2）。三个阶段的分数在 Table 6：RL 在全部 11 个 benchmark 上都比 SFT 高。课程里有两处用了这组数字：</p>
+<ul>
+<li>第 6 章 <a href="learn-sft.html#sft-role">6.1</a> 的实验，比较 SFT 和 RL 各贡献了多少（Table 6）。</li>
+<li>第 14 章 <a href="scene-swe.html#p7">第 7 站</a>，看同一个 9B 模型在 7 个 harness 上的分数怎样变化（Table 7）。</li>
+</ul>
+
+<h3 id="p11-open">11.3 开源了什么</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">领域</th><th>Table 5 写的（§7.2）</th><th style="width:30%">Hugging Face 数据卡写的</th></tr></thead>
+<tbody>
+<tr><td><strong>Code</strong></td><td>SWE 任务约 3k，执行测试判分</td><td>2.6k</td></tr>
+<tr><td><strong>Cyber</strong></td><td>漏洞复现约 1k，规则检查</td><td>1k</td></tr>
+<tr><td><strong>General</strong></td><td>知识工作约 1k，rubric 判分</td><td>989</td></tr>
+<tr><td><strong>Visual</strong></td><td>网页开发约 2k，视觉判分</td><td>2.09k</td></tr>
+<tr><td><strong>Music</strong></td><td>不在 Table 5 里，正文提到约 1k</td><td>1k</td></tr>
+<tr><td><strong>合计</strong></td><td>约 7k</td><td>7,684 行，parquet 12.1 GB，Apache-2.0</td></tr>
+</tbody></table></div>
+<p>数据卡（<a href="https://huggingface.co/datasets/XiaomiMiMo/MiMo-V2.6-RL-oss">MiMo-V2.6-RL-oss</a>）的每一行有 <code>data_source</code>、<code>ability</code>、<code>agent_name</code>、<code>prompt</code>、<code>reward_model</code>、<code>extra_info</code>（里面是 docker 镜像、工作目录、实例 id、题面）。2026-10-19 的更新说明：代码任务的镜像已经做过防 hack 的预处理，使用时保持 <code>anti_hack_cleanup: true</code>。也就是说，第 5 站的环境清理随环境一起开源了。训练代码在 <a href="https://github.com/XiaomiMiMo/verl">XiaomiMiMo/verl</a>，agent 循环在 <a href="https://github.com/XiaomiMiMo/mimoagent">XiaomiMiMo/mimoagent</a>，镜像在 <a href="https://hub.docker.com/r/xiaomimimo/mimo-v2.6-rl-oss">Docker Hub</a>。</p>
+
+<h3 id="p11-gaps">11.4 读报告时要留意的地方</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">哪里</th><th>情况</th></tr></thead>
+<tbody>
+<tr><td><strong>loss 的聚合方式</strong></td><td>§4.1 式 1 按 token 聚合（除以一组的 token 总数），§5.1 说用 prompt 内平均，Fig 8 的消融又写 token-mean。第 2 章 <a href="learn-llm-rl.html#llm-bias-len">2.4</a> 讲过这两种聚合对长度的偏好不同。</td></tr>
+<tr><td><strong>DeepSWE 的终点</strong></td><td>Fig 3 与 Table 3 不一致（见 11.1）。</td></tr>
+<tr><td><strong>grader 是谁</strong></td><td>§4.2.2 说通用任务的判分模型是 MiMo-V2.6-SFT；§4.3.2 的 GAR 用的是“经过 SFT 的 agentic grader”。两者是不是同一个模型，报告没有说明。</td></tr>
+<tr><td><strong>开源数量</strong></td><td>Table 5 与数据卡的条数不同（见 11.3），音乐任务不在 Table 5 里。</td></tr>
+<tr><td><strong>没有报告的</strong></td><td>训练的总步数和天数；Flash 的成本构成；去污染；难度估计；配比的来由；数据过滤、配比、难度的消融；长度惩罚、分段惩罚、λ 上限、熵阈值等参数的取值。</td></tr>
+</tbody></table></div>
+<p>本站的 <a href="env-sandbox-slime.html#s17">环境与沙箱精读 §17</a> 里有一张更早的 MiMo-V2.6 案例卡，部分数字来自发布页和第三方核算，与报告有出入：Flash 起点写成 48.8（报告是 48.7）；Flash 成本写成 0.85M 美元（报告是 0.9M）；每步 token 写成“约 2B 生成、3.5–3.7B”（报告是 2.7–3.7B 训练 token，生成 token 论文未报告）；“不到 6 天、30 步、75 万条轨迹”和“Flash +25%、Pro +12%”在报告里找不到。以本章为准。</p>
+<blockquote class="take why"><p>这份报告最能复现的不是 Table 3 的分数，而是工序和环境。</p><cite>原因：Table 3 的对比模型设置不明、指标没有标注，而且有一处和 Fig 3 对不上；Pro 和 Flash 的权重是否开源，报告也没有说。能拿到手的是：一套写清楚了的数据工序（第 2–6 站）、带着防 hack 清理的约 7,700 个环境、训练代码，以及一个从 SFT 到 RL 每一步都有数字的 9B 流程。边界：开源环境只是训练数据的一小部分（例如训练用的 OSS-Fuzz 实例有数万个，§4.2.4，开源的网络安全任务约 1k），用它们复现出的是 9B 的结果，不是 Pro 的结果；配比、难度、过滤这些没有消融的环节，复现时要自己做实验。</cite></blockquote>
+</section>

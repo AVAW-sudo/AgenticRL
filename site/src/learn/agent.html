@@ -54,7 +54,7 @@
 <path d="M750 104 V136" stroke="var(--ink2)" stroke-width="1.6" marker-end="url(#lpA)"/>
 <path d="M750 204 V292 H10 V105 H40" fill="none" stroke="var(--violet)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#lpA)"/>
 <text x="432" y="282" text-anchor="middle" font-size="12.5" fill="var(--ink)">学习循环：新权重 θ′ 同步给推理引擎，下一批 rollout 用新策略</text>
-<text x="432" y="318" text-anchor="middle" font-size="12" fill="var(--mute)">执行循环转很多圈，学习循环才转一圈；两者的节拍差，是第 6 章“异步”要处理的问题</text>
+<text x="432" y="318" text-anchor="middle" font-size="12" fill="var(--mute)">执行循环转很多圈，学习循环才转一圈；两者的节拍差，是第 8 章“异步”要处理的问题</text>
 </svg></div>
 <figcaption><b>读法：</b>harness 站在模型和环境中间，既把动作送出去，也把观测带回来，还负责记账。训练器只看到 harness 记下的轨迹，所以账记错了，训练就错了。逐步拆解一条轨迹怎样变成一次更新，见<a href="rollout.html#trajectory">九步图解</a>。</figcaption>
 </figure>
@@ -71,7 +71,7 @@
 <p>环境的那一项不含参数 θ。取对数再对 θ 求梯度，它直接消失，于是策略梯度和第 1 章完全一样：∇J = E[R(τ) · Σ<sub>k,t</sub> ∇log p<sub>θ</sub>(a<sub>k,t</sub> | h<sub>k,t</sub>)]。唯一的变化是：<strong>求和只跑过策略自己写的 token</strong>。下一节会看到，这句话在工程上就是 loss mask。</p>
 <div class="def"><span class="t">POMDP<small>部分可观测马尔可夫决策过程</small></span>
 <p>Partially Observable MDP。环境有自己的内部状态（文件系统、浏览器页面、数据库），模型只能通过观测看到其中一部分。第 2 章的 token MDP 里，状态就是前缀，完全可见；agent 任务里，模型的上下文只是它对世界的一份<strong>信念</strong>，而这份信念会被截断、被压缩、被子 agent 分叉。</p></div>
-<p>POMDP 这个视角解释了后面好几件事：观测太长要截断，等于丢掉一部分信念；压缩历史（compact）等于重写信念；同一段上下文在不同轨迹里可能对应不同的环境状态，这会给第 8 章的信用分配带来噪声。</p>
+<p>POMDP 这个视角解释了后面好几件事：观测太长要截断，等于丢掉一部分信念；压缩历史（compact）等于重写信念；同一段上下文在不同轨迹里可能对应不同的环境状态，这会给第 10 章的信用分配带来噪声。</p>
 <p>公式没变，但每个量的尺度都变了一到两个数量级：</p>
 <div class="tw"><table class="stack">
 <thead><tr><th>维度</th><th>单轮 RLVR</th><th>Agentic RL</th><th>直接后果</th></tr></thead>
@@ -79,8 +79,8 @@
 <tr><td>轨迹长度</td><td>10<sup>3</sup>–10<sup>4</sup> token</td><td>数十到数百轮，10<sup>4</sup>–10<sup>6</sup> token</td><td>显存和 KV cache 要按最长轨迹准备</td></tr>
 <tr><td>token 来源</td><td>全部由策略采样</td><td>策略、环境、模板交替</td><td>loss mask 成为训练正确的前提</td></tr>
 <tr><td>转移</td><td>确定的拼接</td><td>外部系统：有延迟、有随机性、会失败</td><td>同一串动作不保证同一个奖励</td></tr>
-<tr><td>奖励</td><td>结尾一次，毫秒级</td><td>结尾一次，但要在干净沙箱里跑测试，秒到分钟</td><td>奖励本身成了一个服务（第 7 章）</td></tr>
-<tr><td>墙钟时间</td><td>秒级</td><td>分钟级</td><td>同步训练几乎不可行（第 6 章）</td></tr>
+<tr><td>奖励</td><td>结尾一次，毫秒级</td><td>结尾一次，但要在干净沙箱里跑测试，秒到分钟</td><td>奖励本身成了一个服务（第 9 章）</td></tr>
+<tr><td>墙钟时间</td><td>秒级</td><td>分钟级</td><td>同步训练几乎不可行（第 8 章）</td></tr>
 <tr><td>GPU 占用</td><td>rollout 时间 ≈ 解码时间</td><td>大半时间在等沙箱和工具</td><td>环境放到外部 CPU 池</td></tr>
 </tbody></table></div>
 <p class="src">整理自 <a href="agentic-rl-slime.html#s2">Agentic RL 精读 §2</a>。那里的数字来自 slime 的 coding-agent 样例：上下文 64k、单轮输出上限 8k、最多 40 轮，agent 预算 1200 秒、评测 180 秒。</p>
@@ -92,7 +92,7 @@
 <div class="def"><span class="t">Loss mask</span>
 <p>和序列等长的一串 0/1。策略写的 token 为 1，参与策略梯度；环境返回的观测、harness 加的模板为 0，只作为上下文，不参与梯度。它不是一个技巧，而是上一节“环境项的梯度为零”的直接翻译。</p></div>
 <div class="def"><span class="t">Behavior log q</span>
-<p>推理引擎在采样那一刻给这个 token 的对数概率。第 1 章的重要性比值 π<sub>θ</sub> / π<sub>old</sub> 里，分母需要它；第 6 章的训推一致修正也需要它。它只能在生成时当场记下，事后重算得到的是训练引擎的概率，不是采样时的概率。观测 token 的 log q 填 0 占位。</p></div>
+<p>推理引擎在采样那一刻给这个 token 的对数概率。第 1 章的重要性比值 π<sub>θ</sub> / π<sub>old</sub> 里，分母需要它；第 8 章的训推一致修正也需要它。它只能在生成时当场记下，事后重算得到的是训练引擎的概率，不是采样时的概率。观测 token 的 log q 填 0 占位。</p></div>
 <p>在 agent 任务里，观测往往比动作长得多：模型写一行 <code>cat main.py</code>，工具可能返回几千个 token。下面这个实验让你看看一条轨迹里两种 token 各占多少。</p>
 
 <figure class="fig lab" id="fig-mask">
@@ -155,7 +155,7 @@
 <text x="530" y="270">模型当时是看着思考段写下后面的内容的；</text><text x="530" y="288">删掉它，训练时的条件就和采样时不同</text>
 </g>
 </svg></div>
-<figcaption><b>读法：</b>三种漂移的共同后果是：训练器算 p<sub>θ</sub>(a | h) 时用的 h 或 a，已经不是采样那一刻的 h 或 a。这和精度、kernel 带来的数值差异是两类问题：数值差异可以用第 6 章的重要性比值修正，<strong>输入错位只能靠保留原始 token 来避免</strong>，一个比值修不回来。</figcaption>
+<figcaption><b>读法：</b>三种漂移的共同后果是：训练器算 p<sub>θ</sub>(a | h) 时用的 h 或 a，已经不是采样那一刻的 h 或 a。这和精度、kernel 带来的数值差异是两类问题：数值差异可以用第 8 章的重要性比值修正，<strong>输入错位只能靠保留原始 token 来避免</strong>，一个比值修不回来。</figcaption>
 </figure>
 <div class="def"><span class="t">TITO<small>token in, token out</small></span>
 <p>本站对“训练用的 token 必须就是采样出的 token”这一原则的简称。做法是在 harness 和推理引擎之间放一层 <strong>adapter</strong>：它收消息历史，用服务模型的 chat template 渲染成 token 发给引擎，拿回采样的 token 和 log q 原样存下；客户端下一轮回传历史时，如果历史没被改动，就复用上一轮存下的 token，只渲染新增的部分。</p></div>
@@ -168,7 +168,7 @@
 <div class="rg"><span>每轮新增的观测（token）</span><b id="pfOV">1500</b><input type="range" id="pfO" min="100" max="8000" step="100" value="1500" aria-label="每轮观测"></div>
 <div class="sx w560"><svg id="pfSvg" viewBox="0 0 820 260" role="img" aria-label="累计 prefill token 随轮数的变化"></svg></div>
 <div class="out" id="pfOut"></div>
-<figcaption><b>看什么：</b>灰线向上弯，蓝线是直线。复用的前提是新请求的前缀和引擎里缓存的 token 逐个相同：上图那三种漂移，任何一种都会让缓存失效。所以 TITO 同时管两件事：训练正确，推理便宜。把同一会话送到同一个引擎的做法叫<strong>会话亲和路由</strong>，第 5 章讲 serving 时还会遇到。</figcaption>
+<figcaption><b>看什么：</b>灰线向上弯，蓝线是直线。复用的前提是新请求的前缀和引擎里缓存的 token 逐个相同：上图那三种漂移，任何一种都会让缓存失效。所以 TITO 同时管两件事：训练正确，推理便宜。把同一会话送到同一个引擎的做法叫<strong>会话亲和路由</strong>，第 7 章讲 serving 时还会遇到。</figcaption>
 </figure>
 
 <blockquote class="take"><p>Agentic RL 的第一个 bug，通常不在算法里，而在“训练器读到的 token 是不是模型当时写下的 token”。</p><cite>算法论文默认这件事是对的，因为在单轮 RLVR 里它几乎自动成立。到了多轮，harness、chat template、客户端、历史压缩，每一层都可能悄悄改写 token；改写之后训练照样能跑，loss 照样下降，只是优化的对象不对了。这类错误不会报错，只会让训练“莫名其妙地不稳定”。先确认记录是对的，再讨论 advantage 怎么算。</cite></blockquote>
@@ -186,7 +186,7 @@
 <tr><td>墙钟时间</td><td>agent 1200 秒，评测 180 秒</td><td>超时，标记为失败或中止</td><td>超时样本不应作为负例进入梯度</td></tr>
 </tbody></table></div>
 <p class="src">数字来自 <a href="agentic-rl-slime.html#s7">Agentic RL 精读 §7</a>。</p>
-<p>注意第三行和第四行的区别。轮数用完是模型自己的问题：它在规定的步数里没做完，按产物评测、拿到低分是合理的。墙钟超时则可能是沙箱慢、网络卡，和模型无关；把它记成 0 分，等于惩罚模型运气不好。第 7 章会专门讲“噪声不是负奖励”。</p>
+<p>注意第三行和第四行的区别。轮数用完是模型自己的问题：它在规定的步数里没做完，按产物评测、拿到低分是合理的。墙钟超时则可能是沙箱慢、网络卡，和模型无关；把它记成 0 分，等于惩罚模型运气不好。第 9 章会专门讲“噪声不是负奖励”。</p>
 <p>即使是合理的截断，也会改变模型学到的东西。下面这个实验里，每条轨迹做完任务需要的轮数服从一个长尾分布，超过上限的轨迹被截断、记 0 分：</p>
 <figure class="fig lab" id="fig-budget">
 <div class="fig-h">最大轮数设多少，会改变模型学到“做完”还是“做快”</div>
@@ -195,7 +195,7 @@
 <div class="rg"><span>任务需要轮数的中位数</span><b id="bgNV">12</b><input type="range" id="bgN" min="3" max="30" step="1" value="12" aria-label="需要轮数中位数"></div>
 <div class="sx w560"><svg id="bgSvg" viewBox="0 0 820 250" role="img" aria-label="需要轮数的分布与截断位置"></svg></div>
 <div class="out" id="bgOut"></div>
-<figcaption><b>看什么：</b>把上限拉到和中位数一样，一半的轨迹被截断。这些轨迹在组内拿到负的 advantage，GRPO 会把模型推向“轮数少的做法”。如果任务真的能用更少的步数做完，这是好事，模型学会了效率；如果做不到，模型学到的就是“匆忙收尾”。上限松一点，代价是每条轨迹更贵、长尾更重（第 6 章）。</figcaption>
+<figcaption><b>看什么：</b>把上限拉到和中位数一样，一半的轨迹被截断。这些轨迹在组内拿到负的 advantage，GRPO 会把模型推向“轮数少的做法”。如果任务真的能用更少的步数做完，这是好事，模型学会了效率；如果做不到，模型学到的就是“匆忙收尾”。上限松一点，代价是每条轨迹更贵、长尾更重（第 8 章）。</figcaption>
 </figure>
 <blockquote class="take"><p>预算是奖励函数的一部分，只是没写在奖励函数里。</p><cite>奖励函数说“做对得 1 分”，轮数上限补了一句“而且要在 K 轮内”，上下文上限又补了一句“而且要在压缩以后还记得做到哪了”。模型优化的是这些条件加在一起的结果。读一篇 agent RL 论文，看奖励怎么定义之外，还要看它的轮数、上下文和时间预算，以及被截断、超时的样本怎么计分。</cite></blockquote>
 <h3 id="ag-branch">一次运行，多个片段</h3>

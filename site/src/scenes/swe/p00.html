@@ -1,0 +1,69 @@
+</head>
+<body>
+<header class="hero" id="top">
+<div class="hero-in">
+<h1>SWE Agent 后训练拆解：从一个 issue 到一个被测试认可的补丁</h1>
+<p class="thesis">一句话版本：<strong>SWE 是 agent RL 里奖励最“硬”的场景：补丁对不对，跑一遍测试就知道。</strong>正因为奖励看起来可靠，难点都挪到了别处：<strong>任务怎样大批量地造出来、每个任务的仓库镜像怎样存得下、测试本身会不会说谎</strong>；以及一条三四十步的轨迹只拿到一个 0 或 1 时，哪一次编辑该被记功。后半篇的选型，都从这几件事倒推。</p>
+<p class="caveat">说明：SWE Agent 指在真实代码仓库里读代码、跑命令、改文件，最后提交一个补丁的 agent。本文的依据是公开论文和博客（SWE-bench、SWE-agent、SWE-Gym、R2E-Gym、SWE-smith、SWE-RL、DeepSWE、Kimi-Dev、MiMo-V2.6），链接写在正文里；数字都注明出处，不同工作的底座、harness、评测口径不同，横向比较时会单独提醒。贯穿全文的例子（tinycal 仓库）是虚构的，用来把各站串起来。标 <span class="tag c"></span> 的词是本文为讨论方便起的名字；标 <span class="tag d"></span> 的数字是示意。</p>
+<figure class="metro" aria-label="全文线路图">
+<div class="mbox" id="metro"></div>
+<div class="legend"><span><i style="background:#0a5cff"></i>通用后训练</span><span><i style="background:#e6261f"></i>SWE 场景特有</span><span><i style="background:#ffb400"></i>选型与协同</span><span><i style="background:#00a05a"></i>落地与迭代</span></div>
+</figure>
+</div>
+</header>
+<nav class="pnav" id="pnav" aria-label="分节"></nav>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="目录"></nav>
+<article id="doc">
+
+<!-- ============================ 0 ============================ -->
+<section class="part" id="p0" style="--lc:var(--ink)">
+<h2><span class="dot"></span>0. 先把环境和几个词讲清楚</h2>
+<p class="lede">后训练方案从环境倒推。这一部分先说明 SWE agent 面对的是什么样的环境，再约定后文反复用到的词，最后给出一条贯穿全文的 12 步轨迹：SFT 的 loss mask、测试打分、编辑的功过分配，都在它身上做。</p>
+
+<h3 id="p0-env">0.1 SWE agent 所处的环境有五个特点</h3>
+<div class="def"><span class="t">SWE 任务<small>以 SWE-bench 为原型</small></span><p>给定一个仓库在某次提交时的快照和一段问题描述（通常来自 GitHub issue），agent 要在仓库里改代码。评测时把一组隐藏的测试放进去跑：<strong>FAIL_TO_PASS</strong>（F2P）测试在修复前失败、修复后应通过；<strong>PASS_TO_PASS</strong>（P2P）测试修复前后都应通过。补丁能被应用，且两组测试全部通过，这道题才算 <strong>resolved</strong>。SWE-bench 有 2,294 道题，来自 12 个 Python 仓库（<a href="https://arxiv.org/abs/2310.06770">SWE-bench</a>）。</p></div>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">环境特点</th><th>具体表现</th><th style="width:34%">对后训练意味着什么</th></tr></thead>
+<tbody>
+<tr><td><strong>状态是一整个仓库</strong></td><td>代码、依赖、构建产物、git 历史。每道题要一个装好依赖、能跑测试的环境；SWE-Gym 的 2,438 个任务镜像约 6 TB（<a href="https://arxiv.org/abs/2412.21139">SWE-Gym</a>）。</td><td>镜像的构建、存储和分发是 Infra 的大头（第 3 站）；同仓库共享镜像能省两个数量级（第 9 站）。</td></tr>
+<tr><td><strong>观测是文本，但很长</strong></td><td>文件内容、搜索结果、测试输出、traceback。SWE-Gym 的教师轨迹平均约 19 轮、约 19,000 token。</td><td>工具要控制输出长度，历史要折叠（第 4 站）；长轨迹带来长尾和截断（第 2、3 站）。</td></tr>
+<tr><td><strong>动作的后果可以回滚</strong></td><td>改文件、跑命令都在容器里，<code>git</code> 能看到全部改动；最终产物就是一个 diff。</td><td>比 CUA 便宜得多：重置就是丢掉容器，评测只看 diff（第 5 站）。但容器里有网络、有 git 历史，答案可能就在里面（第 5 站）。</td></tr>
+<tr><td><strong>结果能执行验证，但测试不完整</strong></td><td>F2P、P2P 测试能自动判分；可测试只覆盖一部分行为。OpenAI 标注 SWE-bench 时，61.1% 的样本被标出 F2P 测试可能错判正确的解法（<a href="https://openai.com/index/introducing-swe-bench-verified/">SWE-bench Verified</a>）。</td><td>奖励以测试为主，但要处理“测试太严”和“测试太松”两类错误（第 5 站）。</td></tr>
+<tr><td><strong>任务可以批量合成</strong></td><td>从 PR 挖、从提交反推、往能跑测试的仓库里注入 bug。SWE-smith 用约 $1,360 的 API 费用合成了 50,137 个任务（<a href="https://arxiv.org/abs/2504.21798">SWE-smith</a>）。</td><td>数据量不再是瓶颈，任务的难度分布和真实性才是（第 1、9 站）。</td></tr>
+</tbody></table></div>
+<p>和第 13 章的 CUA 比，SWE 把“观测是像素、动作是坐标”这两件最难的事换成了文本和命令，所以 SFT 不需要大规模的感知数据，RL 也不用处理“点偏了”。代价转移到了环境侧：每道题都是一个要装好依赖的仓库，题面和测试都可能出错。</p>
+
+<h3 id="p0-words">0.2 后文反复用到的词</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">术语</th><th>含义</th><th style="width:28%">在下面的例子里</th></tr></thead>
+<tbody>
+<tr><td><strong>Instance</strong>（任务实例）</td><td>一道题：仓库 + 基准提交 + 题面 + 隐藏测试 + 参考补丁</td><td>tinycal 的 issue #42</td></tr>
+<tr><td><strong>Base commit</strong></td><td>题目开始时仓库所在的提交；git 历史只保留到这里</td><td>修复提交的前一个</td></tr>
+<tr><td><strong>Patch / Diff</strong></td><td>agent 的最终产物：相对基准提交的改动</td><td>改 <code>parse.py</code> 的 9 行</td></tr>
+<tr><td><strong>F2P / P2P</strong></td><td>见上面的定义块</td><td>1 个 F2P，31 个 P2P</td></tr>
+<tr><td><strong>Resolved / Pass@k / Best@k</strong></td><td>是否解决；k 次里至少一次解决；k 次里由 verifier 挑一次，挑中的是否解决</td><td>第 11 站</td></tr>
+<tr><td><strong>Scaffold / Harness</strong></td><td>agent 的工具和循环（第 5 章）；SWE 文献里多叫 scaffold</td><td>SWE-agent 式的 ACI</td></tr>
+<tr><td><strong>Reproduction script</strong>（复现脚本）</td><td>agent 自己写的、能触发问题的小脚本</td><td>T3 的 <code>repro.py</code></td></tr>
+</tbody></table></div>
+
+<h3 id="p0-ex">0.3 贯穿全文的例子：tinycal 的 2 月 29 日</h3>
+<p>一个虚构的小日期库 tinycal，issue #42 写道：“<code>parse('2023-02-29')</code> 没有报错，返回了 2023-03-01。”原因是校验日期时用了一张写死的月份天数表，2 月永远是 29 天。下面是一条 12 步的成功轨迹，后文各站都会回到它。</p>
+<ol class="log">
+<li><span class="tn">T1</span><span class="act">找解析函数：<code>search_dir "def parse" tinycal/</code></span><span class="res">命中 <code>tinycal/parse.py:12</code>。</span></li>
+<li><span class="tn">T2</span><span class="act">打开文件：<code>open tinycal/parse.py</code></span><span class="res">看到 <code>if day &gt; DAYS[month]</code>，而 <code>DAYS[2] = 29</code>。</span></li>
+<li><span class="tn">T3</span><span class="act">写复现脚本：<code>create repro.py</code></span><span class="res">文件建好。</span></li>
+<li><span class="tn">T4</span><span class="act"><code>python repro.py</code></span><span class="res">打印 2023-03-01：问题复现。</span></li>
+<li><span class="tn">T5</span><span class="act">改校验：<code>edit 18:18</code>，少写了一个右括号</span><span class="res">Linter 拒绝这次编辑，返回语法错误和原文。<span class="tag r">Agent 自己的错，守卫拦下</span></span></li>
+<li><span class="tn">T6</span><span class="act">重新编辑，加一个 <code>days_in_month(year, month)</code>，闰年规则写成“能被 4 整除且不能被 100 整除”</span><span class="res">编辑生效。</span></li>
+<li><span class="tn">T7</span><span class="act"><code>python repro.py</code></span><span class="res">抛出 <code>ValueError</code>：issue 里的情况修好了。</span></li>
+<li><span class="tn">T8</span><span class="act">跑已有测试：<code>pytest tests/</code></span><span class="res">1 个失败：<code>test_century_leap</code>，2000-02-29 被判成非法。<span class="tag b">修了一处、弄坏一处</span></span></li>
+<li><span class="tn">T9</span><span class="act">补上“或者能被 400 整除”</span><span class="res">编辑生效。</span></li>
+<li><span class="tn">T10</span><span class="act"><code>pytest tests/</code></span><span class="res">全部通过。</span></li>
+<li><span class="tn">T11</span><span class="act">删掉复现脚本：<code>rm repro.py</code></span><span class="res">工作区只剩对 <code>parse.py</code> 的改动。</span></li>
+<li><span class="tn">T12</span><span class="act"><code>submit</code></span><span class="res">评测在新容器里应用 diff、注入隐藏测试：F2P 1 个通过，P2P 31 个通过，resolved = 1。</span></li>
+</ol>
+<p>这条轨迹里有三种值得分开看的步：T5 是被守卫拦下的错误，T6 是一次“对了一半”的编辑，T8 是测试发现的回归。轨迹最终成功，奖励是 1；可这三步该不该被奖励，是第 1、5、6 站要回答的问题。</p>
+
+<blockquote class="take"><p>SWE 的奖励最硬，所以它的问题最容易被误以为已经解决。</p><cite>“跑测试”给出的是一个确定的 0 或 1，看上去比 judge 打分可靠得多。但这个确定性只保证“测试说了什么”，不保证“测试说得对”：测试会漏掉回归（T6 那样只修一半的补丁，如果没有 <code>test_century_leap</code> 就拿满分），也会错判正确的写法，还会被读取 git 历史、安装上游版本这类方式绕过。边界：在测试写得好、环境封得严的仓库里，这些问题确实很小；本文后半篇的很多设计，就是在把一般的仓库变成这样的仓库。</cite></blockquote>
+</section>

@@ -1,6 +1,6 @@
 # 阅读站：Great RL
 
-一门十一章的课程（九章原理 + 即梦、CUA 两个场景），加上 RL Infra 精读五篇、一页图解、一篇配套阅读和十一篇调研原文，放进同一个站点。视觉参照用户喜欢的 [nano-ai.tech/map](https://nano-ai.tech/map/)：白底、全站衬线、顶部居中导航、细边框圆角卡片，黄色只标“当前位置”和要点，方向色只区分类别。
+一门十五章的课程（十一章原理 + 即梦、CUA、SWE Agent、MiMo-V2.6 四个场景），加上 RL Infra 精读五篇、一页图解、一篇配套阅读和十一篇调研原文，放进同一个站点。视觉参照用户喜欢的 [nano-ai.tech/map](https://nano-ai.tech/map/)：白底、全站衬线、顶部居中导航、细边框圆角卡片，黄色只标“当前位置”和要点，方向色只区分类别。
 
 ## 站点结构
 
@@ -8,8 +8,8 @@
 
 |顶栏|是什么|怎样对应课程|
 |---|---|---|
-|原理|第 1–9 章：前八章各讲一个零件，第 9 章讲怎样读一项新工作|就是课程本身|
-|场景|第 10–11 章：即梦、CUA，把零件装进真实产品|就是课程本身，章号接着原理往下数|
+|原理|第 1–11 章：前十章各讲一个零件（第 5 章 Agent Harness、第 6 章 Agentic SFT 接在环境之后），第 11 章讲怎样读一项新工作|就是课程本身|
+|场景|第 12–15 章：即梦、CUA、SWE Agent 把零件装进真实产品；MiMo-V2.6 逐条拆一份公开的技术报告，重点是数据工程|就是课程本身，章号接着原理往下数|
 |路线图|知识点卡片，一章一站|每个知识点标明在哪一章哪一节，“先读这里”跳到那一节，“深入读”再给精读和原文|
 |资料库|课程以外的全部材料：图解、精读、配套阅读、调研原文、早期导读（存档）|每章末尾的“延伸阅读”和资料库“按章找”出自同一份 `library.json`，下面再按类型列一遍|
 
@@ -21,7 +21,7 @@
 |---|---|
 |`index.html` 首页|`site/src/index.html`、`home.js`（示意轨迹的高亮动画）、`home.css`；课程线路图由 `course.json` 生成|
 |`learn-*.html` 原理章节|`site/src/learn/<名字>.html`（正文）和同名 `.js`（本章的动手实验），套 `book.css`、`book-lib.js`、`book.js`，见下文“课程”；末尾的“延伸阅读”由构建从 `library.json` 生成|
-|`scene-dreamina.html`、`scene-cua.html` 场景章节|`site/src/scenes/<名字>/`：`p00.html`…（按序拼接的正文）、`cfg.js`（站点条、分组、姊妹页）、`page.js` 与 `page_x*.js`（交互）；与单独发布的两个 artifact 同源；“延伸阅读”同上|
+|`scene-dreamina.html`、`scene-cua.html`、`scene-swe.html`、`scene-mimo.html` 场景章节|`site/src/scenes/<名字>/`：`p00.html`…（按序拼接的正文）、`cfg.js`（站点条、分组、姊妹页）、`page.js` 与 `page_x*.js`（交互）；即梦、CUA 与单独发布的两个 artifact 同源，SWE、MiMo 目前只有站点版；“延伸阅读”同上|
 |`map.html` 路线图|`site/src/map.html`、`map-data.js`（知识点数据，每项写 `ch` 章和 `sec` 小节锚点）、`map.js`（阶段条、先掌握这些、按方向看、详情抽屉）；构建把每章的章号、标题、颜色、小节标题和带动手实验的小节写进 `window.COURSE_STAGES`，“可操作”标记和小节号都由它算出|
 |`library.html` 资料库|`site/src/library.json`（`types` 类型、`items` 每份材料的地址、日期和一句说明、`chapters` 每章读完接着读哪几份、读哪一节、为什么）、`library.css`|
 |`rollout.html` 图解|`site/src/rollout.html`（九步正文）、`rollout-math.js`（advantage、ρ、TIS、clip、损失的纯计算，Node 测试也读它）、`rollout.js`（共用状态、表格、逐格说明）、`rollout.css`|
@@ -44,7 +44,7 @@
 
 同名 `.js` 在 `book-lib.js` 之后运行，可以直接用 `$`、`$$`、`el`、`tx`（SVG 元素与文字）、`sgn`、`num`、`pct`、`rngFrom(seed)`（可复现的随机数）、`clear`、`pressGroup`；每个实验包在自己的 IIFE 里，开头判断元素是否存在。图注和正文里引用的数字，先在 Node 里用同一份公式算一遍再写。
 
-场景页（即梦、CUA）另有单独发布的 artifact 版本，保留原样式和自带的深浅色切换：`python scripts/site/build.py --standalone <目录>` 会额外写出 `dreamina_agent.html`、`cua_agent.html`（`course.json` 里的 `standalone` 字段指定文件名，外壳在 `scenes/standalone/`）。站点里两个场景互相链接，独立版通过 `cfg.js` 的 `sister` 链到对方的 artifact 地址。
+场景页里即梦、CUA 另有单独发布的 artifact 版本（SWE、MiMo 没有，`course.json` 里也没有 `standalone` 字段），保留原样式和自带的深浅色切换：`python scripts/site/build.py --standalone <目录>` 会额外写出 `dreamina_agent.html`、`cua_agent.html`（`course.json` 里的 `standalone` 字段指定文件名，外壳在 `scenes/standalone/`）。站点里两个场景互相链接，独立版通过 `cfg.js` 的 `sister` 链到对方的 artifact 地址。
 
 ## 构建与发布
 

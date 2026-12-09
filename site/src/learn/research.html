@@ -1,6 +1,6 @@
 <header class="chead">
 <h1>研究判断：怎样读一篇 agent RL 论文</h1>
-<p class="thesis">前八章讲的是机制。这一章换一个角度：拿到一篇新论文、一个新框架、一个新名词，怎样判断它到底改了什么、分数的提高支持哪一种进步、它的新意是不是一个老问题换了名字。这一章不推荐研究方向；本站的候选方向单独放在调研原文里，标为待验证，这里只提供读的方法。</p>
+<p class="thesis">前十章讲的是机制。这一章换一个角度：拿到一篇新论文、一个新框架、一个新名词，怎样判断它到底改了什么、分数的提高支持哪一种进步、它的新意是不是一个老问题换了名字。这一章不推荐研究方向；本站的候选方向单独放在调研原文里，标为待验证，这里只提供读的方法。</p>
 <div class="goals">
 <div><div class="gh">读完这一章，你应该能</div>
 <ul>
@@ -10,12 +10,12 @@
 <li>把 harness、memory、world model 这些新名词对应到经典问题，并说出类比在哪里失效</li>
 <li>按环境“能怎样试错”来判断一个领域的进展</li>
 </ul></div>
-<div class="pre"><div class="gh">先修</div><p><a href="learn-agent.html"><b>3</b>从生成到 Agent</a> <a href="learn-reward.html"><b>7</b>奖励</a> <a href="learn-credit.html"><b>8</b>信用分配</a></p><p>其余各章读过越多，这一章的例子越容易对上号。</p></div>
+<div class="pre"><div class="gh">先修</div><p><a href="learn-agent.html"><b>3</b>从生成到 Agent</a> <a href="learn-reward.html"><b>9</b>奖励</a> <a href="learn-credit.html"><b>10</b>信用分配</a></p><p>其余各章读过越多，这一章的例子越容易对上号。</p></div>
 </div>
 </header>
 
 <section class="part" id="rs-where">
-<h2><span class="dot"></span>9.1 先找它改了哪一步</h2>
+<h2><span class="dot"></span>11.1 先找它改了哪一步</h2>
 <p class="lede">agent 改一份文件，最后没通过检查，得了 0 分。只凭这个 0 分，模型不知道是改错了内容、忘了保存，还是检查程序读错了文件。</p>
 <p>想用这次失败改进模型，至少要回答三件事：它当时看见了什么，任务到底做对了多少，哪些动作该被鼓励或减少。近期的工作大致就是在分别处理这三件事里出的错。沿着第 3 章那条链（policy → harness → rollout → trajectory → verifier → learner）给它们归类，可以分成四种：</p>
 <div class="tw"><table class="stack k1">
@@ -32,15 +32,15 @@
 </section>
 
 <section class="part" id="rs-score">
-<h2><span class="dot"></span>9.2 分数变化支持哪一种进步</h2>
+<h2><span class="dot"></span>11.2 分数变化支持哪一种进步</h2>
 <p class="lede">同一个 benchmark 上分数高了 8 个点。这 8 个点可能来自模型，可能来自工具，可能来自 harness，也可能来自评分器换了。</p>
 <p>一个具体的例子。VideoGen-Agent 训练模型去选择和调用视频工具（不训练视频生成器本身）：固定工具时，从 SFT 到 RL，成绩从 69.2 到 75.6；接着保持策略不变、只换更强的工具，成绩到了 86.1。前一段说明在这个设置下 RL 有帮助，后一段说明工具本身的作用比 RL 还大。如果论文只报告“我们的系统从 69.2 到 86.1”，你就无从知道下一步该改模型还是该换工具。</p>
 <p>前面各章已经遇到过好几种“分数变了，但不是你以为的原因”：</p>
 <ul>
 <li><strong>Harness 换了</strong>：同一个 9B 模型在不同 harness 下 SWE-bench 36.4 对 60.6（第 4 章）。</li>
-<li><strong>观测变多了</strong>：给模型多开一个查询工具，成功率提高可能只是信息变多（第 7 章）。</li>
+<li><strong>观测变多了</strong>：给模型多开一个查询工具，成功率提高可能只是信息变多（第 9 章）。</li>
 <li><strong>口径不同</strong>：MiMo 在 SWE-bench Verified 上报告的 avg@3 是每题三次尝试的平均，不是“三次里有一次成功”的 pass@3；pass@1 和 pass@16 也可以反向变化（第 2 章）。</li>
-<li><strong>判定方式变了</strong>：换一个 judge 模型，同样的输出可以得到不同的分数（第 7 章）。</li>
+<li><strong>判定方式变了</strong>：换一个 judge 模型，同样的输出可以得到不同的分数（第 9 章）。</li>
 <li><strong>预算不对齐</strong>：复杂方法多用了教师推理、检索、分支续跑，只对齐“主训练样本数”仍然是给了它更多预算。</li>
 </ul>
 <figure class="fig lab" id="fig-check">
@@ -54,23 +54,23 @@
 </section>
 
 <section class="part" id="rs-essence">
-<h2><span class="dot"></span>9.3 新名字背后的经典问题</h2>
+<h2><span class="dot"></span>11.3 新名字背后的经典问题</h2>
 <p class="lede">“Harness 像操作系统”“memory”“world model”“agent OS”……新名词很多。一个有用的读法是：先把它对应到一个经典问题，再看经典方法的条件在这里是否还成立。</p>
-<p>以“harness 像操作系统”为例。这个比喻有用的地方，是提醒你检查一些具体责任：几个任务同时运行时资源怎样分配，程序中断后怎样知道哪些操作已经完成。浏览器已经把新标题写入后台，回复却在途中丢了；harness 只看到超时，于是再点一次保存，用户就收到了两条通知。这是分布式系统里的老问题，第 7 章的 idempotency 就是它的标准概念。恢复一段对话记录，不能把外部系统恢复到操作之前。</p>
+<p>以“harness 像操作系统”为例。这个比喻有用的地方，是提醒你检查一些具体责任：几个任务同时运行时资源怎样分配，程序中断后怎样知道哪些操作已经完成。浏览器已经把新标题写入后台，回复却在途中丢了；harness 只看到超时，于是再点一次保存，用户就收到了两条通知。这是分布式系统里的老问题，第 9 章的 idempotency 就是它的标准概念。恢复一段对话记录，不能把外部系统恢复到操作之前。</p>
 <div class="tw"><table class="stack">
 <thead><tr><th>新名字</th><th>对应的经典问题</th><th>类比在哪里可能失效</th></tr></thead>
 <tbody>
 <tr><td>Harness / agent OS</td><td>调度、权限、故障恢复、幂等</td><td>只安排几个角色互相发消息，说不清超时怎样恢复、权限由谁限制时，“OS”只是比喻</td></tr>
 <tr><td>Memory / 上下文压缩</td><td>部分可观测下的信念状态（第 3 章的 POMDP）</td><td>摘要会删信息，和分页、缓存这类不丢信息的机制不同</td></tr>
 <tr><td>World model</td><td>预测动作后果的环境模型</td><td>用模型模拟反馈省掉真实执行时，策略可能学会利用模拟误差</td></tr>
-<tr><td>Credit assignment 新方法</td><td>baseline、方差与偏差的估计（第 1、8 章）</td><td>经典方法假设状态可观测、可以回到同一起点；网页和真实系统往往不满足</td></tr>
+<tr><td>Credit assignment 新方法</td><td>baseline、方差与偏差的估计（第 1、10 章）</td><td>经典方法假设状态可观测、可以回到同一起点；网页和真实系统往往不满足</td></tr>
 </tbody></table></div>
 <p class="src">对应关系是本站的分析，不是在宣布这些工作都没有新意。完整讨论与经典出处见<a href="reader.html#doc-essence">原文：本质与演进</a>。</p>
 <p>思想有先例，不等于今天做不出重要的工作。基础模型给了很多任务一个有用的起点，一次任务又变得更长、更贵，这些条件改变了哪些方法值得采用。一项工作可以提出更合适的学习目标，可以找出并修正一个过去没控制好的误差，也可以让原本太慢太贵的训练终于跑得起来：PagedAttention 借用分页的思想管理推理时的 KV cache，就是系统实现带来实际价值的例子。评价新意时，要说清它保留了什么、改变了什么、解决了什么限制。</p>
 </section>
 
 <section class="part" id="rs-env">
-<h2><span class="dot"></span>9.4 判断进展，先看环境允许怎样试错</h2>
+<h2><span class="dot"></span>11.4 判断进展，先看环境允许怎样试错</h2>
 <p class="lede">棋盘可以复制局面、分别试两个动作；真实网页可能已经把修改提交给了外部系统；机器人要花真实的时间把物体放回原处。它们都在做 RL，但“获得一次经验”的条件完全不同。</p>
 <p>所以讨论“agent RL 进展到哪了”，不宜画成一条进度条。更有用的是分别看五件事，每一件都对应前面的某一章：</p>
 <div class="tw"><table class="stack">
@@ -82,12 +82,12 @@
 <tr><td>经验能否改善后续行动</td><td>2、8</td><td>信用分配仍难</td><td>观测歧义让比较更难</td></tr>
 <tr><td>换任务后是否仍有效</td><td>4</td><td>换 harness 就可能掉分</td><td>换网站、换界面就可能掉分</td></tr>
 </tbody></table></div>
-<p class="src">定性判断，不是统计或排名；同一类任务内部也有差别，分类要看实际条件。另见第 10、11 章两个场景里的具体情形。</p>
-<blockquote class="take"><p>一个领域的瓶颈，往往不在算法，而在“能不能便宜地、可重复地试一次”。</p><cite>前八章反复出现同一个模式：信用分配难，是因为回不到同一个起点去比较两个动作；奖励不可信，是因为检查不到真实状态；训练慢，是因为一次试错要等几分钟的环境。算法能做的，是在给定的试错条件下更好地利用每一次经验；而改变试错条件本身（更好的沙箱、可恢复的状态、可靠的检查），常常带来更大的变化。判断一项进展时，先问它改变的是“怎样利用经验”，还是“能获得什么样的经验”。</cite></blockquote>
+<p class="src">定性判断，不是统计或排名；同一类任务内部也有差别，分类要看实际条件。另见第 12–15 章几个场景里的具体情形。</p>
+<blockquote class="take"><p>一个领域的瓶颈，往往不在算法，而在“能不能便宜地、可重复地试一次”。</p><cite>前十章反复出现同一个模式：信用分配难，是因为回不到同一个起点去比较两个动作；奖励不可信，是因为检查不到真实状态；训练慢，是因为一次试错要等几分钟的环境。算法能做的，是在给定的试错条件下更好地利用每一次经验；而改变试错条件本身（更好的沙箱、可恢复的状态、可靠的检查），常常带来更大的变化。判断一项进展时，先问它改变的是“怎样利用经验”，还是“能获得什么样的经验”。</cite></blockquote>
 </section>
 
 <section class="part" id="rs-recap">
-<h2><span class="dot"></span>9.5 小结与自测</h2>
+<h2><span class="dot"></span>11.5 小结与自测</h2>
 <div class="recap"><ol>
 <li>沿 policy → harness → rollout → verifier → learner 找一篇工作改了哪一环：训推一致、verifier、信用分配、计算预算。</li>
 <li>分数是整条链的乘积；模型、工具、harness、评分器、口径、预算，任何一项没固定，提高就难以归因。</li>

@@ -12,7 +12,9 @@
       "id": "agent", "name": "Agent", "sub": "从一次生成到一个循环", "color": "var(--c-red)", "hex": "#c4392e",
       "chapters": [
         { "kind": "chapter", "file": "learn-agent.html", "src": "learn/agent", "title": "从生成到 Agent", "sub": "轨迹、Harness 与 loss mask" },
-        { "kind": "chapter", "file": "learn-env.html", "src": "learn/env", "title": "环境", "sub": "任务、沙箱、Reset 与规模" }
+        { "kind": "chapter", "file": "learn-env.html", "src": "learn/env", "title": "环境", "sub": "任务、沙箱、Reset 与规模" },
+        { "kind": "chapter", "file": "learn-harness.html", "src": "learn/harness", "title": "Agent Harness", "sub": "工具、上下文、守卫与训推同构" },
+        { "kind": "chapter", "file": "learn-sft.html", "src": "learn/sft", "title": "Agentic SFT", "sub": "轨迹从哪来、学哪些 token、给 RL 留多少空间" }
       ]
     },
     {
@@ -39,7 +41,9 @@
       "id": "scenes", "name": "场景", "sub": "把零件装进真实产品", "color": "var(--c-teal)", "hex": "#0f8a7d",
       "chapters": [
         { "kind": "scene", "file": "scene-dreamina.html", "src": "scenes/dreamina", "title": "即梦：创作 Agent", "sub": "没有标准答案的 50 轮创作", "standalone": "dreamina_agent.html" },
-        { "kind": "scene", "file": "scene-cua.html", "src": "scenes/cua", "title": "CUA：操作电脑的 Agent", "sub": "截图、点击与验证脚本", "standalone": "cua_agent.html" }
+        { "kind": "scene", "file": "scene-cua.html", "src": "scenes/cua", "title": "CUA：操作电脑的 Agent", "sub": "截图、点击与验证脚本", "standalone": "cua_agent.html" },
+        { "kind": "scene", "file": "scene-swe.html", "src": "scenes/swe", "title": "SWE Agent：写代码的 Agent", "sub": "仓库、测试与一个补丁" },
+        { "kind": "scene", "file": "scene-mimo.html", "src": "scenes/mimo", "title": "MiMo-V2.6 RL 全解析", "sub": "一次公开大规模 Agentic RL 的数据工程" }
       ]
     }
   ]

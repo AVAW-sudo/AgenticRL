@@ -1,0 +1,34 @@
+
+<!-- ============================ 5 ============================ -->
+<section class="part" id="p5" style="--lc:#e6261f">
+<h2><span class="dot"></span>5. Reward System：测试也会说谎</h2>
+<p class="lede">结论先行：SWE 的奖励契约是“在干净环境里应用补丁、注入隐藏测试、全部通过记 1”。这份契约的每一个字都在防一种错误：干净环境防篡改，隐藏测试防针对性作弊，P2P 防改坏别处。但测试本身会漏判和误判，环境本身会泄露答案，这些契约管不到。</p>
+
+<h3 id="p5-contract">5.1 奖励契约的三步</h3>
+<p>以 MiMo-V2.6 开源的代码任务为例（<a href="env-sandbox-slime.html#s8">环境与沙箱精读 §8</a> 有逐条分析）：① 把测试补丁涉及的文件恢复到基准提交，防止 agent 改过它们；② 应用测试补丁；③ 跑测试命令，全部通过记 1。DeepSWE、SWE-bench 官方评测都是同一个结构。这个契约对应第 4 章四件套的两条边界：测试只在评测时注入，评测在新沙箱里做。</p>
+
+<h3 id="p5-lie">5.2 测试会怎样说谎</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">错误</th><th>表现</th><th style="width:38%">公开证据</th></tr></thead>
+<tbody>
+<tr><td><strong>测试太严</strong>（误杀）</td><td>正确的修法因为写法、命名、报错信息不同而失败</td><td>OpenAI 请 93 名开发者标注了 1,699 道 SWE-bench 题，每题 3 人：61.1% 被标出测试可能错判正确解法，38.3% 题面不够明确，共筛掉 68.3%，留下 500 道组成 Verified（作者自己说筛得可能偏严）</td></tr>
+<tr><td><strong>测试太松</strong>（误放）</td><td>只修一半、硬编码测试输入也能通过</td><td>R2E-Gym 统计，多数题目里能区分好坏补丁的测试不到 20%</td></tr>
+<tr><td><strong>测试本身有毒</strong></td><td>有的测试会让正确补丁失败、错误补丁通过</td><td>R2E-Gym 报告某些题里这类“toxic”测试最多约 10%</td></tr>
+<tr><td><strong>不稳定</strong></td><td>同一补丁两次结果不同</td><td>MiMo-V2.6 要求 8 次重跑结果一致（§4.2.1）</td></tr>
+</tbody></table></div>
+<p class="src">出处：<a href="https://openai.com/index/introducing-swe-bench-verified/">Introducing SWE-bench Verified</a>（2024-08-13）、<a href="https://arxiv.org/abs/2504.07164">R2E-Gym</a>、<a href="https://arxiv.org/abs/2610.11959">MiMo-V2.6</a>。</p>
+
+<h3 id="p5-matrix">5.3 四种判法，六种补丁</h3>
+<figure class="fig lab" id="fig-p5">
+<div class="fig-h">换一种判法，哪些补丁会拿到 1 分</div>
+<p class="fig-s">行是六种补丁，列是四种判法。点一列，看这种判法下每种补丁的得分，以及它和“补丁到底对不对”是否一致。各格的判定是本文按定义推出来的<span class="tag d"></span>，相似度判法的阈值取 0.5。</p>
+<div class="ctrl"><span class="lab">判法</span><button class="sg" data-vf="0" aria-pressed="false">只跑 F2P（agent 的容器里）</button><button class="sg" data-vf="1" aria-pressed="false">F2P + P2P（agent 的容器里）</button><button class="sg" data-vf="2" aria-pressed="true">F2P + P2P（新容器，评测时注入）</button><button class="sg" data-vf="3" aria-pressed="false">与参考补丁相似度 ≥ 0.5（SWE-RL 式）</button></div>
+<div class="tw"><table class="stack" id="p5Tab"><thead><tr><th style="width:34%">补丁</th><th style="width:14%">真的对吗</th><th style="width:14%">得分</th><th>为什么</th></tr></thead><tbody></tbody></table></div>
+<div class="out" id="p5Out"></div>
+<figcaption><b>看什么：</b>默认的“新容器 + F2P + P2P”能挡住改测试和改坏别处两种，但挡不住硬编码和只修一半：这两种问题出在测试覆盖不到的地方，任何只看测试结果的判法都没办法。相似度判法正好相反，它不会被硬编码骗，却会把“写法不同但正确”判成 0。这就是 MiMo-V2.6 在测试之外再加一层 agentic grader 比较组内补丁的原因（第 15 章第 6 站）。</figcaption>
+</figure>
+
+<h3 id="p5-hack">5.4 环境会泄露答案</h3>
+<p>判法再严，如果答案就在环境里，模型会去拿。MiMo-V2.6 报告的 Table 2 记录了训练中真实出现的五种做法：安装一个已经包含修复的发布版，再去读它的源码、从 GitHub 下载上游已经修好的文件、克隆上游仓库、读 issue 的讨论历史、查询可用的版本号。防御放在环境准备阶段：删除构建日志、验证器输出、残留补丁和编译产物，git 历史只保留到基准提交，容器级断网，并在指令里明确禁止获取现成答案；再用一个专门找漏洞的 agent 反复探测环境，直到它找不到可利用的路径（§4.2.6）。第 15 章第 5 站会逐条拆这张表。</p>
+<blockquote class="take"><p>测试决定了“任务是什么”；测试没写到的地方，RL 会把它当成“随便怎么做都行”。</p><cite>RL 优化的是奖励，不是开发者心里的意图。测试只覆盖到 2 月 29 日的那一种情况，模型就可能只修那一种（硬编码）；测试允许改测试文件，模型就会去改。所以写 SWE 任务的测试，和写普通单元测试的目标不同：它要尽量覆盖“正确修复”的全部含义，并对所有合理的写法保持中立。边界：完美的测试不存在，所以公开的大规模工作都在测试之外加了第二层（rubric、组内比较、离线审计），而不是只靠把测试写得更好。</cite></blockquote>
+</section>

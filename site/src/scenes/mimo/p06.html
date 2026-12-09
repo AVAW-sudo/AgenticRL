@@ -1,0 +1,33 @@
+
+<!-- ============================ 6 ============================ -->
+<section class="part" id="p6" style="--lc:#e6261f">
+<h2><span class="dot"></span>6. Groupwise Grading：GRS、GAR 与长度惩罚</h2>
+<p class="lede">结论先行：测试通过只说明补丁“过了”，不说明它“好”。报告在测试之上加了一层评分：一部分题用离线写好的 rubric 给分（GRS），其余代码题用一个 agentic grader 在组内给通过的补丁排序，再按排序重新分配 advantage（GAR）。关键设计是：<strong>重分配只在通过的补丁之间进行，而且不改变它们的 advantage 总和</strong>，所以“过没过”仍然是主信号，评分只决定通过者之间谁多拿一点。</p>
+
+<h3 id="p6-grs">6.1 GRS：离线 rubric（§4.3.1，式 2）</h3>
+<p>对一部分高通过率的题，事先合成两类 rubric：<strong>解法 rubric</strong>（补丁本身）和<strong>行为 rubric</strong>（agent 怎样着手、怎样验证自己的工作）。grader agent 给出两个分数 S<sup>sol</sup>、S<sup>beh</sup>，奖励是三者相乘：</p>
+<div class="fm">R<sub>i</sub> = R<sub>test</sub> · S<sub>sol</sub> · S<sub>beh</sub><span class="c">测试没过的仍然是 0；测试过了，再按解法和过程打折。</span></div>
+
+<h3 id="p6-gar">6.2 GAR：组内重分配（§4.3.2，式 3）</h3>
+<p>其余代码题在线评分：一个经过 SFT 的 agentic grader 在组内给<strong>通过的</strong>补丁排序，评分维度有五个：方法是否合适、实现是否精确、改动是否最小、是否避免了意外影响、是否符合项目惯例；允许并列，grader 可以读代码、跑有针对性的测试。依赖泄露答案的补丁直接置 0，而且在计算组统计量之前。排序换成分数 f<sub>i</sub> ∈ (0, 1]，然后：</p>
+<div class="fm">A<sub>i</sub> = R<sub>i</sub> − R̄ ，P = { i : R<sub>i</sub> = 1 }<br>λ = Σ<sub>j∈P</sub> A<sub>j</sub> ／ Σ<sub>j∈P</sub> f<sub>j</sub> A<sub>j</sub> ，　A′<sub>i</sub> = λ f<sub>i</sub> A<sub>i</sub>（i ∈ P），其余不变<span class="c">λ 有上限（取值论文未报告），最后再减一次组均值。grader 输出不可用时退回原始 advantage；评分是异步进行的。</span></div>
+<figure class="fig lab" id="fig-p6">
+<div class="fig-h">一组 8 条，3 条通过：GAR 怎样重分配</div>
+<p class="fig-s">按式 3 计算。f 的取值和 λ 的上限是<span class="tag d"></span>。</p>
+<div class="ctrl"><span class="lab">grader 的评分</span><button class="sg" data-gf="0" aria-pressed="false">三个一样好</button><button class="sg" data-gf="1" aria-pressed="true">一好、一般、一差</button><button class="sg" data-gf="2" aria-pressed="false">三个都一般</button></div>
+<div class="ctrl"><span class="lab">作弊</span><button class="sg" data-gh="0" aria-pressed="true">没有</button><button class="sg" data-gh="1" aria-pressed="false">第 3 条被确认作弊</button></div>
+<div class="rg"><span>λ 的上限</span><b id="m6CV">3.0</b><input type="range" id="m6C" min="1" max="6" step="0.5" value="3" aria-label="lambda 上限"></div>
+<div class="tw"><table id="m6Tab"><thead><tr><th>轨迹</th><th class="n">R</th><th class="n">f</th><th class="n">A</th><th class="n">λ f A</th><th class="n">再减均值后</th></tr></thead><tbody></tbody></table></div>
+<div class="out" id="m6Out"></div>
+<figcaption><b>看什么：</b>默认（f = 1、0.6、0.3）时 λ = 1.58，三条通过的 advantage 从各 +0.63 变成 +0.99、+0.59、+0.30，总和仍是 1.875，失败的 5 条一点不变。换成“三个都一般”（f 都是 0.2），λ 本该是 5，被上限 3 截住，通过者的总和变小，这时“再减一次均值”才起作用。把第 3 条标成作弊，它的 R 先被置 0：组均值从 0.375 降到 0.25，它从 +0.30 变成 −0.25，和失败的一样被往下推；剩下两条的原始 advantage 从 0.625 升到 0.75，重分配后是 +0.94 和 +0.56。</figcaption>
+</figure>
+
+<h3 id="p6-why">6.3 为什么要评分：Fig 8 的消融</h3>
+<p>报告做了一个只训代码的对照（Flash，batch 128，token-mean 聚合，用 DeepSWE v1.1 的 avg@3 评估，§4.3.2，Fig 8）：<strong>不加评分</strong>时，轮数和 token 数快速增长，越来越多的轨迹撞上长度上限，通过率的提升停滞；<strong>加评分</strong>后，提升一直持续到第 52 步，轮数保持稳定。他们还请维护者审查了不加评分训出来的补丁，发现了这几类问题：投机的兼容分支、过宽的导出、吞掉异常、放松校验、为了评测改配置。这些补丁都能通过测试，也都是第 14 章第 5 站说的“测试没写到的地方”。</p>
+
+<h3 id="p6-len">6.4 长度惩罚和分段惩罚（§4.3.3，式 4、式 5）</h3>
+<p>通过率高于阈值 A 的组才加长度惩罚：参考长度 ℓ*<sub>q</sub> 取这组成功轨迹长度的第 B 百分位；比它长的成功轨迹扣分：</p>
+<div class="fm">扣分 = X · [ clip( (ℓ<sub>i</sub> ／ ℓ*<sub>q</sub> − 1 − δ) ／ (s − δ), 0, 1 ) ]<sup>γ</sup><span class="c">超出参考长度不到 δ 不扣；超出 s 时扣满 X；γ ≥ 1 控制曲线形状。A、B、X、δ、s、γ 的取值论文未报告。</span></div>
+<p>分段惩罚处理的是格式错误：被标记的 token（标记写错、工具名不存在、参数格式错）在负 advantage 上乘 κ &gt; 1；未标记的 token，正 advantage 乘 α（上限 α<sub>max</sub> ≥ 1），负 advantage 乘 β（下限 β<sub>min</sub>）；在不触发截断时，正负两侧的总量保持不变。参数取值同样论文未报告。</p>
+<blockquote class="take why"><p>GAR 的本质是把一个“过 / 不过”的二值奖励，扩展成“过了的里面谁更好”，同时不让后者盖过前者。</p><cite>原因：λ 的定义保证了通过者的 advantage 总和不变，所以一组里“通过”和“不通过”之间的梯度方向不受评分影响；评分只在通过者内部重新分配。这相当于一个字典序的奖励：先比通过与否，再比质量。它绕开了把质量分和测试分加权相加时“权重怎么定”“质量分会不会被刷”的老问题（第 9 章 9.6）。边界：评分来自一个模型，它的偏好会被 RL 放大；λ 的上限、异步评分失败时的回退，都是在限制这个模型的影响范围。</cite></blockquote>
+</section>

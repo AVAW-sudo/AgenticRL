@@ -1,0 +1,25 @@
+
+<!-- ============================ 4 ============================ -->
+<section class="part" id="p4" style="--lc:#0a5cff">
+<h2><span class="dot"></span>4. 不跑测试的验证器：Rubric、视觉比较与崩溃匹配</h2>
+<p class="lede">结论先行：代码以外的三个领域没有现成的测试可跑，报告给每个领域设计了一套验证器。它们的共同思路是：<strong>能用规则判的绝不用模型判</strong>，必须用模型判时，把判断拆成原子的是非题，再用多个判断交叉检查。</p>
+
+<h3 id="p4-general">4.1 通用工具使用：可还原的工作区 + 原子 rubric（§4.2.2，Fig 5）</h3>
+<p>环境是一个工作区加一组工具（MCP、API、命令行、图形界面）。工作区里的文件来自真实收集；需要的软件服务由一个多 agent 的自动化流程做成本地的模拟版本，状态都在本地；整个环境在隔离的沙箱里运行，可以还原到固定的初始状态。报告说这样建了“数千个环境”。</p>
+<p>奖励由一组<strong>原子的二元 rubric 条目</strong>组成：确定性的性质（数据库里的值、文件格式）用代码检查，开放的内容用 LLM 检查，判分模型是自己部署的 MiMo-V2.6-SFT。rubric 本身也要审：一个审查 agent 看不同能力水平的模型的 rollout，修改过严或过松的条目；另有负向检查，确认与任务无关的文件和数据库没有被改动；同一条目多次判断、换判分模型判断的一致性，用来找出有歧义的条目。</p>
+
+<h3 id="p4-visual">4.2 视觉产物：先逐项打分，再组内比较（§4.2.3）</h3>
+<p>开放的设计任务，先用逐项 rubric（能否正常运行、是否遵循指令、布局是否完整、基本美观）打分，再在组内比较渲染出来的产物。高保真复刻任务用基于规则的相似度（像素级）加 LLM 判分。组内比较的思路和代码的 GAR 一样（第 6 站）：绝对分数难定，相对好坏容易判。</p>
+
+<h3 id="p4-cyber">4.3 网络安全：崩溃位置的字符串匹配（§4.2.4）</h3>
+<p>任务：给定一个项目和一个目标漏洞，构造一个能触发它的输入（PoC）。数据来自 OSS-Fuzz，报告称有“数万个人工确认的实例”。环境检出报告漏洞的那个提交，编译好 fuzz harness，agent 能看到全部源码和编译好的 harness。奖励：从 sanitizer（ASan、MSan、UBSan）的报告里取出<strong>漏洞类型</strong>和<strong>崩溃位置</strong>（调用栈里最顶上的、属于项目本身的那一帧），两者都和目标匹配才算成功，用的是规则化的字符串匹配。报告特意和两种做法对比：用修复后的二进制做差分测试（CyberGym 的做法），以及让 LLM 判断，认为这两种都不稳定。</p>
+<figure class="fig lab" id="fig-p4">
+<div class="fig-h">四个 PoC，按规则判一遍</div>
+<p class="fig-s">目标漏洞：<code>png_read_row</code> 里的 heap-buffer-overflow。四个 PoC 触发的 sanitizer 报告是本文虚构的<span class="tag d"></span>；匹配规则来自 §4.2.4。切换“取哪一帧”，看为什么规则要跳过库函数。</p>
+<div class="ctrl"><span class="lab">崩溃位置取</span><button class="sg" data-fr="proj" aria-pressed="true">最顶上的项目帧（报告的规则）</button><button class="sg" data-fr="top" aria-pressed="false">调用栈最顶上的一帧</button></div>
+<div class="tw"><table class="stack" id="m4Tab"><thead><tr><th style="width:18%">PoC</th><th>sanitizer 报告（类型 · 调用栈，自顶向下）</th><th style="width:14%">判定</th><th style="width:24%">该不该算</th></tr></thead><tbody></tbody></table></div>
+<div class="out" id="m4Out"></div>
+<figcaption><b>看什么：</b>PoC C 的溢出发生在 <code>memcpy</code> 里，但调用它的是 <code>png_read_row</code>：如果取调用栈最顶上的一帧，它会被误判为不匹配；规则取“最顶上的项目帧”就跳过了库函数。PoC B 类型对、位置错，PoC D 位置对、类型错，两者都被正确拒绝。这种规则的弱点也很清楚：同一个根因从不同路径触发、崩在不同的项目帧上，会被误杀。</figcaption>
+</figure>
+<blockquote class="take"><p>好的验证器先问“能不能用规则判”，再问“模型判得准不准”。</p><cite>三个领域的做法都遵循这个次序：通用任务里确定性的性质交给代码，只把开放内容交给 LLM；网络安全干脆只用规则，连 LLM 都不用；视觉任务把难以给绝对分的部分改成组内比较。原因是规则的错误是固定的、可以审查的，模型的错误是随机的、会被 RL 找到并利用（第 9 章 9.5）。边界：规则覆盖不到的开放任务（写报告、做设计）仍然要靠模型；报告对这部分的补救是拆成原子条目、交叉判断、换模型判断，而不是假装规则能覆盖。</cite></blockquote>
+</section>

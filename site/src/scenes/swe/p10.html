@@ -1,0 +1,29 @@
+
+<!-- ============================ 10 ============================ -->
+<section class="part" id="p10" style="--lc:#00a05a">
+<h2><span class="dot"></span>10. 12 步推演：一次修 bug 走一遍</h2>
+<p class="lede">把前面九站的零件放到 0.3 的 tinycal 轨迹上，从第 1 步走到评测：每一步 harness 给了模型什么、上下文有多长、SFT 和 RL 各怎样对待这一步。数字是示意，用来看相对大小。</p>
+
+<h3 id="p10-walk">10.1 逐步拖动</h3>
+<figure class="fig lab" id="fig-p10">
+<div class="fig-h">一步一步看：观测、上下文、loss</div>
+<p class="fig-s">固定开销（system prompt + 工具说明 + 题面）2,700 token，每步模型输出约 120 token，各步观测长度按工具输出估计，全是<span class="tag d"></span>。harness 按 SWE-agent 的默认做法，只保留最近 5 步观测的全文，更早的折叠成一行（约 20 token）。</p>
+<div class="rg"><span>走到第几步</span><b id="p10SV">T8</b><input type="range" id="p10S" min="1" max="12" step="1" value="8" aria-label="步数"></div>
+<div class="sx w640"><svg id="p10Svg" viewBox="0 0 860 250" role="img" aria-label="12 步轨迹的上下文长度，完整历史与折叠对比"></svg></div>
+<div class="out" id="p10Out"></div>
+<figcaption><b>看什么：</b>到 T12，完整历史 7,190 token，折叠后 5,370 token；差的 1,820 token 主要是 T2 打开的文件（1,400 token）和 T5 的 linter 报错（300 token）被折叠，T8 的测试失败输出（900 token）还在最近 5 步里。每一步的说明里写了这一步在 SFT 和 RL 里的待遇：T5 在 SFT 里掩掉、在 RL 里拿负的 advantage；T8 是整条轨迹的转折点，它的观测（测试失败）决定了后面的修正。</figcaption>
+</figure>
+
+<h3 id="p10-gym">10.2 这条轨迹需要的整套设施</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">零件</th><th>在 tinycal 这一题上</th><th style="width:20%">对应的站</th></tr></thead>
+<tbody>
+<tr><td><strong>任务</strong></td><td>tinycal 仓库的镜像（基准提交、依赖装好、git 历史截断）；题面是 issue #42；隐藏测试 1 个 F2P、31 个 P2P</td><td>第 3、9 站</td></tr>
+<tr><td><strong>Harness</strong></td><td>搜索、100 行查看器、带 linter 的编辑、bash、提交；保留最近 5 步观测；断网</td><td>第 4、7 站</td></tr>
+<tr><td><strong>SFT 数据</strong></td><td>同类任务上教师的成功轨迹；T5 这样的错误步掩掉 loss；每题最多留 2–3 条</td><td>第 1 站</td></tr>
+<tr><td><strong>RL</strong></td><td>一组 8 条，0/1 奖励，RLOO 基线；截断的轨迹丢掉</td><td>第 2 站</td></tr>
+<tr><td><strong>评测</strong></td><td>新容器、恢复测试文件、注入隐藏测试、5 分钟时限；测试之外再看补丁是否硬编码</td><td>第 5 站</td></tr>
+<tr><td><strong>信用分配</strong></td><td>默认广播；若要细化，先从“守卫拦下的动作单独计负分”开始</td><td>第 6 站</td></tr>
+</tbody></table></div>
+<blockquote class="take"><p>一条 12 步的成功轨迹，要十几个独立的设计都做对。</p><cite>镜像里少一个依赖，T8 的测试就跑不起来；harness 不折叠，长任务就装不下；评测不在新容器里做，改测试就能拿分；SFT 不掩 T5，模型就学会少写括号。这些设计分散在 infra、环境、harness、数据、算法几个组手里，任何一处出错，最后都表现为“RL 曲线不涨”。边界：这是一条短轨迹；真实任务常常长到几十上百步，长度本身又会带来截断、长尾和上下文的问题（第 2、3 站）。</cite></blockquote>
+</section>

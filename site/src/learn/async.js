@@ -1,6 +1,6 @@
-/* 第 6 章的两个动手实验：Amdahl 与在途轨迹数、TIS 与 ICE-POP 的权重。 */
+/* 第 8 章的两个动手实验：Amdahl 与在途轨迹数、TIS 与 ICE-POP 的权重。 */
 
-/* ---------- 6.1 Amdahl ---------- */
+/* ---------- 8.1 Amdahl ---------- */
 (function () {
   const svg = $('#amSvg'); if (!svg) return;
   function draw() {
@@ -28,7 +28,7 @@
   draw();
 })();
 
-/* ---------- 6.5 TIS 与 ICE-POP ---------- */
+/* ---------- 8.5 TIS 与 ICE-POP ---------- */
 (function () {
   const svg = $('#tiSvg'); if (!svg) return;
   const L = 0.5, SO = 1.2;  // ICE-POP 下界；离群 token 的 log ρ 标准差

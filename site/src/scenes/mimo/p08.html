@@ -1,0 +1,22 @@
+
+<!-- ============================ 8 ============================ -->
+<section class="part" id="p8" style="--lc:#ffb400">
+<h2><span class="dot"></span>8. 多 Harness：4 个训练用，3 个没见过</h2>
+<p class="lede">结论先行：只在一套 harness 上训练，模型的策略会和这套 harness 的实现绑在一起（§4.2.5）。报告从同一个最小 agent 循环派生出 4 个精简的训练 harness 混合训练，把 Codex、Claude Code、mini-swe-agent 留作没见过的评测 harness。在没见过的 harness 上，DeepSWE v1.1 的平均 Pass@1 从约 50% 升到 66%（Fig 10）。</p>
+
+<h3 id="p8-why">8.1 为什么不直接用产品 harness 训</h3>
+<p>报告的理由（§4.2.5）：产品级 harness（MiMo Code、Codex）里有很多奖励看不到的安全措施和提示，实现彼此紧耦合，不适合直接做 RL。4 个训练 harness 来自同一个最小循环，只在 system prompt、工具和上下文管理上不同，彼此解耦。第 5 章 5.6 把这条经验推广成“底层一致、表层变化”；第 14 章第 7 站用 Table 7 看了 9B 模型在 7 个 harness 上的分数怎样变化。</p>
+
+<h3 id="p8-pool">8.2 Harness Pool：一个进程一套 harness（§6.2）</h3>
+<p>系统层面的安排：同一组的 rollout 用同一个 harness 配置；一个进程只导入一套 harness 的代码，所以每套 harness 有自己的资源池；池的份额在启动时定好，不随数据配比变化。报告还解释了为什么用多租户的 Ray actor 池，而不是每个 harness 一个 actor：后者会让每个 actor 在 GCS 上占一个文件描述符。</p>
+<p>固定份额带来一个容易忽略的后果，报告在故障分析里提到了（§5.5）：某一套 harness 产出的 rollout 不到其他的一半长，重启后的两三步里，样本构成明显偏向它。原因是同样的时间里，短的完成得多。</p>
+<figure class="fig lab" id="fig-p8">
+<div class="fig-h">份额相同，收到的样本却不相同</div>
+<p class="fig-s">教学模型：4 个训练 harness 各占 25% 的并发；harness 2 的 rollout 长度是其他的 ρ 倍。在一段时间窗里，每套 harness 完成的条数与“份额 ÷ 长度”成正比。“不到一半”来自 §5.5，具体的 ρ 是<span class="tag d"></span>。</p>
+<div class="rg"><span>harness 2 的相对长度 ρ</span><b id="m8RV">0.45</b><input type="range" id="m8R" min="0.2" max="2" step="0.05" value="0.45" aria-label="相对长度"></div>
+<div class="bars wide" id="m8Bars"></div>
+<div class="out" id="m8Out"></div>
+<figcaption><b>看什么：</b>ρ = 0.45 时，harness 2 只占 25% 的并发，却贡献了 42.6% 的完成样本。稳态时 partial rollout 会把没做完的长轨迹留到下一步，偏差会被慢慢摊平；重启后的头几步没有这些存货，偏差最明显，这就是报告看到的“重启后两三步的样本偏斜”。</figcaption>
+</figure>
+<blockquote class="take"><p>多 harness 训练的风险不在算法，在于“各 harness 的样本比例”这个隐藏变量。</p><cite>组内比较保证了每一组内部是公平的，但一个 batch 里来自哪套 harness 的组多，模型就更多地按那套 harness 的方式被更新。固定资源份额并不等于固定样本份额，中间隔着每套 harness 的速度。边界：报告没有给出各 harness 的样本比例随训练的变化，也没有给出“偏斜几步”对结果的影响；这里只说明机制。</cite></blockquote>
+</section>

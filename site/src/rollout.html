@@ -41,7 +41,7 @@
       <div class="walk-controls"><label><input type="checkbox" id="walk-mask-env"> 把环境返回也算进损失（错误做法）</label></div>
       <div class="walk-panel" data-panel="mask"></div>
       <p class="walk-explain" data-explain="mask" aria-live="polite">点任一格，看它为什么是 0 或 1。</p>
-      <p class="walk-more">延伸阅读：<a href="learn-agent.html#ag-mask">课程 3.3 Loss mask 与 behavior log q</a> · <a href="learn-async.html#as-async">课程 6.2 异步与长尾（partial rollout）</a> · <a href="agentic-rl-slime.html#s3">Agentic RL §3 token 的来源与 loss mask</a></p>
+      <p class="walk-more">延伸阅读：<a href="learn-agent.html#ag-mask">课程 3.3 Loss mask 与 behavior log q</a> · <a href="learn-async.html#as-async">课程 8.2 异步与长尾（partial rollout）</a> · <a href="agentic-rl-slime.html#s3">Agentic RL §3 token 的来源与 loss mask</a></p>
     </section>
 
     <section class="walk-step" id="logq" aria-labelledby="logq-title">
@@ -65,7 +65,7 @@
       <p>这个分数评价的是整次尝试，没有说三个动作里哪一个更关键。接下来几步会看到它怎样分到 token 上。</p>
       <div class="walk-panel" data-panel="reward"></div>
       <p class="walk-explain" data-explain="reward" aria-live="polite">点任一项检查，看它防住了哪种错误。</p>
-      <p class="walk-more">延伸阅读：<a href="learn-reward.html#rw-src">课程 7.1 Verifier 与 reward</a> · <a href="agentic-rl-slime.html#s5">Agentic RL §5 奖励从哪里来</a></p>
+      <p class="walk-more">延伸阅读：<a href="learn-reward.html#rw-src">课程 9.1 Verifier 与 reward</a> · <a href="agentic-rl-slime.html#s5">Agentic RL §5 奖励从哪里来</a></p>
     </section>
 
     <section class="walk-step" id="group" aria-labelledby="group-title">
@@ -90,7 +90,7 @@
       <p>多轮任务里这会出问题：如果前面绕了远路、最后才做对，绕路的动作也拿到正号。要分清不同 turn 的贡献，需要另外的信号，这正是 credit assignment 研究的事。</p>
       <div class="walk-panel" data-panel="broadcast"></div>
       <p class="walk-explain" data-explain="broadcast" aria-live="polite">点任一格，看这个 A 从哪里来。</p>
-      <p class="walk-more">延伸阅读：<a href="learn-credit.html#cr-broadcast">课程 8.1 广播：同一个 A 给所有动作</a> · <a href="agentic-rl-slime.html#s4">Agentic RL §4 advantage 的粒度</a></p>
+      <p class="walk-more">延伸阅读：<a href="learn-credit.html#cr-broadcast">课程 10.1 广播：同一个 A 给所有动作</a> · <a href="agentic-rl-slime.html#s4">Agentic RL §4 advantage 的粒度</a></p>
     </section>
 
     <section class="walk-step" id="mismatch" aria-labelledby="mismatch-title">
@@ -103,7 +103,7 @@
       <div class="walk-controls"><label for="walk-k">训推差异倍数 <output id="walk-k-out">×1</output></label><input type="range" id="walk-k" min="0" max="40" step="1" value="1"></div>
       <div class="walk-panel" data-panel="mismatch"></div>
       <p class="walk-explain" data-explain="mismatch" aria-live="polite">点任一个 ρ，看它怎样由两个对数概率算出。</p>
-      <p class="walk-more">延伸阅读：<a href="learn-async.html#as-three">课程 6.4 三个策略，以及训推为什么不一致</a> · <a href="learn-async.html#as-fix">课程 6.5 TIS、ICE-POP 与 R3</a> · <a href="llm-rl-slime.html#s11">LLM-RL §11 差异从哪里来</a> · <a href="llm-rl-slime.html#s14">LLM-RL §14 TIS</a></p>
+      <p class="walk-more">延伸阅读：<a href="learn-async.html#as-three">课程 8.4 三个策略，以及训推为什么不一致</a> · <a href="learn-async.html#as-fix">课程 8.5 TIS、ICE-POP 与 R3</a> · <a href="llm-rl-slime.html#s11">LLM-RL §11 差异从哪里来</a> · <a href="llm-rl-slime.html#s14">LLM-RL §14 TIS</a></p>
     </section>
 
     <section class="walk-step" id="clip" aria-labelledby="clip-title">

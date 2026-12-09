@@ -1,6 +1,6 @@
 <header class="chead">
 <h1>异步与训推一致：样本到底是谁生成的</h1>
-<p class="thesis">第 5 章说，agent 任务里分离加异步才划算。异步的代价是：训练器拿到的样本，不再是当前这个策略生成的。即使不异步，推理引擎和训练引擎算出来的概率也不完全相同。这一章先算清时间花在哪里、为什么非异步不可，再把“样本来自哪个策略”拆成几项误差，逐项看 staleness 控制、TIS、ICE-POP、R3 各修的是哪一项。</p>
+<p class="thesis">第 7 章说，agent 任务里分离加异步才划算。异步的代价是：训练器拿到的样本，不再是当前这个策略生成的。即使不异步，推理引擎和训练引擎算出来的概率也不完全相同。这一章先算清时间花在哪里、为什么非异步不可，再把“样本来自哪个策略”拆成几项误差，逐项看 staleness 控制、TIS、ICE-POP、R3 各修的是哪一项。</p>
 <div class="goals">
 <div><div class="gh">读完这一章，你应该能</div>
 <ul>
@@ -10,12 +10,12 @@
 <li>区分 q、p₀、p<sub>θ</sub> 三个策略，说清 ρ 和 r 各管什么</li>
 <li>说出 TIS 和 ICE-POP 对离群 token 的不同态度，以及 R3 为什么只对 MoE 有用</li>
 </ul></div>
-<div class="pre"><div class="gh">先修</div><p><a href="learn-rl.html"><b>1</b>强化学习从零</a> <a href="learn-system.html"><b>5</b>训练系统</a></p><p>需要第 1 章的重要性采样（1.6）和 PPO 比值（1.7），以及第 5 章的共卡与分离（5.5）。</p></div>
+<div class="pre"><div class="gh">先修</div><p><a href="learn-rl.html"><b>1</b>强化学习从零</a> <a href="learn-system.html"><b>7</b>训练系统</a></p><p>需要第 1 章的重要性采样（1.6）和 PPO 比值（1.7），以及第 7 章的共卡与分离（7.5）。</p></div>
 </div>
 </header>
 
 <section class="part" id="as-amdahl">
-<h2><span class="dot"></span>6.1 时间花在哪里：Amdahl 定律</h2>
+<h2><span class="dot"></span>8.1 时间花在哪里：Amdahl 定律</h2>
 <p class="lede">想让 agent 训练更快，第一反应是让模型生成得更快。先算一算这能省多少。</p>
 <div class="def"><span class="t">Amdahl 定律</span>
 <p>整体能快多少，取决于被加速的那部分原来占多少时间。如果一项工作里比例 f 的部分被加速 k 倍，整体加速是 1 / ((1 − f) + f / k)。f 很小时，k 再大也没用。</p></div>
@@ -34,7 +34,7 @@
 </section>
 
 <section class="part" id="as-async">
-<h2><span class="dot"></span>6.2 异步与长尾</h2>
+<h2><span class="dot"></span>8.2 异步与长尾</h2>
 <p class="lede">同步 RL 要等一个 batch 里所有轨迹都完成。agent 轨迹的长短相差一到两个数量级，于是整轮都在等最慢的那几条。</p>
 <p>公开材料里的数字：StepFun 的 search agent 中，约 5% 的样本占了约 80% 的生成成本；MiMo 的 25 个数据源之间，平均生成 token 数相差约 90 倍。异步让训练器不必等最慢的轨迹，业界大致有三种做法：</p>
 <div class="tw"><table class="stack">
@@ -50,7 +50,7 @@
 </section>
 
 <section class="part" id="as-stale">
-<h2><span class="dot"></span>6.3 Staleness：样本有多旧</h2>
+<h2><span class="dot"></span>8.3 Staleness：样本有多旧</h2>
 <p class="lede">异步时，训练器在更新，推理引擎还在用旧权重生成。一条轨迹甚至可能跨越好几个版本。</p>
 <div class="def"><span class="t">Staleness<small>陈旧度</small></span>
 <p>训练器使用一条样本时的权重版本，减去生成这条样本的权重版本。一条轨迹如果由几个版本接力生成，按最旧的那个算。版本 π₀ 生成的数据交给 π₁ 训练，staleness 就是 1。</p></div>
@@ -95,7 +95,7 @@
 </section>
 
 <section class="part" id="as-three">
-<h2><span class="dot"></span>6.4 三个策略，以及训推为什么不一致</h2>
+<h2><span class="dot"></span>8.4 三个策略，以及训推为什么不一致</h2>
 <p class="lede">教科书的 PPO 只有两个策略：采样用的旧策略，和正在更新的新策略。LLM 系统里实际有三个。</p>
 <figure class="fig" id="fig-three">
 <div class="fig-h">三个策略，两个比值</div>
@@ -124,7 +124,7 @@
 </section>
 
 <section class="part" id="as-fix">
-<h2><span class="dot"></span>6.5 TIS、ICE-POP 与 R3</h2>
+<h2><span class="dot"></span>8.5 TIS、ICE-POP 与 R3</h2>
 <p class="lede">前两个在 loss 上事后补救，第三个从源头消掉一类差异。</p>
 <p><strong>TIS（Truncated Importance Sampling，截断重要性采样）</strong>就是第 1 章的重要性采样：样本来自 q，想要 p₀ 下的期望，每个 token 乘上 ρ = p₀ / q。直接乘方差太大，所以把 ρ 截断在上限 U（slime 默认 2），并且这个权重不求导：</p>
 <div class="fm">ℓ<sup>TIS</sup> = sg( min(ρ, U) ) · ℓ<sup>PPO</sup><span class="c">sg 表示 stop gradient。截断带来一个已知的偏差：ρ 超过 U 的部分被低估。它是逐 token 的近似，没有修正前缀本身的分布；整条序列的 ρ 连乘，方差随长度指数增长，不可用。</span></div>
@@ -155,7 +155,7 @@
 </section>
 
 <section class="part" id="as-agentic">
-<h2><span class="dot"></span>6.6 Agent 轨迹上的新来源</h2>
+<h2><span class="dot"></span>8.6 Agent 轨迹上的新来源</h2>
 <p class="lede">多轮轨迹还会出现单轮里没有的 off-policy 来源。</p>
 <div class="tw"><table class="stack">
 <thead><tr><th>来源</th><th>发生了什么</th><th>处理</th></tr></thead>
@@ -170,7 +170,7 @@
 </section>
 
 <section class="part" id="as-recap">
-<h2><span class="dot"></span>6.7 小结与自测</h2>
+<h2><span class="dot"></span>8.7 小结与自测</h2>
 <div class="recap"><ol>
 <li>Amdahl：只加速生成，整体收益受环境时间限制；在途轨迹数要按墙钟算，约为引擎并发的 1/f 倍。</li>
 <li>异步的三种做法：partial rollout、全流式、窗口 FIFO；共同代价是长度偏差，谁先完成谁先进 batch。</li>

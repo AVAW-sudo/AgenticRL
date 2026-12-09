@@ -1,0 +1,32 @@
+
+<!-- ============================ 2 ============================ -->
+<section class="part" id="p2" style="--lc:#0a5cff">
+<h2><span class="dot"></span>2. Code 任务：五条路径与四次试做</h2>
+<p class="lede">结论先行：代码任务占 RL 数据的 68%，报告用了一整节（§4.2.1）讲它们怎样生产。生产分两段：先用五条路径造出“题面 + 环境 + 测试”，再用一道“试做 + 审计”的工序检查测试有没有判错。前一段解决“有没有题”，后一段解决“题对不对”。</p>
+
+<h3 id="p2-paths">2.1 五条路径（§4.2.1，Fig 4）</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">路径</th><th>做法</th><th style="width:30%">它补的是哪一块</th></tr></thead>
+<tbody>
+<tr><td><strong>① GitHub PR 与 issue</strong></td><td>从真实的 PR 和 issue 合成任务；启发式和模型过滤去掉重复、格式错误、无法复现的；issue 不完整时，由 LLM 根据补丁重建需求说明，并被明确要求不写实现细节</td><td>真实的修 bug 分布</td></tr>
+<tr><td><strong>② 日常开发请求</strong></td><td>员工提出的日常开发需求（报告称之为“vibe coding”），由 agent 生成测试</td><td>真实用户会提的那类需求，而不只是修 bug</td></tr>
+<tr><td><strong>③ 规格驱动</strong></td><td>按一份多约束的规格说明来实现</td><td>多条件同时满足的任务</td></tr>
+<tr><td><strong>④ 源码驱动（CodeMidas）</strong></td><td>直接从源代码合成任务，不需要 issue 或 PR</td><td>没有 issue 历史的仓库也能出题</td></tr>
+<tr><td><strong>⑤ 长程 SWE 任务</strong></td><td>agent 逐步细化需求，配多阶段的测试</td><td>几十上百步的工程任务</td></tr>
+</tbody></table></div>
+<p>此外还用了公开数据集（报告列举了 SWE-Lego、SWE-rebench v2、Multi-SWE-bench 等）和外购的授权数据。每条路径各贡献多少题，论文未报告。</p>
+<p>有两条过滤规则值得单独记下，它们都在处理“题面和测试不一致”：<strong>重建题面时不许写实现细节</strong>，否则题面泄露答案（第 6 章 6.4 的题面检查）；<strong>测试要求了题面没写的东西，就修改或删除这条测试</strong>，否则模型会因为猜不到隐含要求而被误杀。</p>
+
+<h3 id="p2-audit">2.2 四次试做 + 审计 agent</h3>
+<p>测试写好之后，报告还加了一道“基于 rollout 的审计”：每道题让一个编程 agent 先做 4 次；一个审计 agent 同时看这 4 次的全部材料（题面、测试、参考补丁、4 份补丁、测试输出和日志），标出两种可疑情况交人复查：<strong>假阳性</strong>（测试通过了，但补丁其实不对）和<strong>假阴性</strong>（测试没通过，但补丁其实是对的）。审计标出了多少、复查后改了多少，论文未报告。</p>
+<figure class="fig lab" id="fig-p2">
+<div class="fig-h">试做几次，才能让一个有问题的测试暴露出来</div>
+<p class="fig-s">教学模型：一道题的测试有缺陷（比如会放过某种错误写法），每次试做“碰上”这个缺陷、让它在材料里显露出来的概率是 q；审计 agent 只要在任意一次里看到就能标出。q 是<span class="tag d"></span>，报告用的是 k = 4。</p>
+<div class="rg"><span>每次试做暴露缺陷的概率 q</span><b id="m2QV">20%</b><input type="range" id="m2Q" min="1" max="80" step="1" value="20" aria-label="暴露概率"></div>
+<div class="rg"><span>试做次数 k</span><b id="m2KV">4</b><input type="range" id="m2K" min="1" max="16" step="1" value="4" aria-label="试做次数"></div>
+<div class="bars wide" id="m2Bars"></div>
+<div class="out" id="m2Out"></div>
+<figcaption><b>看什么：</b>q = 20% 时，试做 1 次只有 20% 的机会发现，4 次是 59.0%，16 次是 97.2%。试做次数是在“审计成本”和“漏网的坏题”之间取舍；4 次意味着对少见的缺陷（q 很小）帮助有限。另一个值得注意的设计是让审计 agent <strong>同时</strong>看 4 次：4 份补丁有的过、有的不过，对比本身就是线索，这比逐份检查更容易发现“测试只认某一种写法”。</figcaption>
+</figure>
+<blockquote class="take"><p>“先让 agent 做一遍”是检查一道 RL 题目最便宜的方法：坏题会在 rollout 里露出马脚。</p><cite>原因：人工审题很贵，而且看不出测试在什么样的补丁上会判错；让 agent 真的去做，产生的补丁和测试结果就是对测试的一组“探针”。这和训练时的 rollout 是同一种东西，只是提前做、用来查题。边界：它只能发现 agent 碰得到的缺陷；agent 自己也想不到的写法，测试照样可能误杀。所以报告在训练中还有离线审计和组内评分两道工序（第 5、6 站）。</cite></blockquote>
+</section>

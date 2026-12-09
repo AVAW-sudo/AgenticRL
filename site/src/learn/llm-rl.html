@@ -99,7 +99,7 @@
 <h2><span class="dot"></span>2.4 GRPO 的四个隐藏假设</h2>
 <p class="lede">GRPO 的公式看起来只是“减均值、除标准差”，但每一步都偷偷做了一个假设。后来的一串变体，几乎都是在修其中一个。</p>
 <h3 id="llm-bias-self">组均值里包含了自己</h3>
-<p>第 1 章证明 baseline 不改变期望时，要求 baseline 不依赖当前动作。可 R̄ 里有 R<sub>i</sub> 自己。好在 G 条回答是独立采样的，展开以后第 i 条的梯度贡献是 (1 − 1/G) · E[R<sub>i</sub> · score<sub>i</sub>] 再减去一项期望为零的东西：方向不变，只是整体被缩小成 (1 − 1/G) 倍，G = 8 时是 0.875。想完全无偏，可以用 <strong>leave-one-out</strong> baseline，即用“除自己以外其他 G − 1 条的平均分”，RLOO 就是这样做的。不过要记住，“期望为零的那一项”依赖样本真的来自当前策略；第 6 章会看到，推理引擎和训练引擎的数值差异会让它不再为零。</p>
+<p>第 1 章证明 baseline 不改变期望时，要求 baseline 不依赖当前动作。可 R̄ 里有 R<sub>i</sub> 自己。好在 G 条回答是独立采样的，展开以后第 i 条的梯度贡献是 (1 − 1/G) · E[R<sub>i</sub> · score<sub>i</sub>] 再减去一项期望为零的东西：方向不变，只是整体被缩小成 (1 − 1/G) 倍，G = 8 时是 0.875。想完全无偏，可以用 <strong>leave-one-out</strong> baseline，即用“除自己以外其他 G − 1 条的平均分”，RLOO 就是这样做的。不过要记住，“期望为零的那一项”依赖样本真的来自当前策略；第 8 章会看到，推理引擎和训练引擎的数值差异会让它不再为零。</p>
 <h3 id="llm-bias-std">除以标准差，引入了难度偏置</h3>
 <p>标准差 σ 是从同一组样本里估出来的。几乎全对或几乎全错的题 σ 很小，除下去之后 advantage 被放大；上一节的图说明，放大的结果是每个有差异的组拿到同样的更新尺度，7 对 1 错的题和 4 对 4 错的题一样重。<strong>Dr.GRPO</strong>（“GRPO Done Right”）指出这是一种<strong>难度偏置</strong>：训练会过多地关注极易和极难的题，建议只减均值、不除标准差。slime 里对应 <code>--disable-grpo-std-normalization</code>。不过这不是非黑即白：如果你恰好希望模型多学“偶尔才做对”的难题，放大稀有成功正是你要的。关键是知道自己选了什么。</p>
 <h3 id="llm-bias-zero">全对、全错的组没有信号</h3>
@@ -134,7 +134,7 @@
 <tr><td><strong>PPO + critic</strong>（VAPO 等）</td><td>保留 critic，逐 token 估计 advantage</td><td>长推理、长轨迹上的信用分配</td></tr>
 </tbody></table></div>
 <p class="src">方法与 slime 开关的对应见 <a href="llm-rl-slime.html#s13">LLM-RL 精读 §13</a>；Infra 视角（序列级比值要跨 context parallel 收齐整条序列、critic 要和 actor 抢同一批卡）见 <a href="rl-infra-slime.html#s15">RL Infra 精读 §15</a>。</p>
-<p>CISPO 和 PPO 的差别值得多想一下。PPO 裁剪后梯度为零，等于说“这些 token 这次不参与更新”；CISPO 把裁剪后的比值当成一个不求导的常数乘在 log π<sub>θ</sub> 上，所有 token 都贡献梯度，只是幅度被限制。第 6 章的 TIS 用的也是“停止梯度的系数”这个思路，只是它修的是训推之间的差异，而不是新旧策略之间的差异。</p>
+<p>CISPO 和 PPO 的差别值得多想一下。PPO 裁剪后梯度为零，等于说“这些 token 这次不参与更新”；CISPO 把裁剪后的比值当成一个不求导的常数乘在 log π<sub>θ</sub> 上，所有 token 都贡献梯度，只是幅度被限制。第 8 章的 TIS 用的也是“停止梯度的系数”这个思路，只是它修的是训推之间的差异，而不是新旧策略之间的差异。</p>
 <blockquote class="take why"><p>GRPO 家族的分歧，归根到底是在问：哪一层的随机性该算在策略头上？</p><cite>token 级比值认为每个 token 的概率变化都该单独约束，序列级比值认为只有整条回答的变化才有意义；PPO 裁剪认为越界的 token 该退出这一轮，CISPO 认为它们只是该被限速。没有哪个答案在所有场景都对：回答越长、模型越大（尤其是 MoE 的路由会抖），token 级噪声越大，序列级和保留梯度的方案就越占优。</cite></blockquote>
 </section>
 

@@ -91,7 +91,7 @@
     tx(svg, right ? lx + 8 : lx - 8, 58, '右边被截断：' + pct(trunc), { 'text-anchor': right ? 'start' : 'end', 'font-size': 12, fill: '#c4392e' });
     const succ = OK * (1 - trunc), lost = OK * trunc;
     $('#bgOut').innerHTML = `上限 ${M} 轮、中位数 ${med} 轮：<b>${pct(trunc)}</b> 的轨迹被截断，成功率 <b>${pct(succ)}</b>。被截断的轨迹里，如果让它做完，有 70% 本来会成功，相当于每 100 条轨迹里有 <b>${(lost * 100).toFixed(1)}</b> 条“本来能对”的被记成 0 分。` +
-      (trunc > 0.3 ? ` 截断已经是主要的失败来源：训练信号主要在说“快一点”，而不是“做对”。` : trunc < 0.03 ? ` 截断几乎不影响奖励，代价是少数长轨迹会拖住整批（第 6 章的长尾）。` : '');
+      (trunc > 0.3 ? ` 截断已经是主要的失败来源：训练信号主要在说“快一点”，而不是“做对”。` : trunc < 0.03 ? ` 截断几乎不影响奖励，代价是少数长轨迹会拖住整批（第 8 章的长尾）。` : '');
   }
   ['#bgM', '#bgN'].forEach(s => $(s).addEventListener('input', draw));
   draw();

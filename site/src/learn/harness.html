@@ -1,0 +1,186 @@
+<header class="chead">
+<h1>Agent Harness：模型之外的那一半</h1>
+<p class="thesis">第 3 章把一次 rollout 拆成 policy 和 harness 两半，第 4 章把 harness 列为环境四件套之一。这一章打开 harness 本身：它给模型什么工具、每一轮把什么放进上下文、什么时候拦住模型、什么时候让循环停下。这些决定不在权重里，却决定了训练样本长什么样、模型学到的习惯能不能带到上线的那套 harness 里。</p>
+<div class="goals">
+<div><div class="gh">读完这一章，你应该能</div>
+<ul>
+<li>说出 harness 在一轮里替模型做的六件事，分清 workflow 和 agent</li>
+<li>用 ACI 的四条原则评价一个工具接口，估算工具输出会占掉多少上下文</li>
+<li>比较完整历史、观测折叠、compaction 三种上下文策略的长度曲线和代价</li>
+<li>解释守卫为什么能把一步错误挡在轨迹之外，以及它在 RL 里带来的新问题</li>
+<li>说明 harness 怎样决定一条训练样本的 token 序列、loss mask 和前缀复用</li>
+<li>说清训练用的 harness 和上线用的 harness 哪些地方必须一致，哪些可以不同</li>
+</ul></div>
+<div class="pre"><div class="gh">先修</div><p><a href="learn-agent.html"><b>3</b>从生成到 Agent</a></p><p><a href="learn-env.html"><b>4</b>环境</a></p><p>尤其是 policy 与 harness 的分工（3.1）、loss mask（3.3）、token 进 token 出（3.4），以及四件套（4.1）和 Harness 多样性（4.6）。</p></div>
+</div>
+</header>
+
+<section class="part" id="hn-what">
+<h2><span class="dot"></span>5.1 Harness 在一轮里做了什么</h2>
+<p class="lede">同一个模型，换一套 harness，可以从“能修 bug”变成“连文件都打不开”。harness 到底替模型做了哪些事？</p>
+<p>3.1 节给过定义：policy 是被训练的模型，harness 是模型之外、负责把循环跑起来的那段程序。它也常被叫作 scaffold 或 agent loop。把一轮交互放慢，harness 依次做六件事：</p>
+<figure class="fig" id="fig-turn">
+<div class="fig-h">一轮交互里 harness 做的六件事</div>
+<p class="fig-s">蓝色的两步产生的 token 会进入训练样本；灰色的四步不产生 token，却决定了下一轮模型看到什么。</p>
+<div class="sx w640"><svg viewBox="0 0 860 300" role="img" aria-label="harness 一轮里的六个步骤：拼上下文、调模型、解析、守卫、执行、记录与判断结束">
+<defs><marker id="htA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink2)"/></marker></defs>
+<g font-size="12.5" fill="var(--ink2)" text-anchor="middle">
+<rect x="20" y="30" width="190" height="92" rx="12" fill="var(--blue-s)" stroke="var(--blue)" stroke-width="2"/><text x="115" y="58" font-size="15" font-weight="700" fill="var(--ink)">① 拼上下文</text><text x="115" y="80">system prompt、工具说明、</text><text x="115" y="98">历史、本轮观测</text>
+<rect x="335" y="30" width="190" height="92" rx="12" fill="var(--blue-s)" stroke="var(--blue)" stroke-width="2"/><text x="430" y="58" font-size="15" font-weight="700" fill="var(--ink)">② 调模型</text><text x="430" y="80">policy 生成思考</text><text x="430" y="98">和一个工具调用</text>
+<rect x="650" y="30" width="190" height="92" rx="12" fill="var(--soft)" stroke="var(--line-strong)" stroke-width="1.5"/><text x="745" y="58" font-size="15" font-weight="700" fill="var(--ink)">③ 解析</text><text x="745" y="80">取出工具名和参数；</text><text x="745" y="98">格式错了怎么办</text>
+<rect x="650" y="180" width="190" height="92" rx="12" fill="var(--soft)" stroke="var(--line-strong)" stroke-width="1.5"/><text x="745" y="208" font-size="15" font-weight="700" fill="var(--ink)">④ 守卫</text><text x="745" y="230">合法吗？危险吗？</text><text x="745" y="248">拦下、改写或放行</text>
+<rect x="335" y="180" width="190" height="92" rx="12" fill="var(--soft)" stroke="var(--line-strong)" stroke-width="1.5"/><text x="430" y="208" font-size="15" font-weight="700" fill="var(--ink)">⑤ 执行</text><text x="430" y="230">在沙箱里跑工具；</text><text x="430" y="248">超时、截断输出</text>
+<rect x="20" y="180" width="190" height="92" rx="12" fill="var(--soft)" stroke="var(--line-strong)" stroke-width="1.5"/><text x="115" y="208" font-size="15" font-weight="700" fill="var(--ink)">⑥ 记录与判断结束</text><text x="115" y="230">写日志；到预算了吗？</text><text x="115" y="248">模型说完成了吗？</text>
+</g>
+<g stroke="var(--ink2)" stroke-width="1.6" fill="none" marker-end="url(#htA)"><path d="M212 76H330"/><path d="M527 76H645"/><path d="M745 124V176"/><path d="M648 226H530"/><path d="M333 226H215"/><path d="M115 178V128"/></g>
+<text x="430" y="150" text-anchor="middle" font-size="12" fill="var(--mute)">工具结果成为下一轮的观测，回到 ①</text>
+</svg></div>
+<figcaption><b>看什么：</b>只有 ① 里的观测和 ② 的输出会变成 token；③④⑤⑥ 全是普通代码。但正是这些代码决定了观测里有什么（输出截断到多少行）、哪些动作根本不会生效（被守卫拦下）、轨迹在哪里结束（预算）。改其中任何一步，训练样本的分布都会变。</figcaption>
+</figure>
+<div class="def"><span class="t">Workflow 与 Agent<small>Anthropic 的划分</small></span>
+<p><strong>Workflow</strong>：LLM 和工具按事先写好的代码路径编排，例如“先定位文件、再生成补丁、再跑测试”。<strong>Agent</strong>：LLM 自己决定下一步做什么、调哪个工具、什么时候停。两者都需要 harness，区别在于 harness 把多少决定留给了模型。出处：Anthropic，<a href="https://www.anthropic.com/engineering/building-effective-agents">Building effective agents</a>（2024-12-19）。</p></div>
+<p>这个划分对 RL 很实际：harness 替模型做掉的决定，RL 就学不到；留给模型的决定，RL 才有东西可练。SWE 任务上两种形态都有。Agentless 是 workflow：定位、编辑、验证三个阶段固定。SWE-agent、OpenHands 是 agent。Kimi-Dev 把两者接起来，先用 Agentless 式的分阶段训练打下定位、编辑和自我检查的能力，再用 5k 条公开轨迹做 SFT，适配到 SWE-agent 上（<a href="https://arxiv.org/abs/2509.23045">Kimi-Dev</a>，作者报告 SWE-bench Verified 48.6% pass@1）。</p>
+<blockquote class="take"><p>模型学到的不是“修 bug”，而是“在这套 harness 下修 bug”。</p><cite>原因：模型每一轮看到的上下文、每个动作的后果，都经过 harness 的格式化和过滤，RL 优化的是在这种条件下的行为分布。边界：写在权重里的知识（Python 语法、常见库的用法、读报错的经验）换一套 harness 照样在；和具体工具名、输出格式、截断规则绑在一起的习惯，换了 harness 就可能失效。4.6 节同一个 9B 模型在不同 harness 下相差二十多分，说的就是后一类。</cite></blockquote>
+</section>
+
+<section class="part" id="hn-tools">
+<h2><span class="dot"></span>5.2 工具：给模型设计的接口</h2>
+<p class="lede">给人用的命令行，对模型未必好用：<code>cat</code> 一个两千行的文件，人会滚动，模型只能把两千行全部读进上下文。</p>
+<p>SWE-agent 把模型和计算机之间的这层接口叫 <strong>ACI</strong>（agent-computer interface），并在 SWE-bench 上逐项做了消融。它的四条设计原则（<a href="https://arxiv.org/abs/2405.15793">SWE-agent</a>）：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">原则</th><th>SWE-agent 的做法</th><th style="width:34%">去掉或改掉之后（SWE-bench Lite，GPT-4 Turbo，默认 18.0%）</th></tr></thead>
+<tbody>
+<tr><td><strong>动作简单好懂</strong></td><td>少量命令，每个只有几个参数，文档短</td><td>只给 shell、不给专门工具：11.0%（主结果表）</td></tr>
+<tr><td><strong>动作紧凑高效</strong></td><td>一次编辑替换一段行号范围，不必先删再插</td><td>不提供编辑命令：10.3%</td></tr>
+<tr><td><strong>反馈充分但简洁</strong></td><td>文件查看器一次显示 100 行；搜索最多返回 50 条，超出就让模型缩小范围；命令没有输出时明确告诉它“运行成功，没有输出”</td><td>查看器改成 30 行：14.3%；一次显示整个文件：12.7%；逐条翻看的迭代式搜索：12.0%</td></tr>
+<tr><td><strong>守卫阻止错误扩散</strong></td><td>编辑后自动跑 linter，有语法错误就拒绝这次编辑并要求重试</td><td>去掉 linter：15.0%（5.4 节）</td></tr>
+</tbody></table></div>
+<p class="src">除 shell-only 一项来自论文的主结果表，其余数字是 Table 3 的消融，每次只改一处，其余保持默认。第 14 章第 4 站把这张表做成了可以切换的实验。</p>
+<p>Anthropic 在 <a href="https://www.anthropic.com/engineering/writing-tools-for-agents">Writing effective tools for agents</a>（2025-09-11）里给出的建议和这四条一脉相承：工具宁少勿多，把常连用的几步合成一个（用一个 <code>schedule_event</code> 代替“列出用户、列出日程、创建日程”三个工具）；用前缀给工具分命名空间；返回有意义的名字而不是 uuid；参数名不留歧义（<code>user_id</code> 而不是 <code>user</code>）；报错要告诉模型下一步该怎么改。他们在 <a href="https://www.anthropic.com/engineering/building-effective-agents">Building effective agents</a> 里还记了一个例子：做 SWE-bench agent 时，模型在切换目录后用错相对路径，把工具改成只接受绝对路径之后，这类错误就没有了；他们花在优化工具上的时间比优化整体 prompt 还多。</p>
+<figure class="fig lab" id="fig-tok">
+<div class="fig-h">工具输出决定了上下文能装下多少轮</div>
+<p class="fig-s">Anthropic 的例子里，同一个 Slack 查询，<code>response_format</code> 取 DETAILED 返回 206 个 token，取 CONCISE 返回 72 个；Claude Code 默认把单次工具返回限制在 25,000 token。每轮模型输出和固定开销是<span class="tag d"></span>。</p>
+<div class="ctrl"><span class="lab">每次工具返回</span><button class="sg" data-tk="72" aria-pressed="true">CONCISE · 72</button><button class="sg" data-tk="206" aria-pressed="false">DETAILED · 206</button><button class="sg" data-tk="2000" aria-pressed="false">未截断的原始输出 · 2,000（示意）</button><button class="sg" data-tk="25000" aria-pressed="false">打满上限 · 25,000</button></div>
+<div class="rg"><span>上下文窗口（K token）</span><b id="tkWV">128</b><input type="range" id="tkW" min="32" max="1000" step="8" value="128" aria-label="上下文窗口"></div>
+<div class="rg"><span>每轮模型输出（token，示意）</span><b id="tkAV">150</b><input type="range" id="tkA" min="50" max="1000" step="10" value="150" aria-label="每轮模型输出"></div>
+<div class="bars" id="tkBars"></div>
+<div class="out" id="tkOut"></div>
+<figcaption><b>看什么：</b>默认设置下（128K 窗口，固定开销 3,000 token，每轮输出 150），CONCISE 能撑 563 轮，DETAILED 351 轮，原始输出只有 58 轮，打满 25,000 上限的返回 4 轮就满。工具返回格式这一个设计，让能走的步数差了一个数量级。这些都还没算 context rot（5.3）：装得下不等于用得好。</figcaption>
+</figure>
+</section>
+
+<section class="part" id="hn-ctx">
+<h2><span class="dot"></span>5.3 上下文管理：留下什么</h2>
+<p class="lede">一条 SWE 轨迹几十轮，每轮都把新的观测接在后面。上下文什么时候装不下？装得下就够了吗？</p>
+<p>Anthropic 把这个问题叫 <strong>context engineering</strong>（<a href="https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents">Effective context engineering for AI agents</a>，2025-09-29）：上下文是边际收益递减的有限资源，token 越多，模型从中准确找回信息的能力越弱，他们称之为 <strong>context rot</strong>；目标是找到“最小的一组高信号 token”。常见做法有五种：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">做法</th><th>怎么做</th><th style="width:32%">代价</th></tr></thead>
+<tbody>
+<tr><td><strong>完整历史</strong></td><td>什么都不删，一直往后接</td><td>最简单，训练和推理最一致；上限由窗口决定，越长越稀释</td></tr>
+<tr><td><strong>观测折叠</strong></td><td>SWE-agent 只保留最近 5 轮观测的全文，更早的每条折成一行</td><td>旧细节丢了；在 SWE-agent 的消融里，改回完整历史反而从 18.0% 降到 15.0%</td></tr>
+<tr><td><strong>清除旧工具结果</strong></td><td>工具调用本身留着，很久以前的返回内容删掉</td><td>Anthropic 称之为最轻量的一种压缩</td></tr>
+<tr><td><strong>Compaction</strong></td><td>接近上限时让模型总结历史，用摘要重新开始；Claude Code 会同时保留最近访问的 5 个文件</td><td>摘要可能漏掉后面才用得上的细节；每次都改写前缀（5.5）</td></tr>
+<tr><td><strong>笔记与子 agent</strong></td><td>agent 把进度写进文件（NOTES.md、待办清单），需要时读回；子 agent 在自己的上下文里探索，只交回 1,000–2,000 token 的摘要</td><td>多了读写和调度；要训练模型会记、会读</td></tr>
+</tbody></table></div>
+<figure class="fig lab" id="fig-ctx">
+<div class="fig-h">三种上下文策略下，上下文随轮数怎样增长</div>
+<p class="fig-s">教学模型，所有数字都是<span class="tag d"></span>：固定开销 3,000 token，每轮模型输出 150 token，折叠后的观测每条 20 token，compaction 把历史压成 2,000 token 的摘要。</p>
+<div class="rg"><span>每轮观测（token）</span><b id="cxOV">1,200</b><input type="range" id="cxO" min="200" max="4000" step="100" value="1200" aria-label="每轮观测 token 数"></div>
+<div class="rg"><span>折叠：保留最近几轮全文</span><b id="cxKV">5</b><input type="range" id="cxK" min="1" max="20" step="1" value="5" aria-label="保留最近几轮"></div>
+<div class="rg"><span>Compaction 触发点（占窗口）</span><b id="cxTV">70%</b><input type="range" id="cxT" min="30" max="95" step="5" value="70" aria-label="compaction 触发比例"></div>
+<div class="sx w560"><svg id="cxSvg" viewBox="0 0 820 300" role="img" aria-label="完整历史、观测折叠、compaction 三种策略的上下文长度曲线"></svg></div>
+<div class="out" id="cxOut"></div>
+<figcaption><b>看什么：</b>默认设置下（128K 窗口），完整历史在第 93 轮装不下；折叠到最近 5 轮之后，长度每轮只多 170 token，一百轮也只到 26,000 左右；compaction 是锯齿，一百轮里压缩 1 次。三者的差别不只在长度：折叠和 compaction 都在改写模型以前看过的内容，这件事在 5.5 节会变成训练问题。</figcaption>
+</figure>
+<blockquote class="take why"><p>上下文策略是 harness 替模型做的第一个决定：被删掉的东西，模型就不可能再想起来。</p><cite>原因：模型的每一步只能依据上下文里还在的 token，折叠、清除、摘要都在替它决定什么不重要。这个决定做错了，模型再强也找不回被删的信息；做对了，同一个模型能走得更远，SWE-agent 的消融里保留 5 轮比保留全部高 3 个点。边界：这是一个依赖模型的取舍，随窗口变长、长上下文能力变强，最佳的保留量会变；所以它应该被当成可训练、可调的东西，而不是写死的常数。</cite></blockquote>
+</section>
+
+<section class="part" id="hn-guard">
+<h2><span class="dot"></span>5.4 守卫、预算与停止</h2>
+<p class="lede">模型一步写坏了文件，后面十步都在收拾。能不能在它落地之前拦住？</p>
+<p>守卫是 harness 在执行之前或之后做的检查。它们大致分四类：</p>
+<ul>
+<li><strong>合法性检查</strong>：SWE-agent 的编辑命令执行后自动跑 linter（flake8），出现语法错误就撤销这次编辑，把错误信息和原文一起返回，要模型重试。</li>
+<li><strong>防呆的接口</strong>：只接受绝对路径、参数取值有限，从接口上让错误写不出来（5.2）。</li>
+<li><strong>危险动作拦截</strong>：删除、推送、联网、改测试文件。训练时它们还关系到 reward hacking（第 9 章 9.5，第 15 章第 5 站）。</li>
+<li><strong>预算与停止</strong>：步数上限、单步超时、token 上限，以及模型主动调用的 <code>submit</code> / <code>finish</code>。</li>
+</ul>
+<figure class="fig lab" id="fig-guard">
+<div class="fig-h">一步出错的概率很小，一条轨迹里至少错一次的概率却不小</div>
+<p class="fig-s">教学模型：每次编辑独立地以概率 e 引入一个会被 linter 发现的错误；守卫能拦下其中比例为 c 的部分，被拦下的那次要重试。</p>
+<div class="rg"><span>每次编辑出错的概率 e</span><b id="gdEV">10%</b><input type="range" id="gdE" min="1" max="40" step="1" value="10" aria-label="每次编辑出错概率"></div>
+<div class="rg"><span>一条轨迹里的编辑次数 n</span><b id="gdNV">10</b><input type="range" id="gdN" min="1" max="40" step="1" value="10" aria-label="编辑次数"></div>
+<div class="rg"><span>守卫的拦截率 c</span><b id="gdCV">70%</b><input type="range" id="gdC" min="0" max="100" step="5" value="70" aria-label="拦截率"></div>
+<div class="bars" id="gdBars"></div>
+<div class="out" id="gdOut"></div>
+<figcaption><b>看什么：</b>默认设置下，没有守卫时一条轨迹里至少有一次坏编辑落地的概率是 65.1%；拦下七成之后降到 26.3%，代价是平均多 0.75 轮重试。这只是一个独立性假设下的算式；真实的证据是 SWE-agent 的消融：去掉编辑后的 linter，SWE-bench Lite 从 18.0% 降到 15.0%（Table 3）。</figcaption>
+</figure>
+<p>守卫在推理时只是“更稳”，到了训练里会带来三个新问题：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">问题</th><th>为什么</th><th style="width:36%">常见处理</th></tr></thead>
+<tbody>
+<tr><td><strong>被拦下的动作算不算</strong></td><td>它是模型生成的 token，只是没有生效。SFT 不该学它；RL 里如果把它 mask 掉，模型永远不知道这样做不好</td><td>SFT 掩码为 0；RL 保留并给负的 advantage 或格式惩罚（第 13 章 7.3）</td></tr>
+<tr><td><strong>预算截断的轨迹怎么算</strong></td><td>没做完不等于做错了，算 0 分会惩罚“慢而对”的路线</td><td>DeepSWE 对撞上下文上限、超时、超步数的轨迹整条不算 loss；MiMo-V2.6 的提前终止规则把结果奖励置 0（3.5，第 14 章第 2 站）</td></tr>
+<tr><td><strong>守卫替模型兜了底</strong></td><td>守卫拦得越多，模型越不需要自己小心；上线换一套守卫不同的 harness，问题会暴露</td><td>训练和上线的守卫保持一致（5.6）；评测时换 harness（4.6）</td></tr>
+</tbody></table></div>
+</section>
+
+<section class="part" id="hn-seq">
+<h2><span class="dot"></span>5.5 Harness 决定训练样本的形状</h2>
+<p class="lede">RL 训练的是 token 序列。harness 的拼接格式、折叠、compaction，都会改变这串 token 长什么样。</p>
+<p>如果 harness 只往后追加，一条轨迹就是一条序列：第 t 轮的上下文是第 t+1 轮上下文的前缀，推理时前缀的 KV cache 可以一直复用，训练时一次前向就算完所有轮，loss mask 只覆盖模型生成的 token（3.3）。</p>
+<p>一旦 harness 改写过去（折叠、清除、compaction），第 t 轮的上下文就不再是后面的前缀。推理侧，改写点之后的 KV cache 要重建。训练侧，不能再把整条轨迹拼成一条序列来训：模型在第 t 轮看到的是折叠前的版本，训练时必须还原那个版本。于是一条轨迹被切成几段，每段带着自己当时的上下文，共享同一个奖励。</p>
+<div class="def"><span class="t">Sample → Sequence → Context → Segment<small>MiMo-V2.6 §6.1</small></span>
+<p>MiMo-V2.6 的 Agent Loop 用四层结构记录轨迹。<strong>Context</strong> 是一条对话分支，是前缀匹配、KV 复用和导出训练数据的单位；<strong>Segment</strong> 是其中的一轮，只有模型生成的 segment 参与 loss。harness 同时保留字符串前缀和 token 序列，每轮只对新增的后缀做 tokenize（3.4 的 token 进、token 出）。出处：<a href="https://arxiv.org/abs/2610.11959">MiMo-V2.6 技术报告</a> §6.1。</p></div>
+<figure class="fig lab" id="fig-seq">
+<div class="fig-h">Compaction 把一条轨迹切成几段</div>
+<p class="fig-s">教学模型，数字都是<span class="tag d"></span>：固定开销 3,000 token，每轮（观测 + 输出）1,350 token，摘要 2,000 token。三行分别是推理时要做 prefill 的 token 总数。</p>
+<div class="rg"><span>轨迹轮数 N</span><b id="sqNV">60</b><input type="range" id="sqN" min="10" max="120" step="5" value="60" aria-label="轨迹轮数"></div>
+<div class="rg"><span>每隔几轮做一次 compaction（0 表示不做）</span><b id="sqKV">20</b><input type="range" id="sqK" min="0" max="60" step="5" value="20" aria-label="compaction 间隔"></div>
+<div id="sqStrip"></div>
+<div class="bars" id="sqBars"></div>
+<div class="out" id="sqOut"></div>
+<figcaption><b>看什么：</b>默认设置下（60 轮，每 20 轮压缩一次），这条轨迹变成 3 段训练样本，共享一个奖励。推理侧有前缀缓存时，compaction 只多花了两次重建（约 1 万 token），比起不用缓存、每轮重算整段上下文（约 265 万 token），少了约 28 倍。真正的代价在训练侧：3 段要分别还原当时的上下文，第 3 段的模型只看得到摘要，一个分数怎样分给 3 段又回到了第 10 章的信用分配。</figcaption>
+</figure>
+<p>CUA 场景里截图折叠是同一个问题的视觉版（第 13 章 7.1）。对 harness 设计者的含义很直接：<strong>每一个改写历史的机制，都要配一个“训练时怎样还原”的说明</strong>，否则训练用的序列和模型当时看到的不一样，等于在训另一个策略。</p>
+</section>
+
+<section class="part" id="hn-iso">
+<h2><span class="dot"></span>5.6 训练用的 harness 和上线用的 harness</h2>
+<p class="lede">产品里的 harness 有权限确认、遥测、兜底提示和各种特例。直接拿它做 RL 训练，行不行？</p>
+<p>原则是<strong>训推同构</strong>：训练时模型看到的上下文，应该和上线时看到的属于同一种分布。但“同构”不等于“同一份代码”。MiMo-V2.6 的报告给了一个反例（§4.2.5）：产品级 harness（他们举了 MiMo Code 和 Codex）不适合直接做 RL，因为里面有大量奖励看不到的安全措施和提示，实现又彼此紧耦合。他们的做法是从同一个最小 agent 循环（system prompt、工具、上下文管理）派生出 4 个精简的训练 harness，把 Codex、Claude Code、mini-swe-agent 留作没见过的评测 harness。结果见 4.6 节和第 15 章第 8 站。</p>
+<figure class="fig" id="fig-iso">
+<div class="fig-h">哪些地方必须一致，哪些地方应该变化</div>
+<p class="fig-s">把 harness 分层看：底下几层决定了 token 序列的结构，必须一致；上面几层是表面形式，变化反而能防止模型依赖某一套写法。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">层</th><th style="width:26%">训练与上线必须一致</th><th style="width:26%">可以、甚至应该变化</th><th>不一致时会怎样</th></tr></thead>
+<tbody>
+<tr><td><strong>Chat template 与特殊 token</strong></td><td>角色标记、工具调用的包装格式、结束符</td><td>无</td><td>模型在上线时输出训练里没见过的格式，解析失败</td></tr>
+<tr><td><strong>Token 化方式</strong></td><td>token 进、token 出，不对历史重新 tokenize</td><td>无</td><td>训练的 token 和生成时的不同，重要性比值失真（第 8 章）</td></tr>
+<tr><td><strong>上下文策略</strong></td><td>折叠、compaction 的触发规则，或至少训练时按同样规则还原</td><td>保留量可以随机化</td><td>上线时第一次遇到折叠后的历史，行为退化</td></tr>
+<tr><td><strong>守卫与预算</strong></td><td>哪些动作会被拦、超时多久、步数上限</td><td>上限附近可以抖动</td><td>训练时被兜底的错误，上线时直接落地（5.4）</td></tr>
+<tr><td><strong>工具名、描述与 prompt</strong></td><td>工具的能力边界</td><td>名字、参数写法、描述措辞、system prompt</td><td>模型只认一套写法，换 harness 掉分（4.6）</td></tr>
+</tbody></table></div>
+<figcaption><b>读法：</b>两种公开的做法正好落在表的两头。CUA 场景强调让 RL 环境和线上 harness 同构，再加域随机化（第 13 章 7.5）；MiMo-V2.6 强调多个精简 harness 混训。它们并不冲突：底下几层保持一致，上面几层主动变化。</figcaption>
+</figure>
+<blockquote class="take"><p>训练 harness 不是产品 harness 的简化版，而是两者之间的接口约定：模型真正学会的，是所有 harness 共享的那一部分。</p><cite>原因：RL 强化的是在训练分布上拿高分的行为；只出现在训练 harness 里的特征（某个工具名、某段提示语）会被当成线索利用，上线时这些线索不在了。把训练 harness 做精简、做多样，相当于告诉模型哪些东西不可依赖。边界：多样化只能覆盖你想到的那些变化；如果上线的 harness 在某一层上和所有训练 harness 都不同（比如完全不同的上下文策略），仍然需要在那一层上对齐或专门评测。</cite></blockquote>
+</section>
+
+<section class="part" id="hn-recap">
+<h2><span class="dot"></span>5.7 小结与自测</h2>
+<div class="recap"><ol>
+<li>Harness 在一轮里做六件事：拼上下文、调模型、解析、守卫、执行、记录与判断结束。只有观测和模型输出变成 token，但其余几步决定了这些 token 是什么。</li>
+<li>Workflow 把决定写进代码，agent 把决定留给模型；RL 只能学到留给模型的那部分。</li>
+<li>ACI 四条原则：简单、紧凑、反馈充分而简洁、有守卫。SWE-agent 的消融里，每一条都值几个点。工具返回格式会让能走的轮数差一个数量级。</li>
+<li>上下文是会“腐坏”的有限资源。折叠、清除、compaction、笔记、子 agent 各有代价；保留多少是依赖模型的取舍。</li>
+<li>守卫降低错误落地的概率，但在训练里要回答三个问题：被拦的动作、被截断的轨迹、被兜底的习惯。</li>
+<li>改写历史的 harness 会把一条轨迹切成几段，训练时必须还原每段当时的上下文。训练和上线的 harness 底层必须一致，表层可以、也应该变化。</li>
+</ol></div>
+<div class="quiz">
+<details><summary>1. 一个 agent 的 harness 把 <code>cat</code> 的输出原样返回。换成“一次显示 100 行、可以翻页”的查看器，为什么可能更好？会不会更差？</summary><div><p>原样返回会把整个文件塞进上下文，挤占轮数，也稀释了关键信息（context rot）；分页让模型只看需要的部分。但窗口太小也不行：SWE-agent 把窗口改成 30 行，Lite 从 18.0% 降到 14.3%，模型要花更多步翻页，容易迷路。合适的窗口要按模型和任务调。</p></div></details>
+<details><summary>2. 训练时 harness 用完整历史，上线时为了省钱改成只保留最近 5 轮。可能出什么问题？</summary><div><p>模型在训练里从没见过“前面的观测只剩一行”的上下文，上线时会遇到分布外的输入；它可能反复重新打开已经看过的文件，或者依赖已经被折叠掉的细节。要么训练时就按同样规则折叠并按段还原，要么上线保持一致。</p></div></details>
+<details><summary>3. Linter 拦下了一次有语法错误的编辑，模型重试后成功了。做 RL 时，被拦下的那次输出该怎么处理？</summary><div><p>它是模型生成的 token，应该留在训练样本里，并得到负的 advantage 或格式惩罚，这样模型才会学到少写这种编辑。如果 mask 掉，等于假装它没发生，模型会一直依赖守卫兜底。SFT 则相反：错误的那步不该学，掩码为 0。</p></div></details>
+<details><summary>4. 一条 60 轮的轨迹做了两次 compaction，最后成功了。训练时有人把三段拼成一条长序列一起训，错在哪里？</summary><div><p>模型在第二、三段生成时看到的是摘要，不是前面的完整历史；拼成一条序列后，训练时这些 token 的条件变成了完整历史，和生成时不一致，算出来的概率和梯度都不对。应该把三段分开，各自带着当时的上下文训练，共享奖励。</p></div></details>
+<details><summary>5. 你要为一个产品 agent 做 RL。产品 harness 里有一段长长的安全提示和十几个特例。你会直接用它训练吗？</summary><div><p>不一定。像 MiMo-V2.6 报告说的，产品 harness 里的提示和特例奖励看不到、彼此耦合，直接训练容易让模型依赖它们。更稳的做法是：保证 chat template、token 化、上下文策略、守卫和预算这些底层与产品一致，表层的提示和工具写法用几个精简 harness 混训，再在产品 harness 上评测。</p></div></details>
+</div>
+</section>

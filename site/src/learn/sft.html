@@ -1,0 +1,167 @@
+<header class="chead">
+<h1>Agentic SFT：先用示范轨迹打底</h1>
+<p class="thesis">在 agent 上做 RL 之前，通常先用一批示范轨迹做 SFT。它要教会模型这套 harness 的格式和基本操作，让 RL 一开始就有对有错可以比较；它不负责把成功率刷到最高。这一章讲轨迹从哪里来、一条多轮轨迹里哪些 token 该学、怎样过滤和配比，以及 SFT 做到什么程度刚好给 RL 留出空间。</p>
+<div class="goals">
+<div><div class="gh">读完这一章，你应该能</div>
+<ul>
+<li>说出 SFT 和 RL 在 agent 训练里各自负责什么，并举出方向相反的两类公开证据</li>
+<li>比较蒸馏、拒绝采样、人类示范、自生成四种轨迹来源，估算一次拒绝采样留下多少条、偏向哪些题</li>
+<li>说明多轮轨迹里哪些 token 进 loss，以及按 token 配比和按 loss 配比为什么不一样</li>
+<li>列出过滤、按题封顶、与通用数据混合、去污染各自防的是什么</li>
+<li>解释“冷启动”在调什么：RL 第一步时，组内有没有对有错</li>
+<li>认出长度偏置、格式过拟合、死循环和题面泄露这几个常见的坑</li>
+</ul></div>
+<div class="pre"><div class="gh">先修</div><p><a href="learn-llm-rl.html"><b>2</b>LLM 上的 RL</a></p><p><a href="learn-agent.html"><b>3</b>从生成到 Agent</a></p><p><a href="learn-harness.html"><b>5</b>Agent Harness</a></p><p>尤其是“全对、全错的组没有信号”（2.4）、loss mask（3.3）、任务从哪里来（4.2）。</p></div>
+</div>
+</header>
+
+<section class="part" id="sft-role">
+<h2><span class="dot"></span>6.1 SFT 在 agent 训练里负责什么</h2>
+<p class="lede">既然最后要做 RL，为什么还要先做 SFT？反过来，SFT 做得越好，RL 是不是越省事？</p>
+<div class="def"><span class="t">Agentic SFT</span>
+<p>用多轮的示范轨迹（任务、每一轮的思考和工具调用、工具返回的结果、最终提交）做监督微调：给定前面的上下文，提高示范里每个模型 token 的概率。和普通 SFT 的区别在于，样本里混着模型写的 token 和环境写的 token，而且格式由 harness 规定（第 5 章）。</p></div>
+<p>公开证据并不都指向同一个方向：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">工作</th><th>做了什么</th><th style="width:36%">结论</th></tr></thead>
+<tbody>
+<tr><td><a href="https://arxiv.org/abs/2501.12948">DeepSeek-R1</a></td><td>纯 RL 的 R1-Zero 可读性差、中英混杂；R1 在 RL 前加了“数千条”冷启动数据，后面又用拒绝采样做了约 60 万条推理、20 万条非推理的 SFT</td><td>少量 SFT 定格式、定可读性，再交给 RL</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2501.17161">SFT Memorizes, RL Generalizes</a></td><td>同一任务的规则变体、视觉变体上比较 SFT 与 RL</td><td>SFT 倾向于记住训练数据，RL 更能泛化；但 SFT 稳定了输出格式，后续 RL 的提升依赖于此</td></tr>
+<tr><td><a href="https://www.together.ai/blog/deepswe">DeepSWE</a></td><td>先用 Claude 轨迹做 SFT 冷启动再 RL，100 次迭代没有提升；最终模型从 Qwen3-32B 直接做 RL</td><td>SFT 之后 RL 也可能训不动（6.5）</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2610.11959">MiMo-V2.6</a> §7</td><td>用 MiMo-V2.6 的轨迹蒸馏 Qwen3.5-9B（Table 4，77.4B token），再做 RL</td><td>RL 在 11 项评测上全部高于 SFT（Table 6）</td></tr>
+</tbody></table></div>
+<figure class="fig lab" id="fig-gain">
+<div class="fig-h">SFT 拿走了多少，RL 又加了多少</div>
+<p class="fig-s">MiMo-V2.6 报告 Table 6：Qwen3.5-9B 底座、蒸馏 SFT、再做 RL 之后，在 11 项评测上的分数。按钮切换排序方式。</p>
+<div class="ctrl"><span class="lab">排序</span><button class="sg" data-gs="sft" aria-pressed="true">按 SFT 增益</button><button class="sg" data-gs="rl" aria-pressed="false">按 RL 增益</button><button class="sg" data-gs="base" aria-pressed="false">按底座分数</button></div>
+<div class="bars wide" id="gnBars"></div>
+<div class="key"><span><i style="background:var(--line-strong)"></i><em>底座</em></span><span><i style="background:#0a5cff"></i><em>SFT 增益</em></span><span><i style="background:#00a05a"></i><em>RL 增益</em></span></div>
+<div class="out" id="gnOut"></div>
+<figcaption><b>看什么：</b>11 项里 SFT 增益平均 16.2 分，RL 平均 7.5 分；RL 增益超过 SFT 增益的只有 3 项（SWE-bench Verified、Terminal Bench 2.1、MiMo Visual Coding mini）。SFT 增益最小的恰好是底座已经不低的几项：SWE-bench Verified 底座 60.0，SFT 只加了 1.1，RL 又加了 5.1。蒸馏的增益受教师能力和覆盖面限制；它把模型拉到“会做”，RL 再从会做里挑出更好的做法。</figcaption>
+</figure>
+<blockquote class="take"><p>SFT 决定 RL 从哪里出发，RL 决定能走多远；SFT 走得太远，RL 就没路可走。</p><cite>原因：SFT 把模型拉向示范的分布，它能提供的最多是教师会的东西；RL 的梯度来自同一道题多次尝试之间的差别（第 2 章），需要模型在训练题上还会出错、还有多样性。边界：“太远”没有统一的刻度，DeepSWE 的失败是一个具体设置下的一次观察，MiMo 的 9B 蒸馏后 RL 仍有提升；判断要看 SFT 之后训练题上的正确率分布（6.5），而不是 SFT 的步数。</cite></blockquote>
+</section>
+
+<section class="part" id="sft-source">
+<h2><span class="dot"></span>6.2 轨迹从哪里来</h2>
+<p class="lede">示范轨迹要有人（或模型）在同一套 harness 里把任务做一遍。谁来做、做了留哪些？</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">来源</th><th>做法</th><th style="width:30%">公开例子</th><th style="width:24%">偏差</th></tr></thead>
+<tbody>
+<tr><td><strong>蒸馏强模型</strong></td><td>让更强的模型在同一套 harness 里跑任务，留下成功的轨迹</td><td>SWE-Gym 491 条（gpt-4o 与 claude-3.5-sonnet，OpenHands）；R2E-Gym 3,321 条（2,048 个环境）；SWE-smith 5,016 条（claude-3.7-sonnet，SWE-agent）</td><td>只能学到教师做得出的题，风格随教师</td></tr>
+<tr><td><strong>拒绝采样</strong></td><td>同一道题采多条，只留通过验证的</td><td>DeepSeek-R1 约 60 万条推理数据；AgentTuning 从 35,341 条 GPT-4 轨迹里只留奖励为 1 的 1,866 条（5.29%）</td><td>偏向容易的题（下图）</td></tr>
+<tr><td><strong>人类示范</strong></td><td>人在环境里操作，记录每一步</td><td>CUA 的轨迹数据常见（第 13 章第 1 站）</td><td>贵、少，操作习惯和模型不同</td></tr>
+<tr><td><strong>自生成</strong></td><td>用当前模型自己的成功轨迹再训</td><td>SWE-Gym 把 868 条自己的成功轨迹加进 491 条教师轨迹，Lite 从 15.3% 降到 8.7%，作者称这条路“还没有走通”</td><td>容易强化已有的偏差</td></tr>
+</tbody></table></div>
+<p class="src">出处：<a href="https://arxiv.org/abs/2412.21139">SWE-Gym</a>、<a href="https://arxiv.org/abs/2504.07164">R2E-Gym</a>、<a href="https://arxiv.org/abs/2504.21798">SWE-smith</a>、<a href="https://arxiv.org/abs/2310.12823">AgentTuning</a>、<a href="https://arxiv.org/abs/2501.12948">DeepSeek-R1</a>。</p>
+<p>拒绝采样有一个系统性的偏差：<strong>容易的题更容易留下轨迹</strong>。SWE-smith 里，claude-3.7-sonnet 在按难度分的三档题上的解决率分别是 58.6%、41.0%、17.0%；每道题采同样多次，留下的轨迹里难题就会被稀释。常见的对策是<strong>按题封顶</strong>：每道题最多留几条。SWE-Gym 取 2，SWE-smith 取 3，后者的理由是反复被解出的简单题会让效果变差。</p>
+<figure class="fig lab" id="fig-rs">
+<div class="fig-h">拒绝采样留下了什么</div>
+<p class="fig-s">三档题各 1,000 道（题量是<span class="tag d"></span>），每档的解决率取 SWE-smith 报告的 58.6%、41.0%、17.0%。每道题采 k 次，每次独立成功；每道题最多留 c 条。</p>
+<div class="rg"><span>每道题采几次 k</span><b id="rsKV">4</b><input type="range" id="rsK" min="1" max="16" step="1" value="4" aria-label="每道题采样次数"></div>
+<div class="rg"><span>每道题最多留几条 c（16 表示不封顶）</span><b id="rsCV">不封顶</b><input type="range" id="rsC" min="1" max="16" step="1" value="16" aria-label="每道题封顶条数"></div>
+<div class="bars wide" id="rsBars"></div>
+<div class="out" id="rsOut"></div>
+<figcaption><b>看什么：</b>k = 4、不封顶时，期望留下 4,664 条轨迹，难题只占 14.6%（题量占三分之一）；封顶到 1 条，留下 2,375 条，难题占比升到 22.1%，因为难题本来就很少有第 2 条成功轨迹。封顶并不能让难题多起来，只是少要一些简单题的重复。难题“有至少一条成功轨迹”的比例在 k = 4 时只有 52.5%：将近一半的难题根本不会出现在 SFT 数据里。</figcaption>
+</figure>
+<p>难题被稀释是不是坏事，公开证据并不一致。SWE-smith 按难度分桶各训一份 SFT，结果没有看到难度和效果之间的明显相关；它更确定的结论是，题的数量和仓库的多样性更重要。</p>
+</section>
+
+<section class="part" id="sft-mask">
+<h2><span class="dot"></span>6.3 多轮格式：哪些 token 该学</h2>
+<p class="lede">一条 agent 轨迹里，模型自己写的 token 往往只占三分之一。剩下的要不要学？</p>
+<p>标准做法是把轨迹写成多轮对话：模型的思考和工具调用是 assistant 轮，工具返回的结果是单独的一轮。<strong>只对 assistant 轮算 loss</strong>：AgentTuning 和 Agent-FLAN 都这样做。工具结果是环境写的，学着预测它，等于学着模仿环境，模型可能在推理时自己“编”出工具返回。第 3 章 3.3 节讲了 loss mask 的机制；SFT 里还有三个具体问题：</p>
+<ul>
+<li><strong>思考要不要学</strong>：R2E-Gym 对比了带思考和去掉思考的同一批轨迹，32B 模型在 SWE-bench Verified 上 34.4% 对 30.4%。</li>
+<li><strong>成功轨迹里的错误步</strong>：保留在上下文里，让后面的纠错有据可依，但 loss 掩掉（第 13 章 1.3 有一条 CUA 轨迹的例子）。</li>
+<li><strong>被 harness 改写过的历史</strong>：按模型当时看到的上下文切段训练（5.5）。</li>
+</ul>
+<figure class="fig lab" id="fig-lm">
+<div class="fig-h">按 token 配比，和梯度看到的配比不一样</div>
+<p class="fig-s">MiMo-V2.6 报告 Table 4：蒸馏 9B 模型用的 SFT 数据，单位是十亿 token。“总 token”是送进模型的全部 token，“loss token”是其中算 loss 的部分。</p>
+<div class="ctrl"><span class="lab">看哪一种占比</span><button class="sg" data-lm="tot" aria-pressed="true">占总 token</button><button class="sg" data-lm="loss" aria-pressed="false">占 loss token</button><button class="sg" data-lm="ratio" aria-pressed="false">本领域算 loss 的比例</button></div>
+<div class="bars wide" id="lmBars"></div>
+<div class="out" id="lmOut"></div>
+<figcaption><b>看什么：</b>全部 77.4B token 里只有 27.2B（35.1%）算 loss。四个领域算 loss 的比例从 General 的 25.9% 到 Visual 的 44.3% 不等，所以 Visual 在总 token 里占 27.4%，在梯度里却占 34.6%；Code 正好反过来，29.9% 变成 26.8%。说“按 3 : 1 : 3 : 3 配比”时，要说清是按哪一种 token 数。</figcaption>
+</figure>
+</section>
+
+<section class="part" id="sft-filter">
+<h2><span class="dot"></span>6.4 过滤、封顶、混合与去污染</h2>
+<p class="lede">轨迹采回来之后还要过几道筛子。每一道防的是不同的问题。</p>
+<figure class="fig" id="fig-filter">
+<div class="fig-h">五道工序和它们的证据</div>
+<p class="fig-s">每一行的数字都来自对应论文，各自的设置不同，不能横向比较。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">工序</th><th style="width:22%">防什么</th><th>公开证据</th></tr></thead>
+<tbody>
+<tr><td><strong>结果过滤</strong></td><td>学到失败的做法</td><td>AgentTuning：只留成功轨迹 vs 不过滤，7B 模型 held-in 1.96 vs 1.34、held-out 0.65 vs 0.47（归一化分数）</td></tr>
+<tr><td><strong>按题封顶</strong></td><td>简单题的重复轨迹挤占数据</td><td>SWE-Gym 每题最多 2 条，SWE-smith 每题最多 3 条（6.2）</td></tr>
+<tr><td><strong>与通用数据混合</strong></td><td>只会做 agent 任务、通用能力退化</td><td>AgentTuning 把 agent 数据按 η = 0.2 的比例和通用对话数据（ShareGPT）混合；只用 agent 数据时 held-out 任务明显变差 <span class="tag u"></span></td></tr>
+<tr><td><strong>去重与去污染</strong></td><td>训练题和评测题重叠，分数虚高</td><td>R2E-Gym 给出去污染后的 4,578 个环境子集；DeepSWE 去掉了与 SWE-bench 重叠的仓库；MiMo-V2.6 报告没有说明针对评测集的去污染</td></tr>
+<tr><td><strong>题面检查</strong></td><td>题面泄露答案、改变模型行为</td><td>SWE-smith 比较了四种题面写法（600 条 PR Mirror 任务）：模板 6.4%、给失败测试 7.3%、LLM 生成 7.7%、原始 issue 7.8%；题面里直接附上测试时，训出的模型自己写复现脚本的次数从 379 降到 127</td></tr>
+</tbody></table></div>
+<figcaption><b>读法：</b>前三道工序是在挑“学什么”，后两道是在保证“学到的东西是真的”。最后一行最容易被忽略：题面不只是任务说明，它也在教模型工作方式。题面里直接给了测试，模型就学会了不自己复现问题，换到真实 issue 上这个习惯就是缺陷。</figcaption>
+</figure>
+<p>合成任务和真实任务的差别，可能比想象中小：R2E-Gym 用同样 400 条轨迹比较，来自真实 issue 的 28.0%，来自合成题面的 27.8%。数据量的门槛也比想象中低，但不是零：FireAct 用 HotpotQA 上的 GPT-4 ReAct 轨迹微调 Llama-2，100–200 条学不会 ReAct 格式，到 500 条才学会（<a href="https://arxiv.org/abs/2310.05915">FireAct</a>）。</p>
+</section>
+
+<section class="part" id="sft-cold">
+<h2><span class="dot"></span>6.5 冷启动：给 RL 留出可学的空间</h2>
+<p class="lede">RL 的梯度来自组内的差别。SFT 之后，模型在训练题上的正确率分布，决定了第一步 RL 有多少信号。</p>
+<p>2.4 节说过：一组 G 条回答全对或全错，advantage 全是 0，这道题不产生梯度。正确率为 p 的题，一组里有对有错的概率是 1 − p<sup>G</sup> − (1 − p)<sup>G</sup>。所以冷启动要做的不是“让正确率尽量高”，而是<strong>让尽量多的训练题落在有对有错的区间</strong>：</p>
+<ul>
+<li>SFT 太弱：格式都不对、工具不会用，大多数题 p ≈ 0，组组全错。</li>
+<li>SFT 太强，或者 SFT 和 RL 用了同一批题：大多数题 p ≈ 1，组组全对；再加上熵很低，同一组里的回答几乎一样。</li>
+</ul>
+<figure class="fig lab" id="fig-cold">
+<div class="fig-h">SFT 把正确率分布推到哪里</div>
+<p class="fig-s">教学模型：400 道题的难度均匀分布，模型能力为 θ 时，一道难度为 d 的题正确率是 σ(θ − d)。拖动 θ 模拟 SFT 的强弱。图中柱子是题目正确率的分布，曲线是这道题一组里有对有错的概率。</p>
+<div class="rg"><span>SFT 之后的能力 θ</span><b id="clTV">0.0</b><input type="range" id="clT" min="-8" max="10" step="0.5" value="0" aria-label="模型能力"></div>
+<div class="rg"><span>组大小 G</span><b id="clGV">8</b><input type="range" id="clG" min="2" max="32" step="2" value="8" aria-label="组大小"></div>
+<div class="sx w560"><svg id="clSvg" viewBox="0 0 820 290" role="img" aria-label="题目正确率分布与有信号的概率"></svg></div>
+<div class="out" id="clOut"></div>
+<figcaption><b>看什么：</b>θ = 0、G = 8 时，平均正确率 50%，61.3% 的题一组里有对有错，组组全对、组组全错的各占 19.3%。θ 拉到 3，平均正确率 83.6%，有信号的降到 44.4%，组组全对的占了 55.2%。加大 G 能把信号多保留一段，但不能改变方向。这也是为什么常见的配方是：SFT 用另一批题、只训到格式稳定，RL 的题池留到 RL 时再用。</figcaption>
+</figure>
+<div class="note"><b>和第 4 章的区别</b><p>4.3 节的实验看的是 RL 过程中题库被慢慢做空；这里看的是 RL 开始之前，SFT 把起点放在了哪里。前者靠补充新题解决，后者靠控制 SFT 的强度和数据来源解决。</p></div>
+</section>
+
+<section class="part" id="sft-pit">
+<h2><span class="dot"></span>6.6 常见的坑</h2>
+<p class="lede">SFT 的 loss 一路下降，模型上线却出了怪问题。几个在 agent 轨迹上特别常见的原因：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">坑</th><th>现象</th><th style="width:34%">证据与对策</th></tr></thead>
+<tbody>
+<tr><td><strong>长度偏置</strong></td><td>按 token 平均 loss 时，长轨迹占了大部分梯度</td><td>见下图；按样本平均，或按长度分桶</td></tr>
+<tr><td><strong>格式过拟合</strong></td><td>模型死守训练格式，忽略用户的实际要求</td><td>Agent-FLAN 观察到格式化的训练数据会让模型严格遵守格式而不顾用户问题；他们把数据改写成自然的多轮对话，把格式和能力分开学（<a href="https://arxiv.org/abs/2403.12881">Agent-FLAN</a>）</td></tr>
+<tr><td><strong>死循环</strong></td><td>同一个动作反复执行</td><td>SWE-Gym 统计，微调后 32B 模型在 Verified 上仍有 23.8% 的轨迹陷入循环（同一动作连续 3 次），微调前是 29.4%；harness 侧可以加重复检测（第 5 章）</td></tr>
+<tr><td><strong>偏向简单题</strong></td><td>难题的轨迹太少</td><td>按题封顶，或者对难题多采（6.2）</td></tr>
+<tr><td><strong>题面泄露</strong></td><td>模型依赖题面里的线索</td><td>检查题面里有没有测试、补丁片段（6.4）</td></tr>
+</tbody></table></div>
+<figure class="fig lab" id="fig-len">
+<div class="fig-h">按 token 平均，还是按样本平均</div>
+<p class="fig-s">一个 batch 里 4 条轨迹，前三条分别是 2K、5K、10K token，拖动第 4 条的长度。轨迹长度是<span class="tag d"></span>；作为参照，SWE-Gym 的教师轨迹平均约 19,000 token。</p>
+<div class="rg"><span>最长那条轨迹（K token）</span><b id="lnLV">60</b><input type="range" id="lnL" min="10" max="200" step="5" value="60" aria-label="最长轨迹长度"></div>
+<div class="bars wide" id="lnBars"></div>
+<div class="out" id="lnOut"></div>
+<figcaption><b>看什么：</b>默认设置下，按 token 平均时最长那条占了 77.9% 的梯度权重，最短那条只有 2.6%；按样本平均时每条都是 25%。没有哪一种绝对正确：按 token 平均让每个 token 平等，按样本平均让每条轨迹平等。要紧的是知道自己用的是哪一种，并检查长轨迹是不是集中在某一类任务上。RL 里同样的选择也存在（第 2 章 2.4 的长度偏置）。</figcaption>
+</figure>
+</section>
+
+<section class="part" id="sft-recap">
+<h2><span class="dot"></span>6.7 小结与自测</h2>
+<div class="recap"><ol>
+<li>Agentic SFT 的任务是让模型学会这套 harness 的格式和基本操作，给 RL 一个起点；成功率的上限主要靠 RL。</li>
+<li>轨迹来自蒸馏、拒绝采样、人类示范或自生成。拒绝采样天然偏向简单题，按题封顶只能少要简单题的重复，不能让难题变多。</li>
+<li>只对 assistant 轮算 loss；工具结果、成功轨迹里的错误步都掩掉。按总 token 配比和按 loss token 配比可以差好几个百分点。</li>
+<li>过滤、封顶、混合在挑学什么；去污染和题面检查在保证学到的是真本事。</li>
+<li>冷启动的目标是让训练题落在有对有错的区间；SFT 过强、或和 RL 共用题池，会让 RL 的第一步没有信号。</li>
+<li>长度偏置、格式过拟合、死循环、偏向简单题、题面泄露，是 agent SFT 最常见的五个坑。</li>
+</ol></div>
+<div class="quiz">
+<details><summary>1. 你有 2,000 道 SWE 任务，打算拿其中 1,500 道蒸馏 SFT、全部 2,000 道做 RL。有什么风险？</summary><div><p>那 1,500 道在 SFT 之后很可能已经被稳定做对，RL 时组组全对、没有信号，相当于只有 500 道在产生梯度；SFT 记住的答案还会让这些题上的高分失去意义。更稳的做法是 SFT 和 RL 用不重叠的题，或者 SFT 只训到格式稳定。</p></div></details>
+<details><summary>2. 拒绝采样时每道题采 8 次、不封顶。数据里难题会怎样？封顶到 2 条能解决吗？</summary><div><p>难题成功率低，留下的轨迹少，在数据里被简单题的多条重复稀释。封顶到 2 条能去掉简单题的大部分重复，提高难题的占比，但难题的绝对数量不会增加；很多难题根本没有一条成功轨迹。要让难题多起来，得对难题多采、换更强的教师，或者人工补。</p></div></details>
+<details><summary>3. 同事说“我们的 SFT 数据 Code 和 Visual 各占 30%”。你要追问什么？</summary><div><p>按什么数的 30%：总 token 还是算 loss 的 token。Visual 轨迹里模型写的 token 比例往往更高，按总 token 一样多，到了梯度里 Visual 可能多出好几个百分点（MiMo 的 Table 4 里是 27.4% 对 34.6%）。</p></div></details>
+<details><summary>4. 一条成功的轨迹里，第 5 步写错了文件，第 6 步发现并撤销。SFT 时这两步怎么处理？</summary><div><p>第 5 步留在上下文里、loss 掩掉，不让模型学“写错”；第 6 步的撤销要学，它正是你希望模型具备的纠错能力。如果把第 5 步从上下文里删掉，第 6 步就变得莫名其妙。</p></div></details>
+<details><summary>5. SFT 之后 RL 训了 100 步毫无起色，组内奖励几乎都是 1。你会先查什么？</summary><div><p>先看 RL 题池上的正确率分布：大多数题是不是已经接近 1，是不是和 SFT 数据重叠。再看同一组回答的多样性（熵、不同轨迹的比例）。对策包括换更难或没见过的题、减少 SFT 的步数或数据量、提高采样温度。</p></div></details>
+</div>
+</section>

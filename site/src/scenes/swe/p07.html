@@ -1,0 +1,27 @@
+
+<!-- ============================ 7 ============================ -->
+<section class="part" id="p7" style="--lc:#e6261f">
+<h2><span class="dot"></span>7. Harness-aware RL：在哪套 harness 里训</h2>
+<p class="lede">结论先行：SWE 模型上线时会被放进各种 harness：自家的 IDE 插件、Codex、Claude Code、mini-swe-agent。只在一套 harness 上 RL，模型容易学会这一套的习惯。公开数据里最完整的一张表来自 MiMo-V2.6：同一个 9B 模型在 7 个 harness 上的分数，以及 SFT 和多 harness RL 之后这些分数怎样变化。</p>
+
+<h3 id="p7-data">7.1 同一个模型，7 个 harness</h3>
+<p>MiMo-V2.6 的 §7.2 用 Qwen3.5-9B 做实验：底座、用 MiMo-V2.6 的轨迹蒸馏之后（SFT）、再用 4 个精简训练 harness 混合做 RL 之后，分别在 4 个训练 harness（mini-harness 1–4）和 3 个没见过的 harness（codex、claude code、mini-swe-agent）上评测（Table 7）。</p>
+<figure class="fig lab" id="fig-p7">
+<div class="fig-h">换 harness 掉多少分</div>
+<p class="fig-s">MiMo-V2.6 报告 Table 7。选评测集和阶段，看 7 个 harness 上的分数；灰色是训练用的 harness，蓝色是没见过的 harness。</p>
+<div class="ctrl"><span class="lab">评测</span><button class="sg" data-hb="0" aria-pressed="true">SWE-bench Verified</button><button class="sg" data-hb="1" aria-pressed="false">SWE-bench Pro</button><button class="sg" data-hb="2" aria-pressed="false">MiMo Code Bench mini</button></div>
+<div class="ctrl"><span class="lab">阶段</span><button class="sg" data-hs="0" aria-pressed="false">Qwen3.5-9B 底座</button><button class="sg" data-hs="1" aria-pressed="false">蒸馏 SFT</button><button class="sg" data-hs="2" aria-pressed="true">+ 多 harness RL</button></div>
+<div class="bars wide" id="p7Bars"></div>
+<div class="out" id="p7Out"></div>
+<figcaption><b>看什么：</b>SWE-bench Verified 上，底座在 7 个 harness 之间的极差是 24.2 分（mini-harness 2 的 36.4 对 mini-swe-agent 的 60.6），蒸馏 SFT 之后缩到 6.8 分，RL 之后仍是 6.8 分，平均分从 53.1 到 62.3 再到 65.7。也就是说，对这个底座，<strong>缩小 harness 差距的主要是 SFT</strong>，RL 在保持差距不变的同时整体抬高了分数。SFT 和 RL 之后，codex 都是 7 个里最低的。</figcaption>
+</figure>
+<p>这张表要谨慎读：底座在 mini-harness 2 上的 36.4 很可能是格式不适应造成的（SFT 之后这一格直接到了 63.9），不全是“能力不能迁移”。没见过的 3 个 harness 上 RL 也有提升，说明多 harness 混训学到的不只是训练 harness 的习惯；但报告没有给出只在单一 harness 上 RL 的对照，所以还不能说“多 harness 比单 harness 好多少”。</p>
+
+<h3 id="p7-how">7.2 训练时怎样安排多个 harness</h3>
+<ul>
+<li><strong>按组分配</strong>：MiMo-V2.6 让同一组的 16 条 rollout 用同一个 harness，组内比较才有意义。可以这样理解：不同 harness 的成功率不同，混在一组里，advantage 就会混进 harness 本身的差别。</li>
+<li><strong>按进程隔离</strong>：一个进程只导入一套 harness 的代码，不同 harness 在不同的资源池里跑；各池的份额在启动时定好，不随数据配比变化（§6.2）。</li>
+<li><strong>精简而不是照搬产品</strong>：训练 harness 来自同一个最小 agent 循环，只在 system prompt、工具和上下文管理上有差别（§4.2.5）；产品 harness 里的额外安全措施和提示，奖励看不到，不适合直接拿来训练（第 5 章 5.6）。</li>
+</ul>
+<blockquote class="take"><p>Harness 差距是一个 SFT 问题多于 RL 问题。</p><cite>上表里，从底座到 SFT，Verified 的极差从 24.2 缩到 6.8；从 SFT 到 RL，极差没变。格式和工具用法这类和 harness 绑定的东西，正是 SFT 最擅长教的（第 6 章 6.1）。RL 的作用是在每个 harness 上都往上推。边界：这是一个 9B 模型、一组 harness 上的观察；报告没有说明蒸馏数据来自哪几套 harness，如果 SFT 数据只来自一套，结论可能不同。</cite></blockquote>
+</section>

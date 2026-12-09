@@ -1,0 +1,47 @@
+
+<!-- ============================ 1 ============================ -->
+<section class="part" id="p1" style="--lc:#0a5cff">
+<h2><span class="dot"></span>1. Agentic SFT：轨迹从哪来、学多少</h2>
+<p class="lede">结论先行：SWE 的 SFT 不需要教“看懂屏幕”，要教的是一套工作习惯：先定位、再复现、改完跑测试、发现回归再修。这些习惯来自强模型在同一套 harness 里的成功轨迹。公开结果显示，轨迹的数量和任务的多样性比精挑细选更重要；但 SFT 做到多少，要看后面打不打算接 RL（第 6 章 6.5）。</p>
+
+<h3 id="p1-what">1.1 SWE 的 SFT 要教什么</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:26%">能力</th><th style="width:16%">主要靠</th><th>原因</th></tr></thead>
+<tbody>
+<tr><td><strong>harness 的格式与工具</strong></td><td>SFT</td><td>工具名、参数、调用格式是教一次就会的知识；RL 从零学格式太浪费（第 6 章 6.1）。</td></tr>
+<tr><td><strong>仓库导航</strong>（搜、开、跳转）</td><td>SFT 为主</td><td>示范轨迹里有大量现成的模式；RL 只在已有模式之间挑更省步数的。</td></tr>
+<tr><td><strong>复现与自测的习惯</strong></td><td>SFT 起头，RL 巩固</td><td>示范能教会“先写复现脚本”；能不能坚持做、什么时候值得做，要靠结果奖励来校准。</td></tr>
+<tr><td><strong>改对</strong>（定位根因、写出通过测试的补丁）</td><td>RL</td><td>示范只给出一条路；同一道题多次尝试、按测试结果比较，才学得到“哪种改法更稳”。</td></tr>
+<tr><td><strong>何时提交</strong></td><td>RL</td><td>示范轨迹几乎都以成功提交结尾，教不会“还没验证完，不该交”。</td></tr>
+</tbody></table></div>
+
+<h3 id="p1-data">1.2 三份公开数据，同一个底座</h3>
+<p>SWE-Gym、R2E-Gym、SWE-smith 都发布了环境和蒸馏轨迹，并且都用 Qwen2.5-Coder-Instruct 做底座，可以拿来比较“数据多一点”值多少：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">数据</th><th>环境从哪来</th><th style="width:26%">SFT 轨迹</th><th style="width:22%">32B，SWE-bench Verified</th></tr></thead>
+<tbody>
+<tr><td><a href="https://arxiv.org/abs/2412.21139">SWE-Gym</a></td><td>真实 PR，2,438 个可执行实例，11 个仓库，约 200 小时人工标注、1 万 CPU 核时</td><td>491 条（gpt-4o 与 claude-3.5-sonnet，OpenHands）</td><td>7.0 → 20.6</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2504.07164">R2E-Gym</a></td><td>从提交反推题面、自动补测试（SWE-Gen），去污染子集 4,578 个</td><td>3,321 条（claude-3.5-sonnet，2,048 个环境）</td><td>7.0 → 34.4</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2504.21798">SWE-smith</a></td><td>往 128 个能跑测试的仓库里注入 bug，50,137 个实例</td><td>5,016 条（claude-3.7-sonnet，SWE-agent）</td><td>SWE-agent-LM-32B：40.2</td></tr>
+</tbody></table></div>
+<figure class="fig lab" id="fig-p1">
+<div class="fig-h">同一个底座，换一份 SFT 数据</div>
+<p class="fig-s">R2E-Gym 论文在 7B、14B、32B 三个尺寸上并排报告了底座、用 SWE-Gym 轨迹微调、用 R2E-Gym 轨迹微调的 SWE-bench Verified pass@1。</p>
+<div class="ctrl"><span class="lab">模型尺寸</span><button class="sg" data-sz="0" aria-pressed="false">7B</button><button class="sg" data-sz="1" aria-pressed="false">14B</button><button class="sg" data-sz="2" aria-pressed="true">32B</button></div>
+<div class="bars wide" id="p1Bars"></div>
+<div class="out" id="p1Out"></div>
+<figcaption><b>看什么：</b>三个尺寸上，R2E-Gym 的轨迹都比 SWE-Gym 多带来一截：32B 上 20.6 对 34.4，7B 上 10.6 对 19.0。两份数据的差别同时有好几处（轨迹数 491 对 3,321，环境数，教师模型，harness），这张图说明不了是哪一处起的作用。R2E-Gym 自己做的一个单项对比更干净：同一批轨迹，保留思考过程训出 34.4，去掉思考只有 30.4。</figcaption>
+</figure>
+
+<h3 id="p1-mask">1.3 轨迹里学哪些 token</h3>
+<p>第 6 章 6.3 讲过一般规则：只对 assistant 轮算 loss。放到 0.3 的例子上：</p>
+<ul>
+<li><strong>T5（被 linter 拒绝的编辑）</strong>：留在上下文里，loss 掩掉。它让 T6 的重写有据可依，但模型不该学“少写一个括号”。</li>
+<li><strong>T6（只修对一半的编辑）</strong>：这是一个判断题。它不是错误，是不完整：轨迹靠 T8 的测试发现了问题。常见做法是保留它的 loss，因为“先修主要问题、再用测试兜底”正是想教的工作方式。</li>
+<li><strong>T3、T4、T11（复现与清理）</strong>：一定要学。SWE-smith 观察到，题面里直接附上失败测试时，训出的模型自己写复现脚本的次数从 379 降到 127；复现习惯是会被数据改变的。</li>
+</ul>
+
+<h3 id="p1-cap">1.4 封顶与难度</h3>
+<p>拒绝采样留下的轨迹偏向简单题（第 6 章 6.2 有可以拖的实验）。SWE-Gym 每题最多留 2 条，SWE-smith 每题最多留 3 条，理由是反复被解出的简单题会让效果变差。另一方面，SWE-smith 按难度分桶各训一份，没有看到难度和效果之间的明显相关。可以落地的结论是：<strong>先保证题量和仓库的多样性，再按题封顶</strong>；“只挑难题”目前没有公开证据支持。</p>
+<blockquote class="take"><p>SWE 的 SFT 数据，贵的不是轨迹，是能跑起来的环境。</p><cite>一条教师轨迹的 API 成本是几美元（SWE-smith 给每次尝试的预算是 $2），而让一个仓库在容器里装好依赖、跑通测试，需要人工或 agent 反复调试：SWE-Gym 为 2,438 个实例花了约 200 小时人工和 1 万 CPU 核时。所以三份数据的规模差别，首先是环境构建方式的差别（第 9 站）。边界：环境足够多之后，瓶颈会转到教师能解出的题的范围上，教师解不出的题不会出现在 SFT 数据里。</cite></blockquote>
+</section>

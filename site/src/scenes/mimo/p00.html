@@ -1,0 +1,58 @@
+</head>
+<body>
+<header class="hero" id="top">
+<div class="hero-in">
+<h1>MiMo-V2.6 RL 全解析：一次公开的大规模 Agentic RL，重点看数据工程</h1>
+<p class="thesis">一句话版本：<strong>MiMo-V2.6 的 RL 报告里，算法只占一小部分，大部分篇幅在讲“训练用的任务和奖励从哪里来、怎样保证它们是真的”。</strong>代码任务走五条路径生产，每道题先让 agent 试做 4 次、再由审计 agent 检查测试有没有判错；测试要在 8 次重跑里结果一致；不能跑测试的领域用 rubric、组内视觉比较和崩溃匹配；最后用一个专门的 hack agent 反复攻击环境，直到它找不到漏洞。这一章按报告的顺序，把这些工序逐条拆开。</p>
+<p class="caveat">说明：依据是小米 LLM-Core 团队的技术报告 <a href="https://arxiv.org/abs/2610.11959">MiMo-V2.6: Scaling Reinforcement Learning Towards Self-Improvement</a>（arXiv 2610.11959，2026-10-08），以及它在 Hugging Face 上发布的数据卡 <a href="https://huggingface.co/datasets/XiaomiMiMo/MiMo-V2.6-RL-oss">MiMo-V2.6-RL-oss</a>。每个数字都注明报告里的节、表或图；报告没有写的，标“论文未报告”。报告在第 5 节开头给出了这次训练的运行日志页 <a href="https://mimo.xiaomi.com/rl/mimo-v26">mimo.xiaomi.com/rl/mimo-v26</a>（也就是 RL 过程的“直播”页），它是动态页面，本文没能读取其中的内容，所以下面没有用到页面上的任何数字。<a href="env-sandbox-slime.html#s17">环境与沙箱精读 §17</a> 有一张更早的案例卡，部分数字来自官方发布页和第三方核算，与这里以报告为准的数字个别不同。动手实验里，标 <span class="tag d"></span> 的数字是示意，其余都来自报告。</p>
+<figure class="metro" aria-label="全文线路图">
+<div class="mbox" id="metro"></div>
+<div class="legend"><span><i style="background:#0a5cff"></i>数据工程</span><span><i style="background:#e6261f"></i>奖励与防 hack</span><span><i style="background:#ffb400"></i>训练与系统</span><span><i style="background:#00a05a"></i>结果与开放</span></div>
+</figure>
+</div>
+</header>
+<nav class="pnav" id="pnav" aria-label="分节"></nav>
+<div class="layout">
+<nav class="toc" id="toc" aria-label="目录"></nav>
+<article id="doc">
+
+<!-- ============================ 0 ============================ -->
+<section class="part" id="p0" style="--lc:var(--ink)">
+<h2><span class="dot"></span>0. 这份报告讲了什么</h2>
+<p class="lede">先交代模型和训练流程，再说明这次 RL 面对的环境有哪些特点，最后列出一张“数据工程账本”：报告在数据的每一道工序上写了什么、没写什么。</p>
+
+<h3 id="p0-what">0.1 两个模型，一条流程</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">模型</th><th>规模（§1，Table 1）</th><th style="width:36%">预训练（§3）</th></tr></thead>
+<tbody>
+<tr><td><strong>MiMo-V2.6-Pro</strong></td><td>MoE，总参数 1.02T，激活 42B；70 层（60 层滑动窗口注意力、10 层全局注意力），384 个专家取 8 个</td><td>30T token（27T 文本 + 3T 全模态）</td></tr>
+<tr><td><strong>MiMo-V2.6-Flash</strong></td><td>MoE，总参数 310B，激活 15B；48 层（39 + 9），256 个专家取 8 个</td><td>48T token（26T 文本 + 22T 全模态）</td></tr>
+</tbody></table></div>
+<p>流程是：预训练（上下文从 32K 扩到 256K）→ 中训练（以 agent 数据为主，先 256K 再 1M；其中包括让模型反思错误推理的“防 hack 对齐”数据，§3.2）→ 一段较短的 SFT（配方论文未报告）→ <strong>多任务混合 RL</strong>（本章的主体，§4–§6）→ MOPD2，多前缀、多教师的在线蒸馏，用于难以验证的领域（§5.6，这些领域的结果论文未报告）。RL 在两个模型上各跑一次，成本 Pro 约 260 万美元、Flash 约 90 万美元（§4.1）。报告没有说明 Pro 和 Flash 的权重是否开源；开源的是一个 9B 蒸馏模型、一部分 RL 环境和训练代码（第 11 站）。</p>
+
+<h3 id="p0-env">0.2 这次 RL 面对的环境有五个特点</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">特点</th><th>报告里的表现</th><th style="width:32%">对应的设计</th></tr></thead>
+<tbody>
+<tr><td><strong>来源极不均匀</strong></td><td>5 个领域、25 个数据来源；不同来源的平均生成长度差 90 倍，rollout 时长差 66 倍（§6.3，Fig 15）</td><td>Sample Mixer 按来源调度（第 7 站）</td></tr>
+<tr><td><strong>轨迹极长</strong></td><td>上下文最长 1M；每步约 2.5 万条轨迹、2.7–3.7B 训练 token（摘要、§5.1）</td><td>异步 partial rollout、Agent Loop 的分层记录（第 9、10 站）</td></tr>
+<tr><td><strong>奖励有五种形态</strong></td><td>隐藏测试、rubric、组内视觉比较、崩溃匹配、规则相似度（§4.2）</td><td>每个领域一套验证器（第 2–4 站）</td></tr>
+<tr><td><strong>环境会被攻击</strong></td><td>训练中观察到安装已发布的版本读源码、从上游下载修复等行为（Table 2）</td><td>环境清理、断网、hack agent、离线审计（第 5 站）</td></tr>
+<tr><td><strong>上线的 harness 多种多样</strong></td><td>MiMo Code、Codex、Claude Code、mini-swe-agent 等；同一模型在不同 harness 上差距很大（Table 7）</td><td>4 个精简训练 harness 混训（第 8 站）</td></tr>
+</tbody></table></div>
+
+<h3 id="p0-ledger">0.3 数据工程账本：写了什么，没写什么</h3>
+<p>按数据处理的工序列一遍。右列是报告的覆盖情况，读后面各站时可以回来对照。</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">工序</th><th>报告写了</th><th style="width:30%">论文未报告</th></tr></thead>
+<tbody>
+<tr><td><strong>来源</strong></td><td>代码五条路径（§4.2.1，Fig 4）、公开数据集与外购数据；通用工具使用“数千个环境”（§4.2.2）；视觉任务类型（§4.2.3）；OSS-Fuzz“数万个人工确认的实例”（§4.2.4）</td><td>每条路径、每个来源各有多少题</td></tr>
+<tr><td><strong>过滤与去重</strong></td><td>启发式加模型过滤，去掉重复、格式错误、无法复现的 PR；题面不完整时由 LLM 根据补丁重建，并要求不写实现细节；测试要求了题面没写的东西就修改或删除（§4.2.1）</td><td>每一步筛掉多少</td></tr>
+<tr><td><strong>去污染</strong></td><td>无</td><td>训练任务与评测集的去重或去污染</td></tr>
+<tr><td><strong>验证</strong></td><td>4 次试做 + 审计 agent；F2P / P2P 前后检查；8 次重跑（§4.2.1）；rubric 的审查与交叉判分（§4.2.2）</td><td>审计发现了多少误判</td></tr>
+<tr><td><strong>难度</strong></td><td>动态采样去掉全对、全错的组（§4.1）；高通过率的题才加 GRS 和长度惩罚（§4.3）</td><td>难度估计方法、curriculum</td></tr>
+<tr><td><strong>配比与调度</strong></td><td>领域配比 68 / 12 / 13 / 3 / 4（§5.1）；Sample Mixer 的并发与调度公式（§6.3）</td><td>配比是怎样定出来的</td></tr>
+<tr><td><strong>消融</strong></td><td>组内评分（Fig 8）、冻结 router（Fig 11）、多 harness（Table 7，无单 harness 对照）、调度仿真（Fig 16）</td><td>数据过滤、配比、难度的消融</td></tr>
+</tbody></table></div>
+<blockquote class="take"><p>这份报告最值得学的不是哪一个技巧，而是它把“奖励是不是真的”当成一条需要持续投入的生产线。</p><cite>原因：账本里写得最细的是验证这一行：试做、审计、重跑、交叉判分、攻击测试，层层叠加；而最粗的是“每一步筛掉多少”“配比怎么定”。这说明在他们看来，规模化 RL 的主要风险不是题不够，而是题和奖励里有错，被几万条轨迹放大。边界：报告是作者对自己工作的描述，没有给出每道工序的效果数字；“这些工序都必要”是他们的判断，报告里没有逐项去掉的对照。</cite></blockquote>
+</section>

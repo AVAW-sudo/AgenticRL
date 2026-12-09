@@ -72,6 +72,18 @@
       ["doc-env-infra", "", "一次 rollout 的完整生命周期、重试与恢复"],
       ["doc-env-evidence", "", "环境专题的文献与代码出处"]
     ],
+    "learn-harness.html": [
+      ["env-sandbox", "s12", "§12 harness 多样性与过拟合"],
+      ["agentic-rl", "s9", "§9 协议适配：token 进、token 出"],
+      ["agentic-rl", "s3", "§3 token 的来源与 loss mask"],
+      ["rl-infra", "s18", "§18 沙箱噪声与长程上下文管理"]
+    ],
+    "learn-sft.html": [
+      ["agentic-rl", "s3", "§3 token 的来源与 loss mask"],
+      ["env-sandbox", "s6", "§6 环境的生产：任务从哪来"],
+      ["rollout", "", "九步图解：一条轨迹怎样变成一次更新"],
+      ["doc-trends", "", "近期工作与趋势"]
+    ],
     "learn-system.html": [
       ["rl-infra", "s1", "§1–§10 两个引擎和六块积木"],
       ["rl-infra", "s11", "§11–§18 八个共性问题"],
@@ -121,6 +133,18 @@
       ["doc-multimodal", "", "截图不等于状态：一次“点击保存”里混着几种问题"],
       ["env-sandbox", "s10", "§10–11 环境噪声与 grader 作为服务"],
       ["agentic-rl", "s4", "§4 粒度与信用分配"]
+    ],
+    "scene-swe.html": [
+      ["env-sandbox", "s8", "§8 三个场景的细看（SWE 的奖励契约）"],
+      ["env-sandbox", "s9", "§9 agent 攻击环境"],
+      ["env-sandbox", "s10", "§10 环境噪声与 flaky"],
+      ["agentic-rl", "s4", "§4 粒度与信用分配"]
+    ],
+    "scene-mimo.html": [
+      ["env-sandbox", "s17", "§17 MiMo-V2.6 案例卡（部分数字与报告有出入，见本章 11.4）"],
+      ["env-sandbox", "s9", "§9 agent 攻击环境"],
+      ["rl-infra", "s12", "§12 同步与异步、partial rollout 与长尾"],
+      ["rl-infra", "s14", "§14 训推不一致"]
     ]
   }
 }

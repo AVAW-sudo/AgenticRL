@@ -1,0 +1,30 @@
+
+<!-- ============================ 11 ============================ -->
+<section class="part" id="p11" style="--lc:#00a05a">
+<h2><span class="dot"></span>11. 上线之后：测试时扩展与评测</h2>
+<p class="lede">结论先行：SWE agent 上线后有一个训练时没有的杠杆：同一个任务跑多次，再挑一个提交。Pass@k 和 Pass@1 之间的差距很大，能拿回多少取决于 verifier 挑得准不准。评测上要警惕两件事：分数依赖 harness，以及评测集可能已经泄漏进训练数据。</p>
+
+<h3 id="p11-tts">11.1 跑 k 次，挑一个</h3>
+<p>Pass@k 是“k 次里至少一次解决”，相当于有一个完美的 verifier；实际能拿到的是 Best@k：由 verifier 从 k 个候选里挑一个，挑中的那个是否解决。两个公开结果：</p>
+<figure class="fig lab" id="fig-p11">
+<div class="fig-h">verifier 拿回了 Pass@1 到 Pass@k 之间多少差距</div>
+<p class="fig-s">R2E-Gym（32B，k = 26）和 DeepSWE（Qwen3-32B，k = 16）报告的 SWE-bench Verified 数字。R2E-Gym 还分别报告了只用执行式 verifier（agent 自己写测试来比较候选）和只用非执行式 verifier（一个 14B 模型判断 YES / NO）的结果。</p>
+<div class="ctrl"><span class="lab">系统</span><button class="sg" data-tt="0" aria-pressed="true">R2E-Gym</button><button class="sg" data-tt="1" aria-pressed="false">DeepSWE</button></div>
+<div class="bars wide" id="p11Bars"></div>
+<div class="out" id="p11Out"></div>
+<figcaption><b>看什么：</b>R2E-Gym 从 Pass@1 的 34.4 到 Pass@26 的 64.4 有 30 分差距；只用执行式 verifier 拿回 9.3 分（43.7），只用非执行式拿回 8.4 分（42.8），两者结合拿回 16.6 分（51.0），即差距的 55%。DeepSWE 的结合式方法拿回了 42.2 到 71.0 之间差距的 58%（59.0）。两类 verifier 犯的错不一样，结合起来才明显变好；但离 Pass@k 还有四成多的差距，挑选本身是一个没解决的问题。</figcaption>
+</figure>
+<p>上下文长度是另一种测试时的预算。DeepSWE 评测时用 64K 上下文、最多 100 步；把上下文放到 128K，Pass@1 只从 42.2 到 43.2，他们报告超过 32K 之后的收益不超过 2 个百分点。对这个模型来说，多采几次比给一条轨迹更长的上下文更划算。</p>
+
+<h3 id="p11-eval">11.2 评测要带上口径</h3>
+<ul>
+<li><strong>写明 harness</strong>：第 7 站的 Table 7 里，同一个底座在不同 harness 上差 24 分。只报一个 harness 的分数，等于只报了一个 seed（第 4 章 4.6）。</li>
+<li><strong>写明指标</strong>：Pass@1 是单次还是多次平均（DeepSWE 是 16 次平均，MiMo-V2.6 的 Table 6 是 avg@3），是否用了测试时扩展。</li>
+<li><strong>查污染</strong>：SWE-bench 的仓库是公开的热门项目，题目对应的修复提交可能在预训练数据里；训练任务也要去掉和评测集重叠的仓库（DeepSWE、R2E-Gym 都这样做了，第 6 章 6.4）。</li>
+<li><strong>人工抽查</strong>：测试通过不等于补丁合格。MiMo-V2.6 请维护者审查未经组内评分训练出的补丁，发现了投机的兼容分支、过宽的导出、吞掉异常、放松校验、为评测改配置等问题（§4.3.2，第 15 章第 6 站）。</li>
+</ul>
+
+<h3 id="p11-online">11.3 线上反馈能不能回流 <span class="tag c"></span></h3>
+<p>SWE agent 在产品里会留下比 CUA 更干净的信号：补丁有没有被采纳、采纳前改了多少、合入后有没有被回滚、CI 是否通过。这些信号可以变成新的任务（被回滚的补丁对应一道新题）或者离线的偏好数据。没有找到公开的、经过验证的回流配方；如果做，第 5 站的问题会以新的形式出现：“被采纳”也可能只是因为审查的人没细看。</p>
+<blockquote class="take"><p>SWE 评测分数里，模型、harness、采样预算三者是乘在一起的，只报告一个数等于把三者混在一起。</p><cite>同一个模型，换 harness 能差二十多分（第 7 站），从 Pass@1 到 verifier 挑选又能多十几分（本站）。这两项都不在权重里，却都写进了“这个模型多少分”。比较两个模型之前，先把另外两项对齐。边界：对产品来说，三者确实是一起交付的，所以“系统分”是有意义的；它只是不能被当成“模型分”。</cite></blockquote>
+</section>

@@ -1,0 +1,54 @@
+
+<!-- ============================ 10 ============================ -->
+<section class="part" id="p10" style="--lc:#ffb400">
+<h2><span class="dot"></span>10. Infra 与故障：成本、派发与 30 步里的事故</h2>
+<p class="lede">结论先行：Pro 这次 RL 花了约 260 万美元，rollout 和训练各占四成多，grader 占八分之一（§4.1，Fig 3）。系统这一侧，报告讲了三件事：Agent Loop 怎样记录一条长轨迹，重的数据怎样绕开调度器，派发怎样避免把推理引擎的 KV cache 撑爆。它还列出了 30 步里遇到的事故（§5.5，Fig 12），其中好几起都发生在“重启之后”。</p>
+
+<h3 id="p10-cost">10.1 钱花在哪里（§4.1，Fig 3 右）</h3>
+<p>报告说 RL 用了数千张 GPU，Pro 花费 260 万美元，Flash 花费 90 万美元。Pro 的算力分配如下；Flash 的分配论文未报告，训练用了多少天、多少步，论文也未报告。</p>
+<div class="bars wide" id="m10Cost"></div>
+<p class="src">比例来自 §4.1；金额是本文按 260 万美元乘比例算出的。</p>
+<p>grader 占 12.7% 值得注意，接近总花费的八分之一。这部分里第 6 站的 agentic grader 和第 4 站的 rubric 判分各占多少，论文没有拆开。第 9 章 9.3 把 grader 当作一个需要单独扩容的服务，这里给出了一个具体的比例。</p>
+
+<h3 id="p10-loop">10.2 Agent Loop：一条轨迹分四层记录（§6.1）</h3>
+<p>Agent Loop 负责环境的整个生命周期。一条对话同时保存为字符串前缀和 token 序列，每轮只对新增的后缀做 tokenize（第 3 章 3.4 的 token 进、token 出）。记录分四层：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">层</th><th>是什么</th><th style="width:40%">报告提到的用途</th></tr></thead>
+<tbody>
+<tr><td><strong>Sample</strong></td><td>一道题的一次完整尝试</td><td>截断时整体拒收的单位（见下）</td></tr>
+<tr><td><strong>Sequence</strong></td><td>一条训练序列</td><td>截断时 advantage 置 0 的单位（见下）</td></tr>
+<tr><td><strong>Context</strong></td><td>一个对话分支</td><td>前缀匹配、KV 复用、导出训练数据的单位</td></tr>
+<tr><td><strong>Segment</strong></td><td>一轮</td><td>只有模型生成的轮次计算 loss</td></tr>
+</tbody></table></div>
+<p>截断和失败按层往上传：触发提前停止规则时，rollout 停下、结果奖励置 0；一个 context 里没有留下任何模型轮次，就丢掉这个 context；一条 sequence 没有留下任何 context，advantage 置 0；一个 sample 没有留下任何 sequence，整个拒收。基础设施导致的失败不进入训练信号；advantage 全为 0 的组默认丢掉（§6.1、§6.2）。这和第 3 章 3.5 讲的分支与截断是同一套问题，报告给出了一个完整的分层规则。</p>
+
+<h3 id="p10-porter">10.3 Payload Porter：重的数据不过调度器（§6.2）</h3>
+<p>一条百万 token 的轨迹带着很多“重”的东西：token id、logprob、MoE 路由（给 R3 用）、top-p 候选的下标（给候选集重放用）、多模态数据。Payload Porter 把它们一次写进分布式 KV 存储，调度器只看元数据，训练侧需要时再去取。原因很直接：第 9 站的训推一致措施要求每个 token 都带上路由和候选集，这些数据如果都经过一个中心进程转发，那个进程就成了瓶颈。</p>
+
+<h3 id="p10-dispatch">10.4 预测式派发：估计偏了会怎样</h3>
+<p>Sample Mixer 派发一条 rollout 之前，要先确认某个推理 rank 剩下的 KV cache 放得下它：只有“安全系数 × 预估的 KV 用量”不超过剩余容量时才派发（§6.3）。预估来自每个来源的长度先验。§5.5 记录了一次故障：重启之后，先完成的是短的 rollout，长度估计因此偏低，派发器放进了太多请求，KV cache 被耗尽。</p>
+<figure class="fig lab" id="fig-p10">
+<div class="fig-h">长度估计偏低时，一个 rank 会被塞进多少条</div>
+<p class="fig-s">教学模型，数字都是<span class="tag d"></span>：一个推理 rank 有 2,000K token 的 KV 容量，rollout 的真实平均长度是 120K token；派发器按“安全系数 × 估计长度”把请求塞到容量为止。估计 ÷ 真实 = 1 是稳态；重启后只看到先完成的短轨迹，这个比值小于 1。</p>
+<div class="rg"><span>安全系数</span><b id="m10SV">1.2</b><input type="range" id="m10S" min="1" max="2.5" step="0.1" value="1.2" aria-label="安全系数"></div>
+<div class="rg"><span>估计长度 ÷ 真实长度</span><b id="m10BV">0.50</b><input type="range" id="m10B" min="0.3" max="1.5" step="0.05" value="0.5" aria-label="估计偏差"></div>
+<div class="bars wide" id="m10Bars"></div>
+<div class="out" id="m10Out"></div>
+<figcaption><b>看什么：</b>安全系数 1.2、估计准确时，一个 rank 放 13 条，实际占用 78%；重启后估计只有真实的一半，派发器放进 27 条，实际需要 162% 的容量，KV cache 撑爆，请求被抢占或失败。要用安全系数挡住“估计偏低一半”，系数要加到 2.0，可那样稳态时只用了 48% 的容量。所以靠调大安全系数并不划算，更好的办法是重启时不要只用先完成的样本来估计长度。</figcaption>
+</figure>
+
+<h3 id="p10-fail">10.5 30 步里的事故（§5.5，Fig 12）</h3>
+<p>报告把 Flash 和 Pro 在 30 步训练里遇到的故障和恢复画成了时间线。按出问题的层来分：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">层</th><th>发生了什么</th><th style="width:28%">对应课程</th></tr></thead>
+<tbody>
+<tr><td><strong>硬件</strong></td><td>GPU 显存的双比特错误，是基础设施故障的主要来源</td><td>第 4 章 4.5（规模阶梯）</td></tr>
+<tr><td><strong>集群</strong></td><td>Flash：Kubernetes 故障后重启，第 15 到 16 步之间网络安全任务的集群 pod 崩溃</td><td>第 4 章 4.4（沙箱与恢复）</td></tr>
+<tr><td><strong>外部服务</strong></td><td>Pro：第 14 步之后 grader 无法访问，训练重启</td><td>第 9 章 9.3（grader 作为服务）</td></tr>
+<tr><td><strong>调度</strong></td><td>重启后先完成的是短 rollout，长度估计偏低，KV cache 被耗尽（上面的实验）</td><td>第 7 站、本站 10.4</td></tr>
+<tr><td><strong>样本构成</strong></td><td>某一套 harness 的 rollout 不到其他的一半长，重启后两三步的样本偏向它</td><td>第 8 站</td></tr>
+<tr><td><strong>MoE 训练</strong></td><td>micro-batch 的负载不均：一个 EP rank 分到的 token 超过平均的 30 倍，显存溢出</td><td>第 7 章 7.2（训练引擎）</td></tr>
+<tr><td><strong>数据打包</strong></td><td>Flash：packing 阶段 CPU 内存溢出</td><td>第 7 章 7.4（胶水）</td></tr>
+</tbody></table></div>
+<blockquote class="take why"><p>大规模 agentic RL 最脆弱的时刻是重启之后的头几步。</p><cite>原因：稳态下有很多“存货”在默默起平滑作用：partial rollout 留下的半截长轨迹、积累了很久的长度先验、各个 harness 已经在跑的请求。重启把这些全部清空，最先回来的是短的、快的样本，长度估计、样本构成、KV 占用都会在同一时刻偏向同一个方向。报告里的 7 类事故有 2 类（KV 耗尽、harness 偏斜）直接来自这个机制，§6.3 的“启动时复用慢来源已完成的组”也是为它设计的。边界：硬件错误、EP 负载不均、CPU 内存溢出与重启无关，它们是规模本身带来的；而且报告只给了 30 步的时间线，更长的训练里故障的构成可能不同。</cite></blockquote>
+</section>

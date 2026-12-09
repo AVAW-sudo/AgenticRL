@@ -1,0 +1,39 @@
+
+<!-- ============================ 9 ============================ -->
+<section class="part" id="p9" style="--lc:#ffb400">
+<h2><span class="dot"></span>9. 算法与训推一致：四界裁剪、冻结 router、重放</h2>
+<p class="lede">结论先行：算法主体是 GRPO 加异步 partial rollout。报告的改动集中在两处：一是把 PPO 的裁剪拆成正负 advantage 各自的上下界，并按熵在运行中调整；二是一组让训练和推理看到同一个模型的措施：冻结 MoE router、路由重放（R3）、top-p 候选集重放、对专家做量化再反量化。</p>
+
+<h3 id="p9-clip">9.1 四界裁剪（§4.1 式 1，§5.1）</h3>
+<p>重要性比值 r = sg[π<sub>θ</sub> ／ μ<sub>old</sub>] 按 token 计算，μ 是生成这个 token 时 rollout 引擎给的概率；partial rollout 的旧片段<strong>不重新计算</strong>概率。正、负 advantage 各有一对上下界：</p>
+<div class="fm">M<sub>i,t</sub> = 1[ (A ≥ 0 ∧ ε<sup>+</sup><sub>l</sub> ≤ r ≤ ε<sup>+</sup><sub>h</sub>) ∨ (A &lt; 0 ∧ ε<sup>−</sup><sub>l</sub> ≤ r ≤ ε<sup>−</sup><sub>h</sub>) ]<span class="c">正、负两侧的界都初始化为 [0.2, 5.0]（§5.1）；运行中按熵调整：熵低时放宽正侧、收紧负侧，熵高时反过来。熵的阈值论文未报告。advantage 是 R<sub>i</sub> − R̄，报告没有提到除以标准差，也没有提到 KL 项。</span></div>
+<figure class="fig lab" id="fig-p9">
+<div class="fig-h">一个 token 什么时候被 mask 掉</div>
+<p class="fig-s">上下两条带子分别是正、负 advantage 的 token 允许的比值区间。拖动滑块改变界限（初始值 [0.2, 5.0] 来自 §5.1）；灰点是一批 token 的比值，按对数正态分布生成，离散程度是<span class="tag d"></span>。</p>
+<div class="rg"><span>正侧下界 ε<sup>+</sup><sub>l</sub></span><b id="m9aV">0.20</b><input type="range" id="m9a" min="0.05" max="1" step="0.05" value="0.2" aria-label="正侧下界"></div>
+<div class="rg"><span>正侧上界 ε<sup>+</sup><sub>h</sub></span><b id="m9bV">5.0</b><input type="range" id="m9b" min="1" max="10" step="0.5" value="5" aria-label="正侧上界"></div>
+<div class="rg"><span>负侧下界 ε<sup>−</sup><sub>l</sub></span><b id="m9cV">0.20</b><input type="range" id="m9c" min="0.05" max="1" step="0.05" value="0.2" aria-label="负侧下界"></div>
+<div class="rg"><span>负侧上界 ε<sup>−</sup><sub>h</sub></span><b id="m9dV">5.0</b><input type="range" id="m9d" min="1" max="10" step="0.5" value="5" aria-label="负侧上界"></div>
+<div class="rg"><span>比值的离散程度 σ（log 尺度）</span><b id="m9sV">0.8</b><input type="range" id="m9s" min="0.1" max="2" step="0.1" value="0.8" aria-label="离散程度"></div>
+<div class="sx w560"><svg id="m9Svg" viewBox="0 0 820 220" role="img" aria-label="正负 advantage 的比值区间与 token 分布"></svg></div>
+<div class="out" id="m9Out"></div>
+<figcaption><b>看什么：</b>[0.2, 5.0] 比常见的 PPO 区间 [0.8, 1.2] 宽得多：在 σ = 0.8 的分布下只 mask 掉约 4.4% 的 token。报告没有解释为什么取这么宽，一个合理的推测是：partial rollout 的旧片段不重算概率，比值天然离 1 更远，同样的分布按 [0.8, 1.2] 来 mask 会去掉大部分 token。熵调节相当于在这个宽区间里，按“模型是不是太确定了”来决定多鼓励探索（放宽正侧）还是多保守（放宽负侧）。</figcaption>
+</figure>
+
+<h3 id="p9-router">9.2 为什么冻结 MoE router（§5.4，Fig 11）</h3>
+<p>报告看了 Pro 第 9 层的 384 个专家。router 可训练时，前 20 步里负载的变异系数从 0.78 升到 2.0，最忙的专家负载从平均的 6 倍升到 16 倍，几乎不被选中的“冷专家”从 0.5% 升到 22%；把 router 参数恢复原样，负载就恢复均衡，benchmark 分数不变，说明这是 router 在漂移，不是能力的变化。冻结 router 之后，变异系数约 0.7，峰值约 5.5 倍，冷专家约 1%。</p>
+<div class="bars wide" id="m9Router"></div>
+<p class="src">数字来自 §5.4 正文对 Fig 11 的描述；“冻结”一行是约数。</p>
+
+<h3 id="p9-consist">9.3 训推一致的措施（§6.4、§6.1）</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">措施</th><th>做什么</th><th style="width:30%">对应课程</th></tr></thead>
+<tbody>
+<tr><td><strong>MXFP4 专家 + QDQ</strong></td><td>rollout 用 MXFP4 精度的专家；每次更新后，训练侧对专家做量化再反量化，让两边的权重数值一致</td><td>第 7 章 7.6（精度）</td></tr>
+<tr><td><strong>R3 路由重放</strong></td><td>训练时重放 rollout 时的专家路由</td><td>第 8 章 8.5</td></tr>
+<tr><td><strong>top-p 候选集重放</strong></td><td>训练时在 rollout 的 top-p 候选集内重新归一化概率；在常用的 top-p = 0.97 下，候选集平均不到 5 个 token，开销可以忽略</td><td>第 8 章 8.4</td></tr>
+<tr><td><strong>只对新增后缀 tokenize</strong></td><td>Agent Loop 同时保存字符串前缀和 token 序列，token 进、token 出（§6.1）</td><td>第 3 章 3.4</td></tr>
+</tbody></table></div>
+<p>训练引擎是 Megatron-LM，推理引擎是 SGLang（§6.4）。优化器是 Muown（§5.1）：学习率 3e-6，不用权重衰减和 warmup，梯度裁剪 1.0；Muon 部分动量 0.95（Nesterov）、10 次 Newton-Schulz 迭代、更新缩放 0.5；Adam 部分 β1 = β2 = 0.95，ε = 1e-8。“异步 partial rollout，staleness 为 4”（§5.1），单位论文未说明。</p>
+<blockquote class="take why"><p>四界裁剪和冻结 router 是同一件事的两面：异步、长轨迹、MoE 让“训练的模型”和“生成的模型”越来越不像同一个，算法要么放宽容忍，要么消除差别。</p><cite>放宽比值区间是“容忍”：承认旧片段的概率不重算、比值离 1 远，不把它们都丢掉。冻结 router、R3、top-p 重放、QDQ 是“消除”：让两边在路由、候选集、数值上一致。第 8 章说训推不一致有几项来源，这份报告几乎每一项都有对应的处理。边界：报告没有给出四界裁剪相对普通裁剪的消融，宽区间对稳定性的影响只能靠这里的推理和它的整体结果来判断。</cite></blockquote>
+</section>

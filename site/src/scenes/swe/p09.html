@@ -1,0 +1,36 @@
+
+<!-- ============================ 9 ============================ -->
+<section class="part" id="p9" style="--lc:#ffb400">
+<h2><span class="dot"></span>9. 协同设计：任务生产线决定上限</h2>
+<p class="lede">结论先行：SWE 后训练里，算法、环境和 infra 的决定互相牵制。最典型的一条链是：Infra 决定镜像能不能按仓库共享 → 共享决定了只能用“往同一个提交里注入 bug”的方式造任务 → 这种造法决定了任务的难度和真实性分布 → 难度分布又决定了 RL 能不能训得动。</p>
+
+<h3 id="p9-line">9.1 五种造任务的方法</h3>
+<p>SWE-smith 在 128 个仓库上用了五种方法造 bug，只保留“至少让一个原本通过的测试失败”的候选，测试要在 2 分钟内跑完，题面由 LLM 根据补丁和失败的测试写出来：</p>
+<ul>
+<li><strong>LM Modify</strong>：让 LLM 在一个函数里引入一个隐蔽的错误。</li>
+<li><strong>LM Rewrite</strong>：只给函数签名和文档，让 LLM 从头重写实现，自然会写错一些。</li>
+<li><strong>Procedural</strong>：对语法树做确定性的变换（改运算符、删分支等），不调用 LLM。</li>
+<li><strong>Combine</strong>：把同一文件里已经验证过的几个 bug 合在一起。</li>
+<li><strong>PR Mirror</strong>：把一个真实 PR 的改动“反着做”一遍，在当前版本上重现它修过的问题。</li>
+</ul>
+<figure class="fig lab" id="fig-p9">
+<div class="fig-h">每种方法：产出率、成本，和它训出来的模型</div>
+<p class="fig-s">SWE-smith 报告的产出率（候选中被保留的比例）、每个候选的 API 成本，以及每种方法各取 1,000 个实例做 SFT 后在 SWE-bench Verified 上的结果（Table 4，Combine 未单独报告）。“每条有效任务的成本”= 每个候选的成本 ÷ 产出率，是本文算的。</p>
+<div class="ctrl"><span class="lab">看</span><button class="sg" data-sm="y" aria-pressed="true">产出率</button><button class="sg" data-sm="c" aria-pressed="false">每条有效任务的成本</button><button class="sg" data-sm="s" aria-pressed="false">各取 1,000 个做 SFT 的结果</button></div>
+<div class="bars wide" id="p9Bars"></div>
+<div class="out" id="p9Out"></div>
+<figcaption><b>看什么：</b>最便宜的两种（Procedural、Combine）不花 API 费用，LM Modify 每条有效任务不到 1 美分；最贵的 PR Mirror 每条约 16 美分，是 LM Modify 的 24 倍。但训出来的模型恰好反过来：同样 1,000 个实例，PR Mirror 9.2%、LM Rewrite 8.8%、Procedural 8.6%、LM Modify 只有 5.7%。“改一个函数里的一处”造出来的 bug 太像，模型学不到多少东西；越接近真实修复的任务越贵，也越有用。</figcaption>
+</figure>
+
+<h3 id="p9-co">9.2 几条互相牵制的链</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:26%">一侧的决定</th><th>影响到另一侧</th><th style="width:30%">公开例子</th></tr></thead>
+<tbody>
+<tr><td><strong>Infra</strong>：镜像按仓库共享</td><td>环境侧只能在同一个提交上造任务；任务多样性靠仓库数而不是版本数</td><td>SWE-smith：295 GB 放下 5 万个任务</td></tr>
+<tr><td><strong>环境</strong>：合成任务偏容易或偏难</td><td>算法侧：太难则组组全错，RL 没有信号；太易则组组全对</td><td>DeepSWE 在 SWE-smith、SWE-Gym 上 RL 收效有限，改用 R2E-Gym 的题</td></tr>
+<tr><td><strong>算法</strong>：丢掉截断的轨迹</td><td>Infra 侧：可以放心设较短的时限，提高吞吐；环境侧：长任务得不到负反馈</td><td>DeepSWE 的 compact filtering</td></tr>
+<tr><td><strong>环境</strong>：测试只有 F2P</td><td>奖励侧：改坏别处不受罚；算法侧学到的是“只顾一处”</td><td>F2P 与 P2P 的定义（第 4 章 4.2）</td></tr>
+<tr><td><strong>Harness</strong>：断网、截断 git 历史</td><td>环境侧：依赖要预装、镜像要能离线重建</td><td>MiMo-V2.6 §4.2.6 保留第三方依赖以便离线重建</td></tr>
+</tbody></table></div>
+<blockquote class="take"><p>在 SWE 上，最该优化的指标是“每美元能产出多少道训练得动的题”。</p><cite>原因：题的成本里有 API 费用（造 bug、写题面）、环境构建（装依赖、调测试）和存储；题的价值取决于它的难度是否落在模型有对有错的区间（第 2 站）、是否像真实的 issue。上面的实验说明两者经常反向：便宜的题价值低。所以任务生产线要同时监控这两个量，而不是只看任务数。边界：“训练得动”是相对于当前模型的，模型变强之后同一批题会被做空（第 4 章 4.3），生产线要一直开着。</cite></blockquote>
+</section>

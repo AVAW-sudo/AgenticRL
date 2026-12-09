@@ -75,7 +75,7 @@
 <tr><td><strong>AlphaZero</strong></td><td>用已知规则</td><td>策略 + 价值，配合搜索</td><td>自我对弈</td><td>只作对照</td></tr>
 </tbody></table></div>
 <p>LLM 后训练几乎全是 <strong>model-free 的策略优化</strong>：动作空间是整个词表，没法像 DQN 那样给每个动作打分再取最大；文本世界也没有一个现成的“环境模型”可以搜索。所以后面的章节都在策略梯度这条线上展开。</p>
-<div class="note"><b>注意</b>“on-policy”这个标签在真实的 LLM 训练系统里要打问号。生成样本的推理引擎和计算梯度的训练引擎是两套代码，哪怕加载同一份权重，算出的概率也不逐位相同；为了吞吐，系统还常常让旧版本的策略继续生成。第 6 章专门处理这件事。</div>
+<div class="note"><b>注意</b>“on-policy”这个标签在真实的 LLM 训练系统里要打问号。生成样本的推理引擎和计算梯度的训练引擎是两套代码，哪怕加载同一份权重，算出的概率也不逐位相同；为了吞吐，系统还常常让旧版本的策略继续生成。第 8 章专门处理这件事。</div>
 </section>
 
 <section class="part" id="rl-pg">
@@ -129,7 +129,7 @@
 <figcaption><b>看什么：</b>c = 0 时两条曲线都走向 C。把 c 拉到 5 以上，不减 baseline 的那条会剧烈摆动，经常锁死在错误的拉杆上：被采到的拉杆总是被推高，先被采到的就占了便宜。在 20 个随机种子里，c = 5 时它有 14 个最后选 C 的概率低于一半。减 baseline 的那条在任何 c 下都<strong>完全相同</strong>：平均奖励里也含着 c，每一次的 R − b 里 c 被精确抵消。学习率固定为 0.1，每条跑 300 步。</figcaption>
 </figure>
 
-<blockquote class="take why"><p>Baseline 问的是“比平时好多少”，而不是“好不好”。这一个问题，后面会换三次名字。</p><cite>第 2 章的 GRPO 把它变成“比同一道题的其他回答好多少”；第 8 章的 GiGPO 和快照分叉把它变成“比从同一个状态出发的其他分支好多少”；带 critic 的方法让一个网络去学“平时”是多少。名字在换，做的都是同一件事：找一个不依赖当前动作的参照，把共同的部分减掉。参照找得越准，剩下的信号越干净。</cite></blockquote>
+<blockquote class="take why"><p>Baseline 问的是“比平时好多少”，而不是“好不好”。这一个问题，后面会换三次名字。</p><cite>第 2 章的 GRPO 把它变成“比同一道题的其他回答好多少”；第 10 章的 GiGPO 和快照分叉把它变成“比从同一个状态出发的其他分支好多少”；带 critic 的方法让一个网络去学“平时”是多少。名字在换，做的都是同一件事：找一个不依赖当前动作的参照，把共同的部分减掉。参照找得越准，剩下的信号越干净。</cite></blockquote>
 </section>
 
 <section class="part" id="rl-gae">
@@ -154,7 +154,7 @@
 </figure>
 
 <p>LLM 训练里常见的默认是 γ = λ = 1（slime 的 <code>--gamma 1.0 --lambd 1.0</code>），也就是 Â<sub>t</sub> = R − V(h<sub>t</sub>)：最终分数减去“写到这个前缀时 critic 估计的成功率”。同一条回答里不同位置的 token 因此拿到不同的 advantage：如果写到某一步 critic 突然变得很有把握，这一步之前的 token 拿的 advantage 就小，之后的大。</p>
-<blockquote class="take"><p>Critic 的价值不在于“更准”，而在于让同一条回答里的不同 token 拿到不同的分。</p><cite>没有 critic，整条回答只能共享一个 advantage，这就是第 2 章 GRPO 的做法；有了 critic，每个位置有自己的 R − V(h<sub>t</sub>)。代价也很实在：多训练一个和策略一样大的网络，显存和计算翻倍；critic 学不准而 λ 又小于 1 时，它的误差会变成梯度里的偏差。LLM 社区后来大量转向不要 critic 的 GRPO，主要原因就是这笔账。第 8 章在长轨迹的 agent 上会重新算一遍这笔账，结论不一样。</cite></blockquote>
+<blockquote class="take"><p>Critic 的价值不在于“更准”，而在于让同一条回答里的不同 token 拿到不同的分。</p><cite>没有 critic，整条回答只能共享一个 advantage，这就是第 2 章 GRPO 的做法；有了 critic，每个位置有自己的 R − V(h<sub>t</sub>)。代价也很实在：多训练一个和策略一样大的网络，显存和计算翻倍；critic 学不准而 λ 又小于 1 时，它的误差会变成梯度里的偏差。LLM 社区后来大量转向不要 critic 的 GRPO，主要原因就是这笔账。第 10 章在长轨迹的 agent 上会重新算一遍这笔账，结论不一样。</cite></blockquote>
 </section>
 
 <section class="part" id="rl-is">
@@ -173,7 +173,7 @@
 <div class="out" id="isOut"></div>
 </figure>
 <p>σ = 0.05 已经是很小的差异，回答长 8000 个 token 时二阶矩约为 e<sup>20</sup> ≈ 4.9 × 10<sup>8</sup>，序列级重要性采样基本不可用。实践中的做法是<strong>逐 token</strong> 使用 ρ<sub>t</sub>：只修正“在给定前缀下选这个 token 的概率”，不修正“前缀本身出现的概率”。这是一个有偏但可用的近似，下一节 PPO 的比值用的就是它。</p>
-<div class="note"><b>注意</b>换算要求 q(a) &gt; 0。如果推理引擎用 top-p 截掉了低概率 token，这些 token 在 q 下概率为零，而训练端的完整 softmax 仍然给它们正概率，比值就没有定义。第 6 章讲训推不一致时会回到这里。</div>
+<div class="note"><b>注意</b>换算要求 q(a) &gt; 0。如果推理引擎用 top-p 截掉了低概率 token，这些 token 在 q 下概率为零，而训练端的完整 softmax 仍然给它们正概率，比值就没有定义。第 8 章讲训推不一致时会回到这里。</div>
 </section>
 
 <section class="part" id="rl-ppo">
@@ -200,7 +200,7 @@
 <tr><td><strong>A &gt; 0（想提高概率）</strong></td><td>不裁剪：概率被压得太低了，梯度照常往回拉</td><td>正常梯度</td><td>裁剪，梯度为 0：已经提得够多了</td></tr>
 <tr><td><strong>A &lt; 0（想降低概率）</strong></td><td>裁剪，梯度为 0：已经降得够多了</td><td>正常梯度</td><td>不裁剪：概率反而升高了，继续惩罚</td></tr>
 </tbody></table></div>
-<p>有一个常被忽略的事实：<strong>如果每批样本只做一次梯度更新，clip 永远不会生效。</strong>第一次更新时 π<sub>θ</sub> 就是 π<sub>old</sub>，所有 r 都等于 1，落在区间正中间。clip 只在两种情况下起作用：同一批数据被切成多个 minibatch 连续更新，从第二步起 r 才偏离 1；或者分母直接用推理引擎记录的概率，训推之间的数值差异让 r 不等于 1（第 6 章）。<a href="llm-rl-slime.html#s7">LLM-RL 精读 §7</a> 对着 slime 的实现讲了这一点：单步更新时它直接令旧概率等于当前概率的 detach，PPO loss 退化成带 advantage 的 REINFORCE。</p>
+<p>有一个常被忽略的事实：<strong>如果每批样本只做一次梯度更新，clip 永远不会生效。</strong>第一次更新时 π<sub>θ</sub> 就是 π<sub>old</sub>，所有 r 都等于 1，落在区间正中间。clip 只在两种情况下起作用：同一批数据被切成多个 minibatch 连续更新，从第二步起 r 才偏离 1；或者分母直接用推理引擎记录的概率，训推之间的数值差异让 r 不等于 1（第 8 章）。<a href="llm-rl-slime.html#s7">LLM-RL 精读 §7</a> 对着 slime 的实现讲了这一点：单步更新时它直接令旧概率等于当前概率的 detach，PPO loss 退化成带 advantage 的 REINFORCE。</p>
 <h3 id="rl-kl">KL 正则：不让策略离参考模型太远</h3>
 <p>除了 clip 限制“这一步走多远”，还常加一项 <strong>KL 散度</strong>惩罚，限制“整体离一个参考模型 π<sub>ref</sub>（通常是 SFT 后的模型）多远”，防止模型为了刷分把语言能力练坏。它有两种放法：放进奖励（每个 token 的奖励减去 β · KL<sub>t</sub>，再进 advantage 计算，经典 PPO-RLHF 这样做），或者放进损失（损失加上 β 乘以 KL 的估计，GRPO 原论文这样做）。单样本的 KL 估计有 k1、k2、k3 三种写法（Schulman 的记法），k3 = e<sup>−ℓ</sup> − 1 + ℓ（ℓ 是两个策略的对数概率差）非负且方差小，最常用。很多面向推理的 RLVR 配方干脆把 KL 去掉，因为可验证奖励本身不容易被语言退化刷高；这在 agent 任务上不一定成立。</p>
 

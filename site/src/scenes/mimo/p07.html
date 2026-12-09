@@ -1,0 +1,29 @@
+
+<!-- ============================ 7 ============================ -->
+<section class="part" id="p7" style="--lc:#ffb400">
+<h2><span class="dot"></span>7. Sample Mixer：25 个来源怎样排队</h2>
+<p class="lede">结论先行：数据配比定好了，并不等于每一步的 batch 就按这个比例到齐。报告统计了 25 个数据来源：平均生成长度差 90 倍，rollout 时长差 66 倍（§6.3，Fig 15）。快的来源几秒一条，慢的几十分钟一条；不专门调度，batch 里就全是快的。Sample Mixer 做的是“按来源的速度分配并发，让每个来源按配比同时到齐”。</p>
+
+<h3 id="p7-eq">7.1 两个公式（§6.3，式 6、式 7）</h3>
+<p><strong>并发</strong>：来源 i 每步要 B<sub>i</sub> 条，单个并发槽每单位时间产出 r<sub>i</sub> 条，那么需要的并发是 m<sub>i</sub> = B<sub>i</sub> ／ r<sub>i</sub>；实际预算再乘 (1 + p<sub>i</sub>)，p<sub>i</sub> = clip(c · t<sub>i</sub> − 1, p<sub>min</sub>, p<sub>max</sub>)，t<sub>i</sub> 与来源的时长有关，c 的取值让按需求加权的平均余量等于 p̄（式 6；各参数取值论文未报告）。</p>
+<p><strong>调度</strong>：每次有空闲的槽，按权重选来源：</p>
+<div class="fm">w<sub>i</sub> = α · B<sub>i</sub> ／ r<sub>i</sub> + (1 − α) · (B<sub>i</sub> − A<sub>i</sub>)<sub>+</sub> ／ r<sub>i</sub><span class="c">A<sub>i</sub> 是已经收到的条数。α = 1 只看目标（按配比稳定分配），α = 0 只看缺口（谁缺得多给谁）。报告在启动时取 α = 0.5。</span></div>
+<p>报告用 6 个来源做了仿真（Fig 16），定性的结论是：α = 0.5 比只看缺口（α = 0）的占用更稳定，比只看目标（α = 1）的收集更均衡。下面的实验用一个更小的教学模型复现这个取舍。</p>
+<figure class="fig lab" id="fig-p7">
+<div class="fig-h">只看目标、只看缺口，还是各一半</div>
+<p class="fig-s">教学模型，全部是<span class="tag d"></span>：3 个来源，每步各要 600、300、100 条；单槽速度 0.5、0.1、0.0075（最快和最慢差 66 倍，借用 Fig 15 的倍数）；共 100 个并发槽，按权重连续分配（流体近似）。调度器对最慢来源的速度估计可能偏高：比如重启后先完成的都是短轨迹，速度看起来比实际快（§5.5 记录了同一机制造成的长度估计偏差）。</p>
+<div class="rg"><span>α</span><b id="m7AV">0.5</b><input type="range" id="m7A" min="0" max="1" step="0.1" value="0.5" aria-label="alpha"></div>
+<div class="rg"><span>最慢来源的速度估计 ÷ 真实速度</span><b id="m7EV">2.0</b><input type="range" id="m7E" min="0.5" max="3" step="0.1" value="2" aria-label="速度估计误差"></div>
+<div class="bars wide" id="m7Bars"></div>
+<div class="out" id="m7Out"></div>
+<figcaption><b>看什么：</b>估计偏高 2 倍时，α = 1 把太少的槽给了最慢的来源，又一直按固定比例给已经收齐的来源派活，batch 要等最慢的来源：用时是理想值的 1.24 倍，还多收了 901 条用不上的样本（目标一共 1,000 条）。α = 0 能自我纠正，用时和理想值一样，但分配一直在变，累计改派了 39 个并发槽。α = 0.5 介于两者之间：1.17 倍、多收 624 条、改派 16 个槽。把误差拖回 1.0，三者的差别几乎消失：取舍只在估计不准时才出现，而重启、换来源、模型变长时，估计总是不准的。</figcaption>
+</figure>
+
+<h3 id="p7-more">7.2 另外三个调度细节</h3>
+<ul>
+<li><strong>预测式派发</strong>：每个来源有长度先验；只有当“安全系数 × 预估 KV 用量”放得进某个推理 rank 剩余的 KV 时才派发；用环境时间占比把 rollout 并发换算成推理并发，上限是 CUDA graph 允许的最大运行请求数；在剩余容量最多的 rank 上派发（§6.3）。第 10 站的实验看估计偏差时会发生什么。</li>
+<li><strong>启动时的重放</strong>：启动阶段收集一步的样本大约要稳态的 1.8 倍时间；所以启动或故障恢复后的第一步，复用慢来源已经完成的组；恢复时的重放只用 staleness 限度以内的样本（§6.3）。</li>
+<li><strong>来源份额与 harness 池分开</strong>：harness 池的份额在启动时定好，与数据配比无关（§6.2，第 8 站）。</li>
+</ul>
+<blockquote class="take why"><p>Sample Mixer 解决的是一个排队论问题：多类顾客、服务时间差几十倍，怎样让每一批按比例到齐。</p><cite>“按目标分配”是开环控制，模型准就最好，模型不准就一直错；“按缺口分配”是闭环控制，能纠错但会振荡。α 在两者之间插值，这和控制里的前馈加反馈是同一个思路。边界：教学模型只有 3 个来源、速度恒定；真实系统里速度随训练变化（模型学会了更长或更短的做法），这正是报告要持续估计 t<sub>i</sub>、r<sub>i</sub> 的原因。</cite></blockquote>
+</section>

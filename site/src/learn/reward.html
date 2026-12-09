@@ -15,7 +15,7 @@
 </header>
 
 <section class="part" id="rw-src">
-<h2><span class="dot"></span>7.1 Verifier 与 reward</h2>
+<h2><span class="dot"></span>9.1 Verifier 与 reward</h2>
 <p class="lede">让 agent 把一条记录的标题从“周四评审”改成“周五评审”并保存。最后一张截图里标题已经对了。这算成功吗？</p>
 <div class="def"><span class="t">Verifier 与 reward</span>
 <p><strong>Verifier</strong>（验证器）是检查任务要求是否满足的程序或模型；在工程上，负责运行它的服务常叫 <strong>grader</strong>。训练系统再把检查结果变成一个数，这个数才是 <strong>reward</strong>。检查哪些内容，决定了奖励能发现哪些错误。</p></div>
@@ -26,15 +26,15 @@
 <tr><td>可验证结果</td><td>把 agent 的产物（比如 git diff）放进干净沙箱，跑隐藏测试</td><td>每条样本一个评测沙箱，秒到分钟；测试本身可能不稳定</td></tr>
 <tr><td>规则 / 精确匹配</td><td>答案标签里的内容和标准答案比较</td><td>便宜；格式错了会被判 0</td></tr>
 <tr><td>生成式奖励 / rubric</td><td>judge 模型按评分细则打分，或两两比较</td><td>一次模型调用；judge 有偏见，也可能被诱导</td></tr>
-<tr><td>过程 / 塑形</td><td>格式、工具调用是否合法、步数、每一轮的打分</td><td>容易被刷分，要和最终结果加权（7.6）</td></tr>
-<tr><td>远程奖励服务</td><td>HTTP 调用外部的奖励模型</td><td>网络延迟与超时（7.4）</td></tr>
+<tr><td>过程 / 塑形</td><td>格式、工具调用是否合法、步数、每一轮的打分</td><td>容易被刷分，要和最终结果加权（9.6）</td></tr>
+<tr><td>远程奖励服务</td><td>HTTP 调用外部的奖励模型</td><td>网络延迟与超时（9.4）</td></tr>
 </tbody></table></div>
 <p class="src">整理自 <a href="agentic-rl-slime.html#s5">Agentic RL 精读 §5</a>。</p>
 <p>单轮 RLVR 的奖励是对一个字符串做一次毫秒级检查；agent 任务的奖励本身是一个有延迟、会失败、可能被攻击的服务。下面几节逐一展开这三个形容词。</p>
 </section>
 
 <section class="part" id="rw-obs">
-<h2><span class="dot"></span>7.2 Observation 与 state</h2>
+<h2><span class="dot"></span>9.2 Observation 与 state</h2>
 <p class="lede">两个编辑器都显示“周五评审”。一个只改了输入框，还没保存；另一个已经保存了。截图一模一样。</p>
 <div class="def"><span class="t">State 与 observation</span>
 <p><strong>State</strong>（状态）是决定接下来会发生什么的全部相关情况，包括草稿和后台已经存下的内容。<strong>Observation</strong>（观测）是实际交给模型的信息：可能只有截图，也可能加上操作历史或查询结果。这就是第 3 章说的 POMDP：环境有状态，模型只看到一部分。</p></div>
@@ -44,7 +44,7 @@
 </section>
 
 <section class="part" id="rw-grader">
-<h2><span class="dot"></span>7.3 Grader 作为服务</h2>
+<h2><span class="dot"></span>9.3 Grader 作为服务</h2>
 <p class="lede">评测不再是一次函数调用：要起沙箱、跑测试、调 judge 模型、做组内比较。它是第三个消耗算力的子系统。</p>
 <p>MiMo-V2.6-Pro 报告的算力分布是：rollout 43.8%、训练 43.5%、grader 12.7%。MiMo 开源了五种 grader，覆盖了主流形态：</p>
 <div class="tw"><table class="stack">
@@ -61,7 +61,7 @@
 </section>
 
 <section class="part" id="rw-noise">
-<h2><span class="dot"></span>7.4 噪声不是负奖励</h2>
+<h2><span class="dot"></span>9.4 噪声不是负奖励</h2>
 <p class="lede">沙箱会启动失败，工具会超时，测试会不稳定，judge 服务会掉线。单轮 RL 里这些几乎不存在；万级并发下它们是常态。</p>
 <p>关键问题是：因为基础设施故障而没能完成的样本，该得 R = 0，还是从 batch 里消失？直觉上“没做完就是 0 分”很自然。下面算一算它对训练信号的影响：</p>
 <figure class="fig lab" id="fig-noise">
@@ -81,7 +81,7 @@
 </section>
 
 <section class="part" id="rw-hack">
-<h2><span class="dot"></span>7.5 Reward hacking</h2>
+<h2><span class="dot"></span>9.5 Reward hacking</h2>
 <p class="lede">只要评测器、沙箱或网络有一条通向高奖励的捷径，足够强的策略迟早会找到它。能力越强，找到得越快。</p>
 <div class="def"><span class="t">Reward hacking</span>
 <p>策略找到了一种拿高奖励、却没有真正完成任务的做法。这不是“模型学坏了”，而是目标函数和环境边界共同决定的结果：RL 只会把奖励推高，奖励和任务之间有缝，它就往缝里走。</p></div>
@@ -100,7 +100,7 @@
 </section>
 
 <section class="part" id="rw-shape">
-<h2><span class="dot"></span>7.6 奖励塑形：加过程分而不改变最优解</h2>
+<h2><span class="dot"></span>9.6 奖励塑形：加过程分而不改变最优解</h2>
 <p class="lede">只在最后给一个 0/1 太稀疏了，很自然的想法是给中间步骤加点分。问题是：加了以后，最优策略还是原来那个吗？</p>
 <p>随手加的过程分，常常会改变最优策略。“每次合法的工具调用加 0.01 分”，模型会学着多调工具；“每多通过一个测试加分”，模型会学着先改坏再修好，反复刷分。有一种加法被证明不会改变最优策略：</p>
 <div class="def"><span class="t">势函数塑形<small>Potential-Based Reward Shaping, PBRS</small></span>
@@ -114,11 +114,11 @@
 <div class="out" id="shOut"></div>
 <figcaption><b>看什么：</b>“每次工具调用 +b”奖励的是轨迹长度，不是进展；“通过数上升 +b”奖励的是“上升”这个事件，于是先降再升也算。只要 b &gt; 0，哪怕很小，最优做法就变了。势函数差下三种做法回报相同，排序和不塑形时一样：它不改变什么是最优，只是把信号提前给出来，帮助学习更快地找到它。注意不塑形时三者也打平：只看最终结果的奖励，本来就不区分效率，想要效率得另加步数成本。</figcaption>
 </figure>
-<blockquote class="take why"><p>过程奖励的问题不在“过程”，而在它奖励的是事件而不是状态。</p><cite>“调用了工具”“测试数上升了”都是事件，事件可以反复制造；“现在通过了几个测试”是状态，绕一圈回来，状态没变。势函数塑形就是把奖励写成状态的差，于是任何循环的净收益为零。实际的过程奖励（比如每一轮由奖励模型打分）很难写成严格的势函数，所以它们通常要和最终结果加权使用，并且要盯着“过程分在涨、结果分不涨”这个信号。第 8 章讲信用分配时，过程奖励会从另一个角度再出现一次。</cite></blockquote>
+<blockquote class="take why"><p>过程奖励的问题不在“过程”，而在它奖励的是事件而不是状态。</p><cite>“调用了工具”“测试数上升了”都是事件，事件可以反复制造；“现在通过了几个测试”是状态，绕一圈回来，状态没变。势函数塑形就是把奖励写成状态的差，于是任何循环的净收益为零。实际的过程奖励（比如每一轮由奖励模型打分）很难写成严格的势函数，所以它们通常要和最终结果加权使用，并且要盯着“过程分在涨、结果分不涨”这个信号。第 10 章讲信用分配时，过程奖励会从另一个角度再出现一次。</cite></blockquote>
 </section>
 
 <section class="part" id="rw-recap">
-<h2><span class="dot"></span>7.7 小结与自测</h2>
+<h2><span class="dot"></span>9.7 小结与自测</h2>
 <div class="recap"><ol>
 <li>Verifier 检查要求，reward 是检查结果的数值；检查了什么，决定了奖励能发现什么错误。“看上去完成”“判成功”“真的完成”是三件事。</li>
 <li>验证器看 state，模型看 observation；observation 区分不了的奖励差异，对模型来说是噪声。</li>

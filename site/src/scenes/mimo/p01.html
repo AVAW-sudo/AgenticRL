@@ -1,0 +1,38 @@
+
+<!-- ============================ 1 ============================ -->
+<section class="part" id="p1" style="--lc:#0a5cff">
+<h2><span class="dot"></span>1. 数据账本：五个领域、一步 2.5 万条</h2>
+<p class="lede">结论先行：RL 的每一步取 1,568 道题、每道题采 16 条，约 2.5 万条轨迹；其中三分之二是代码。题目先经过动态采样：全对、全错的组不产生梯度，直接丢掉。报告给了配比，但没有说配比是怎样定出来的，也没有配比的消融。</p>
+
+<h3 id="p1-step">1.1 一步 RL 里有什么</h3>
+<p>§5.1 给出的训练设置：每步 1,568 个 prompt，每个 16 条 rollout，全局约 25K 条轨迹；摘要说每步消耗 2.7–3.7B token，上下文最长 1M。按领域分（§5.1）：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:26%">领域</th><th class="n" style="width:12%">占比</th><th>是什么</th><th style="width:16%">验证器在</th></tr></thead>
+<tbody>
+<tr><td><strong>Agentic 与竞赛编程</strong></td><td class="n">68%</td><td>仓库级修改、日常开发、长程工程任务，以及竞赛题</td><td>第 2、3 站</td></tr>
+<tr><td><strong>美学设计</strong></td><td class="n">13%</td><td>网页、应用、游戏、3D、幻灯片、SVG、视频、Figma 等视觉产物（§4.2.3）</td><td>第 4 站</td></tr>
+<tr><td><strong>通用工具使用</strong></td><td class="n">12%</td><td>在模拟的工作区里用 MCP、API、命令行、图形界面完成知识工作（§4.2.2）</td><td>第 4 站</td></tr>
+<tr><td><strong>网络安全</strong></td><td class="n">4%</td><td>给定项目和目标 bug，构造能触发它的输入（§4.2.4）</td><td>第 4 站</td></tr>
+<tr><td><strong>上下文遵循</strong></td><td class="n">3%</td><td>论文未展开</td><td>论文未报告</td></tr>
+</tbody></table></div>
+<figure class="fig lab" id="fig-p1">
+<div class="fig-h">一步 RL 的数据构成</div>
+<p class="fig-s">按 §5.1 的配比把 1,568 × 16 = 25,088 条轨迹分到五个领域；拖动滑块在摘要给出的 2.7–3.7B 区间里取每步训练 token 数，看平均每条轨迹多长。各领域轨迹长度并不相同（§6.3 说来源之间差 90 倍），这里只能算平均。</p>
+<div class="rg"><span>每步训练 token（B）</span><b id="m1TV">3.2</b><input type="range" id="m1T" min="2.7" max="3.7" step="0.1" value="3.2" aria-label="每步训练 token"></div>
+<div class="bars wide" id="m1Bars"></div>
+<div class="out" id="m1Out"></div>
+<figcaption><b>看什么：</b>代码约 17,060 条，网络安全约 1,004 条，上下文遵循约 753 条。平均每条轨迹 108K–147K token，也就是一条轨迹本身就比大多数模型的上下文窗口长。还要记住一点：动态采样会丢掉全对、全错的组（§4.1），默认也会丢掉 advantage 全为 0 的组（§6.2），所以真正进入梯度的配比会偏向“有对有错”的那些领域，偏多少，论文未报告。</figcaption>
+</figure>
+
+<h3 id="p1-diff">1.2 难度：只有一个开关，没有 curriculum</h3>
+<p>报告里和难度有关的机制都是“过滤”而不是“排课”：</p>
+<ul>
+<li><strong>动态采样</strong>（§4.1）：沿用 DAPO 的做法，丢掉组内全对或全错的题。这是对第 2 章 2.4“全对、全错的组没有信号”的直接回应。</li>
+<li><strong>通过率门槛</strong>（§4.3）：只有通过率高于某个阈值 A 的题，才加长度惩罚；GRS 也只用在“一部分高通过率的题”上（第 6 站）。阈值的取值论文未报告。</li>
+</ul>
+<p>题目的难度怎样估计、训练过程中有没有按难度调整抽题比例（第 4 章 4.3 的 curriculum），论文未报告。</p>
+
+<h3 id="p1-sft">1.3 SFT 那一侧的账</h3>
+<p>RL 之前的 SFT 配方论文未报告。报告只在开源部分给了蒸馏 9B 模型用的 SFT 数据量（Table 4）：77.4B token，其中 27.2B 算 loss，按领域分 Code、Cyber、General、Visual。第 6 章 6.3 用这张表做了一个实验：按总 token 配比和按 loss token 配比，Visual 的占比相差 7 个百分点以上。</p>
+<blockquote class="take why"><p>配比是这份报告里最“不透明”的一个数字，也是最难复现的一个。</p><cite>68 / 12 / 13 / 3 / 4 是一个结果，没有给出过程：没有配比的消融，没有“为什么网络安全是 4% 而不是 8%”。考虑到动态采样会按通过率丢组、Sample Mixer 会按来源的速度调度（第 7 站），名义配比和梯度里的实际配比之间还隔着两层。边界：这不是对报告的批评，大规模训练很少公开配比的来由；它只是提醒复现时，这一项要自己做实验，不能照抄数字。</cite></blockquote>
+</section>
