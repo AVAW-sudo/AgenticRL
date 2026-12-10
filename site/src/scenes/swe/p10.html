@@ -1,29 +1,61 @@
 
 <!-- ============================ 10 ============================ -->
-<section class="part" id="p10" style="--lc:#00a05a">
-<h2><span class="dot"></span>10. 12 步推演：一次修 bug 走一遍</h2>
-<p class="lede">把前面九站的零件放到 0.3 的 tinycal 轨迹上，从第 1 步走到评测：每一步 harness 给了模型什么、上下文有多长、SFT 和 RL 各怎样对待这一步。数字是示意，用来看相对大小。</p>
+<section class="part" id="p10" style="--lc:#ffb400">
+<h2><span class="dot"></span>10. 沙箱 Infra：三层解耦与异步采样</h2>
+<p class="lede">结论先行：SWE RL 的 infra 以环境为中心，一步训练要同时起几百上千个容器。Xing4.1 博文讲了两件事：一是把“任务格式”“底层沙箱”“训练算法”拆成互不干扰的三层，让造题、评测、RL 共用同一套执行环境；二是长程任务的耗时差别极大，训练不能等最慢的那条，于是有了异步采样、有界超额采样和 partial rollout。</p>
 
-<h3 id="p10-walk">10.1 逐步拖动</h3>
+<h3 id="p10-step">10.1 一步训练起多少容器</h3>
+<p>DeepSWE 每次迭代 64 道题、每题 8 条轨迹，同时运行 512 个容器，用 Kubernetes 调度（<a href="https://www.together.ai/blog/deepswe">DeepSWE</a>）。每个容器的生命周期是：拉镜像 → 起容器 → agent 交互几十步（每步执行一条命令，几秒到几分钟）→ 导出 diff → <strong>在新的容器里</strong>应用 diff、跑测试 → 销毁。到了 MiMo-V2.6 的规模，一步是 1,568 个 prompt × 16 条 rollout，约 2.5 万条轨迹，其中 68% 是代码任务（MiMo-V2.6 报告 §5.1），所以需要专门的样本调度（第 15 章第 7、10 站）。镜像的存储见第 2 站。</p>
+
+<h3 id="p10-layers">10.2 三层解耦：造题、评测、RL 用同一套执行环境</h3>
+<p>Xing4.1 的分布式训练沙箱 TeleGYM 分成三层，核心想法是让“任务格式的变化”“底层沙箱的变化”“训练算法的变化”三件事互不干扰：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:18%">层</th><th>管什么</th><th style="width:36%">什么变了，改哪里</th></tr></thead>
+<tbody>
+<tr><td><strong>任务适配层</strong></td><td>不同来源、不同格式的任务（SWE 题、Terminal 题、外部的任务框架）</td><td>接一个新的外部任务框架：只写一个任务适配器</td></tr>
+<tr><td><strong>沙箱适配层</strong></td><td>底层的沙箱基础设施</td><td>基础设施升级或更换：只写一个新的沙箱适配器</td></tr>
+<tr><td><strong>算法层</strong></td><td>强化学习算法</td><td>换或升级 RL 算法：三层都不用动</td></tr>
+</tbody></table></div>
+<p class="src">出处：Xing4.1 博文 0x04 节。技术报告 <a href="https://arxiv.org/abs/2611.22115">TeleChat to Xing4</a>（2026）的摘要把 TeleGym 描述为“把执行、评测、轨迹构建和策略优化连起来的统一 agent 执行平台”，引言里写道任务合成和验证复用同一套执行接口。</p>
+<p>这和前面几站是连着的：第 2 站要求环境“能在别处重建”，最直接的保证就是造题、解题、评测、RL 采样都跑在同一套执行环境里；第 9 站说 harness 可以有很多套、底下的沙箱最好只有一套，也是同一个意思。</p>
+
+<h3 id="p10-over">10.3 长尾：有界超额采样</h3>
+<p>Xing4.1 博文给了一个分布的轮廓：大约 80% 的任务 10 分钟内完成，但总有少数任务要跑几个小时。同步训练必须等最慢的那条，昂贵的集群就长时间闲着。TeleGYM 的第一步是把采样和更新放到两个设备池里：采样池持续执行任务、生成轨迹，更新池只要收集到足够数量的有效轨迹，就开始一轮权重更新。第二步是<strong>有界超额采样</strong>：一次更新要 100 条轨迹，系统就提前启动更多（比如 130 个）候选任务，即使其中 30 个非常慢，训练侧也能及时拿到数据。“有界”是说多启动的数量是算出来的，不是越多越好，以免占用过多的沙箱、推理和存储资源。</p>
 <figure class="fig lab" id="fig-p10">
-<div class="fig-h">一步一步看：观测、上下文、loss</div>
-<p class="fig-s">固定开销（system prompt + 工具说明 + 题面）2,700 token，每步模型输出约 120 token，各步观测长度按工具输出估计，全是<span class="tag d"></span>。harness 按 SWE-agent 的默认做法，只保留最近 5 步观测的全文，更早的折叠成一行（约 20 token）。</p>
-<div class="rg"><span>走到第几步</span><b id="p10SV">T8</b><input type="range" id="p10S" min="1" max="12" step="1" value="8" aria-label="步数"></div>
-<div class="sx w640"><svg id="p10Svg" viewBox="0 0 860 250" role="img" aria-label="12 步轨迹的上下文长度，完整历史与折叠对比"></svg></div>
+<div class="fig-h">多启动几个，等的时间差多少</div>
+<p class="fig-s">一次更新要 100 条。任务时长取一个对数正态分布，满足“80% 在 10 分钟内”（博文的数字）和“1% 超过 2 小时”<span class="tag d"></span>。一次启动 N 个、凑够 100 条就更新，第 100 条完成的时间约为时长分布的 100 / (N + 1) 分位数。</p>
+<div class="rg"><span>一次启动的任务数 N</span><b id="p10NV">130</b><input type="range" id="p10N" min="100" max="200" step="5" value="130" aria-label="启动的任务数"></div>
+<div class="bars wide" id="p10Bars"></div>
 <div class="out" id="p10Out"></div>
-<figcaption><b>看什么：</b>到 T12，完整历史 7,190 token，折叠后 5,370 token；差的 1,820 token 主要是 T2 打开的文件（1,400 token）和 T5 的 linter 报错（300 token）被折叠，T8 的测试失败输出（900 token）还在最近 5 步里。每一步的说明里写了这一步在 SFT 和 RL 里的待遇：T5 在 SFT 里掩掉、在 RL 里拿负的 advantage；T8 是整条轨迹的转折点，它的观测（测试失败）决定了后面的修正。</figcaption>
+<figcaption><b>看什么：</b>不超额时，要等 100 个里最慢的那个，约 2 小时；启动 130 个，第 100 条约 8.1 分钟就完成了，快了 15 倍左右，代价是多占 30 个沙箱。从 100 加到 110 就把等待降到约 21 分钟：<strong>头几个多出来的任务最值钱</strong>，再往上加收益递减，这就是“有界”的理由。另一面是，凑进这一批的都是 8 分钟内跑完的题，全部任务里有 23.7% 比这更慢：不做处理，训练数据就系统性地偏向快的、短的题（第 8 章 8.2 说的长度偏差）。</figcaption>
 </figure>
 
-<h3 id="p10-gym">10.2 这条轨迹需要的整套设施</h3>
+<h3 id="p10-partial">10.4 跨过权重更新的长任务：partial rollout</h3>
+<p>超额启动、没跑完的那些任务怎么办？对执行时间极长、甚至会跨越几次权重更新的任务，TeleGYM 实现了“分段采样续接”（partial rollout）：权重同步时安全地暂停正在运行的任务，之后用更新后的权重从断点继续执行。博文说它解决了两个问题：不用丢掉已经投入了大量计算的任务；后半段的决策能用上更新后、更强的模型。</p>
+<figure class="fig">
+<div class="fig-h">一条轨迹，两个版本</div>
+<div class="strip"><span class="l1">第 1–20 步 · 由 V1 生成 · 记下 V1 下的概率</span><span class="la">权重同步：暂停</span><span class="ln">第 21–35 步 · 由 V2 生成 · 记下 V2 下的概率</span></div>
+<figcaption>步数是示意。博文强调的技术要求：必须准确记录每一段由哪个模型版本、以多大的概率生成。算策略梯度时，前半段的“旧策略概率”绑定 V1，后半段绑定 V2，不能混淆；这是 PPO 这类算法能正确计算 loss 的前提。第 8 章 8.6 讲了 agent 轨迹上这类“一条轨迹里混着几个版本”的问题。</figcaption>
+</figure>
+<p>它的代价也要算进去：后半段用的是新策略，前半段的样本对新策略来说已经“旧”了（第 8 章 8.3 的 staleness）。所以 partial rollout 一般还要配一个“样本最多能有多旧”的上限；这个上限怎么定，博文没有写。</p>
+
+<h3 id="p10-time">10.5 测试多久超时，容器坏了算谁的</h3>
+<ul>
+<li><strong>测试时长</strong>：DeepSWE 训练时把测试时限设成 5 分钟，官方评测是 30 分钟。时限短，吞吐高，但慢测试会被误判成失败；这是一种系统性的奖励噪声，偏向“只碰快测试的那部分代码”。</li>
+<li><strong>Flaky 测试</strong>：同一个补丁跑两次结果不同。MiMo-V2.6 构造代码任务时要求测试在 8 次重跑中结果一致（§4.2.1），把不稳定的题挡在训练之外（第 3 站）。</li>
+<li><strong>基础设施失败</strong>：拉镜像超时、容器 OOM、调度失败。这些失败和模型无关，记 0 分等于惩罚运气（第 9 章 9.4）；应该重试或者整条丢掉。第 5 站的失败分析里，它们属于“环境”那一类。</li>
+</ul>
+
+<h3 id="p10-co">10.6 几条互相牵制的链</h3>
 <div class="tw"><table class="stack">
-<thead><tr><th style="width:20%">零件</th><th>在 tinycal 这一题上</th><th style="width:20%">对应的站</th></tr></thead>
+<thead><tr><th style="width:26%">一侧的决定</th><th>影响到另一侧</th><th style="width:30%">公开例子</th></tr></thead>
 <tbody>
-<tr><td><strong>任务</strong></td><td>tinycal 仓库的镜像（基准提交、依赖装好、git 历史截断）；题面是 issue #42；隐藏测试 1 个 F2P、31 个 P2P</td><td>第 3、9 站</td></tr>
-<tr><td><strong>Harness</strong></td><td>搜索、100 行查看器、带 linter 的编辑、bash、提交；保留最近 5 步观测；断网</td><td>第 4、7 站</td></tr>
-<tr><td><strong>SFT 数据</strong></td><td>同类任务上教师的成功轨迹；T5 这样的错误步掩掉 loss；每题最多留 2–3 条</td><td>第 1 站</td></tr>
-<tr><td><strong>RL</strong></td><td>一组 8 条，0/1 奖励，RLOO 基线；截断的轨迹丢掉</td><td>第 2 站</td></tr>
-<tr><td><strong>评测</strong></td><td>新容器、恢复测试文件、注入隐藏测试、5 分钟时限；测试之外再看补丁是否硬编码</td><td>第 5 站</td></tr>
-<tr><td><strong>信用分配</strong></td><td>默认广播；若要细化，先从“守卫拦下的动作单独计负分”开始</td><td>第 6 站</td></tr>
+<tr><td><strong>Infra</strong>：镜像按仓库共享</td><td>造题只能在同一个提交上注入 bug；任务多样性靠仓库数而不是版本数</td><td>SWE-smith：295 GB 放下 5 万个任务（第 2 站）</td></tr>
+<tr><td><strong>Infra</strong>：有界超额采样</td><td>算法侧：先完成的题先进 batch，训练数据偏向快题；要靠 partial rollout 把慢题接回来</td><td>Xing4.1 的 100 条与 130 个（10.3）</td></tr>
+<tr><td><strong>造题</strong>：题偏容易或偏难</td><td>算法侧：太难则组组全错，RL 没有信号；太易则组组全对</td><td>DeepSWE 在 SWE-smith、SWE-Gym 上 RL 收效有限，改用 R2E-Gym 的题</td></tr>
+<tr><td><strong>算法</strong>：丢掉截断的轨迹</td><td>Infra 侧：可以放心设较短的时限，提高吞吐；造题侧：长任务得不到负反馈</td><td>DeepSWE 的 compact filtering（第 7 站）</td></tr>
+<tr><td><strong>造题</strong>：测试只有 F2P</td><td>奖励侧：改坏别处不受罚；算法侧学到的是“只顾一处”</td><td>F2P 与 P2P 的定义（第 3 站）</td></tr>
+<tr><td><strong>判题</strong>：断网、截断 git 历史</td><td>环境侧：依赖要预装、镜像要能离线重建</td><td>MiMo-V2.6 §4.2.6 保留第三方依赖以便离线重建</td></tr>
 </tbody></table></div>
-<blockquote class="take"><p>一条 12 步的成功轨迹，要十几个独立的设计都做对。</p><cite>镜像里少一个依赖，T8 的测试就跑不起来；harness 不折叠，长任务就装不下；评测不在新容器里做，改测试就能拿分；SFT 不掩 T5，模型就学会少写括号。这些设计分散在 infra、环境、harness、数据、算法几个组手里，任何一处出错，最后都表现为“RL 曲线不涨”。边界：这是一条短轨迹；真实任务常常长到几十上百步，长度本身又会带来截断、长尾和上下文的问题（第 2、3 站）。</cite></blockquote>
+<blockquote class="take"><p>长程 agent RL 里，一步训练的时间由最慢的那条轨迹决定，不由平均决定。</p><cite>原因：同步训练有一道屏障，一批轨迹全部回来才能更新；任务时长是重尾的，100 条里总有一条落在尾巴上。上面的实验里，平均任务几分钟就完成，一步训练却要等 2 小时。异步和超额采样把“等最慢的”换成了“等第 100 快的”，代价转移到别处：多占的沙箱、偏向快题的批次、跨版本的轨迹和样本的陈旧度，每一项都要有对应的处理。边界：任务时长差不多的场景（比如单轮数学题），同步训练的屏障几乎不浪费时间，这些机制带来的复杂度不一定值得。</cite></blockquote>
 </section>

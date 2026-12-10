@@ -5,7 +5,7 @@
 <p class="lede">结论先行：只在一套 harness 上训练，模型的策略会和这套 harness 的实现绑在一起（§4.2.5）。报告从同一个最小 agent 循环派生出 4 个精简的训练 harness 混合训练，把 Codex、Claude Code、mini-swe-agent 留作没见过的评测 harness。在没见过的 harness 上，DeepSWE v1.1 的平均 Pass@1 从约 50% 升到 66%（Fig 10）。</p>
 
 <h3 id="p8-why">8.1 为什么不直接用产品 harness 训</h3>
-<p>报告的理由（§4.2.5）：产品级 harness（MiMo Code、Codex）里有很多奖励看不到的安全措施和提示，实现彼此紧耦合，不适合直接做 RL。4 个训练 harness 来自同一个最小循环，只在 system prompt、工具和上下文管理上不同，彼此解耦。第 5 章 5.6 把这条经验推广成“底层一致、表层变化”；第 14 章第 7 站用 Table 7 看了 9B 模型在 7 个 harness 上的分数怎样变化。</p>
+<p>报告的理由（§4.2.5）：产品级 harness（MiMo Code、Codex）里有很多奖励看不到的安全措施和提示，实现彼此紧耦合，不适合直接做 RL。4 个训练 harness 来自同一个最小循环，只在 system prompt、工具和上下文管理上不同，彼此解耦。第 5 章 5.6 把这条经验推广成“底层一致、表层变化”；第 14 章第 9 站用 Table 7 看了 9B 模型在 7 个 harness 上的分数怎样变化。</p>
 
 <h3 id="p8-pool">8.2 Harness Pool：一个进程一套 harness（§6.2）</h3>
 <p>系统层面的安排：同一组的 rollout 用同一个 harness 配置；一个进程只导入一套 harness 的代码，所以每套 harness 有自己的资源池；池的份额在启动时定好，不随数据配比变化。报告还解释了为什么用多租户的 Ray actor 池，而不是每个 harness 一个 actor：后者会让每个 actor 在 GCS 上占一个文件描述符。</p>

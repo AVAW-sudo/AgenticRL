@@ -1,39 +1,45 @@
 
 <!-- ============================ 3 ============================ -->
 <section class="part" id="p3" style="--lc:#0a5cff">
-<h2><span class="dot"></span>3. RL Infra：每条轨迹一个容器</h2>
-<p class="lede">结论先行：SWE RL 的 infra 和 CUA 一样以环境为中心，只是把虚拟机换成了容器。一步训练要同时起几百个容器，每个容器里是一个装好依赖的仓库；镜像怎么存、测试多久超时、容器坏了怎么办，比训练引擎本身更容易成为瓶颈。</p>
+<h2><span class="dot"></span>3. 出题：F2P、P2P 与题面改写</h2>
+<p class="lede">结论先行：环境好了，造题 Agent 还要改两样东西：测试和题面。测试要分出 F2P 和 P2P；题面要从原始 issue 改写到这个程度：<strong>一个完美的模型读完，就有足够的信息写出能通过测试的代码</strong>（Xing4.1 博文）。这条标准管的是题面和测试之间的契约，不是题目的难度。</p>
 
-<h3 id="p3-step">3.1 一步训练起多少容器</h3>
-<p>DeepSWE 每次迭代 64 道题、每题 8 条轨迹，同时运行 512 个容器，用 Kubernetes 调度（<a href="https://www.together.ai/blog/deepswe">DeepSWE</a>）。每个容器的生命周期是：拉镜像 → 起容器 → agent 交互几十步（每步执行一条命令，几秒到几分钟）→ 导出 diff → <strong>在新的容器里</strong>应用 diff、跑测试 → 销毁。评测要另起容器，是为了不信任 agent 跑过的环境（第 4 章 4.1 的第二条边界）。</p>
-<p>到了 MiMo-V2.6 的规模，一步是 1,568 个 prompt × 16 条 rollout，约 2.5 万条轨迹，其中 68% 是代码任务（MiMo-V2.6 报告 §5.1）。容器数、镜像拉取和测试时长都放大了两个数量级，所以它们需要专门的样本调度（第 15 章第 7、10 站）。</p>
-
-<h3 id="p3-image">3.2 镜像：按实例还是按仓库</h3>
-<p>最直接的做法是每个任务实例一个镜像：仓库停在基准提交，依赖装好。实例一多，存储就爆了。SWE-smith 换了一个思路：<strong>每个仓库只建一个镜像</strong>，所有 bug 都在同一个能跑测试的仓库状态上注入，任务之间只差一个补丁。它报告的存储对比（Table 2）：</p>
+<h3 id="p3-tests">3.1 先给测试分类</h3>
+<p>在基准提交上跑一遍测试，应用参考补丁后再跑一遍，每个测试落进下面四格之一。前两格是 Xing4.1 博文和 SWE-bench 共同的定义，后两格的处理是本文按定义补全的：</p>
 <div class="tw"><table class="stack">
-<thead><tr><th style="width:24%">数据集</th><th class="n">实例</th><th class="n">仓库</th><th class="n">镜像存储</th></tr></thead>
+<thead><tr><th style="width:12%">修复前</th><th style="width:12%">修复后</th><th style="width:22%">归类</th><th>怎么处理</th></tr></thead>
 <tbody>
-<tr><td>SWE-Gym</td><td class="n">2.4k</td><td class="n">11</td><td class="n">6 TB</td></tr>
-<tr><td>R2E-Gym（子集）</td><td class="n">4.6k</td><td class="n">10</td><td class="n">4 TB</td></tr>
-<tr><td>SWE-smith</td><td class="n">50k</td><td class="n">128</td><td class="n">295 GB</td></tr>
+<tr><td>失败</td><td>通过</td><td><strong>F2P</strong></td><td>留下：检查这次修复或新功能是否成功。一道题至少要有一个（SWE-bench 的硬性要求）</td></tr>
+<tr><td>通过</td><td>通过</td><td><strong>P2P</strong></td><td>留下：回归测试，检查已有的行为没有被改坏</td></tr>
+<tr><td>通过</td><td>失败</td><td>参考补丁弄坏了它</td><td>测试和参考补丁有一个是错的；查清之前，这道题不能用</td></tr>
+<tr><td>失败</td><td>失败</td><td>和这次修复无关，或环境有问题</td><td>不用于判分；这一格的测试一多，先回第 2 站查环境</td></tr>
 </tbody></table></div>
-<p class="src">出处：<a href="https://arxiv.org/abs/2504.21798">SWE-smith</a> Table 2；SWE-smith 估计，如果按实例建镜像，5 万个实例需要 50–150 TB。</p>
+<p>分完类还要看稳不稳。MiMo-V2.6 要求测试在 8 次重跑中结果一致，并把两种情况当作入库的红线：F2P 在打补丁前就通过（不改代码也能拿分），或者 P2P 在打补丁前就失败（环境本身有问题）。第 15 章第 3 站有一个可以拖的实验，看重跑次数和 flaky 测试的关系。</p>
+
+<h3 id="p3-instr">3.2 为什么不能直接用原始 issue</h3>
+<p>Xing4.1 博文列了三个原因：原始的 issue 经常把需求、讨论、猜测和实现建议混在一起；有些关键信息只在评论或者外链里；而且绝大部分 issue 和测试并不严丝合缝，<strong>issue 的描述不足以指导模型写出能通过测试的代码</strong>。它举的例子是这样的：题面写“写个快排”，却没说函数叫什么、接口是什么；测试却是 <code>assert quicksort(arr) == …</code>。模型把函数写成 <code>QuickSort</code>，排序完全正确，测试照样不过。</p>
+<p>SWE-bench 碰到过同一个问题，处理办法是把题丢掉。它的附录 A.1 写道，测试调用了参考补丁新引入的函数或类的题，整道排除，因为“给这类结构起名字通常是任意的，题面里一般也不会写明，这样的测试即使人类开发者也可能无法解决”。即便如此，OpenAI 后来请开发者逐题标注时，仍有 38.3% 的题被标出题面不够明确、61.1% 被标出测试可能错判正确的解法，两类合计筛掉 68.3%，剩下 500 道组成 SWE-bench Verified（<a href="https://openai.com/index/introducing-swe-bench-verified/">SWE-bench Verified</a>）。“函数名”只是对不上的一种；返回值的约定、报错的类型和措辞、输出的格式，都会对不上。</p>
+<p>两种处理的代价不同：丢题简单，但题会越来越少，而且丢掉的往往是新功能这类最像真实工作的题；改写题面能保住题，代价是每道题都要一个造题 Agent 去对照测试改，改完还要检查。</p>
+
+<h3 id="p3-sort">3.3 快排的例子：四种题面，四种写法</h3>
 <figure class="fig lab" id="fig-p3">
-<div class="fig-h">镜像存储：按实例 vs 按仓库</div>
-<p class="fig-s">按实例的单镜像大小取 SWE-Gym 的平均（6 TB / 2,438 ≈ 2.46 GB），按仓库的取 SWE-smith 的平均（295 GB / 128 ≈ 2.30 GB）。拖动滑块改变实例数和仓库数；同时运行的容器数 = 每步题数 × 每题轨迹数。</p>
-<div class="rg"><span>任务实例数</span><b id="p3NV">50,137</b><input type="range" id="p3N" min="1000" max="200000" step="1000" value="50137" aria-label="任务实例数"></div>
-<div class="rg"><span>涉及的仓库数</span><b id="p3RV">128</b><input type="range" id="p3R" min="10" max="2000" step="1" value="128" aria-label="仓库数"></div>
-<div class="rg"><span>每步题数 × 每题轨迹数</span><b id="p3BV">64 × 8</b><input type="range" id="p3B" min="0" max="5" step="1" value="0" aria-label="批大小"></div>
-<div class="bars wide" id="p3Bars"></div>
+<div class="fig-h">同一条测试，换一种题面</div>
+<p class="fig-s">测试只有一条：<code>from sortlib import quicksort; assert quicksort([3, 1, 2, 1]) == [1, 1, 2, 3]</code>。四种实现里，有的是题面允许的合理写法，有的确实错了。切换题面，看测试的判定和“这种写法算不算合理”是否一致。判定是本文按定义推出来的。</p>
+<div class="ctrl"><span class="lab">题面</span><button class="sg" data-ins="0" aria-pressed="true">原始 issue</button><button class="sg" data-ins="1" aria-pressed="false">写明函数名</button><button class="sg" data-ins="2" aria-pressed="false">写明接口</button><button class="sg" data-ins="3" aria-pressed="false">把测试贴进题面</button></div>
+<p id="p3Ins" class="fig-s"></p>
+<div class="tw"><table class="stack" id="p3Tab"><thead><tr><th style="width:36%">实现</th><th style="width:14%">按题面合理吗</th><th style="width:24%">测试</th><th>判定</th></tr></thead><tbody></tbody></table></div>
 <div class="out" id="p3Out"></div>
-<figcaption><b>看什么：</b>默认的 50,137 个实例按实例建镜像约 123 TB，落在 SWE-smith 估计的 50–150 TB 区间里；按仓库只要约 295 GB，差了 400 多倍。代价是所有实例共用一个仓库状态，只能做“在同一个提交上注入 bug”这类任务，真实 PR 的历史版本差异覆盖不到。并发容器数的那一行提醒另一件事：存储省下来了，同时运行的容器数并不会少。</figcaption>
+<figcaption><b>看什么：</b>原始 issue 下有 2 种误杀：<code>QuickSort</code> 和原地排序都是“写个快排”的合理读法，却拿 0 分。只写明函数名，还剩原地排序这 1 种误杀：返回值的约定也要写。写明接口之后误杀归零，丢掉重复元素的那一种仍然被正确地拒绝：<strong>题面写清楚，不会让错的写法变对</strong>。最后一种把测试贴进题面，误杀也是零，但它把考卷交了出去（3.4）。</figcaption>
 </figure>
 
-<h3 id="p3-time">3.3 测试多久超时，容器坏了算谁的</h3>
-<ul>
-<li><strong>测试时长</strong>：DeepSWE 训练时把测试时限设成 5 分钟，官方评测是 30 分钟。时限短，吞吐高，但慢测试会被误判成失败；这是一种系统性的奖励噪声，偏向“只碰快测试的那部分代码”。</li>
-<li><strong>Flaky 测试</strong>：同一个补丁跑两次结果不同。MiMo-V2.6 构造代码任务时要求测试在 8 次重跑中结果一致（§4.2.1），把不稳定的题挡在训练之外（第 15 章第 3 站）。</li>
-<li><strong>基础设施失败</strong>：拉镜像超时、容器 OOM、调度失败。这些失败和模型无关，记 0 分等于惩罚运气（第 9 章 9.4）；应该重试或者整条丢掉。</li>
-</ul>
-<blockquote class="take"><p>SWE RL 的 infra 预算，先花在镜像上，再花在 GPU 上。</p><cite>原因：GPU 的需求由模型大小和 token 数决定，是可以算出来的；镜像的需求由任务数 × 单个镜像大小决定，任务一多就是几十 TB，还要在几百个节点之间分发、按需拉取。SWE-smith 把存储从按实例改成按仓库，让 5 万个任务能放进一台机器的磁盘；这类决定往往比换一个训练框架影响更大。边界：当任务来自真实 PR 的不同历史版本时，镜像没法简单共享，只能靠分层存储和懒加载（第 4 章 4.5、<a href="env-sandbox-slime.html#s5">环境与沙箱精读 §5</a>）。</cite></blockquote>
+<h3 id="p3-bound">3.4 改写到什么程度</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:26%">写进题面</th><th>不写进题面</th></tr></thead>
+<tbody>
+<tr><td>测试会检查的接口：函数和类的名字、参数、返回值、抛出的异常类型、输出格式</td><td>测试本身：贴出断言，模型可以照着凑结果，也不再需要自己复现问题</td></tr>
+<tr><td>只在评论或外链里的关键信息，整理成一段清楚的需求</td><td>实现思路和出问题的位置：定位本来就是要考的能力</td></tr>
+<tr><td>新引入的名字（仓库里找不到的）</td><td>仓库里已有的约定：命名风格、已有的工具函数，读仓库就能知道</td></tr>
+</tbody></table></div>
+<p>“不贴测试”有一个公开的数据点。SWE-smith 发现，题面里直接附上失败的测试时，训出的模型自己写复现脚本的次数从 379 降到 127（<a href="https://arxiv.org/abs/2504.21798">SWE-smith</a>）：题面给得越多，模型越少去做 0.5 里 T3、T4 那样的复现。复现习惯是会被题面改变的。</p>
+<blockquote class="take"><p>题面和测试是同一份契约：测试检查的每一件事，题面都要让人有办法知道。</p><cite>原因：测试检查了题面没提的东西，合理的写法就会拿 0 分。RL 会把这些写法往下压，模型学到的不是“怎样修对”，而是“怎样猜中出题人的习惯”；这种噪声还和具体的仓库、具体的出题人绑在一起，没法靠多采样平均掉。“有办法知道”不等于“写在题面里”：仓库里已有的约定，读代码就能知道，属于要考的能力；只有在仓库里找不到、又被测试检查的东西，才必须写进题面。边界：改写得太细，SWE 题会退化成填空题，难度也被改掉了；改写之后，第 1 站的难度分级要重新估一次。</cite></blockquote>
 </section>

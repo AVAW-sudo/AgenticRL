@@ -2,12 +2,12 @@
 <body>
 <header class="hero" id="top">
 <div class="hero-in">
-<h1>SWE Agent 后训练拆解：从一个 issue 到一个被测试认可的补丁</h1>
-<p class="thesis">一句话版本：<strong>SWE 是 agent RL 里奖励最“硬”的场景：补丁对不对，跑一遍测试就知道。</strong>正因为奖励看起来可靠，难点都挪到了别处：<strong>任务怎样大批量地造出来、每个任务的仓库镜像怎样存得下、测试本身会不会说谎</strong>；以及一条三四十步的轨迹只拿到一个 0 或 1 时，哪一次编辑该被记功。后半篇的选型，都从这几件事倒推。</p>
-<p class="caveat">说明：SWE Agent 指在真实代码仓库里读代码、跑命令、改文件，最后提交一个补丁的 agent。本文的依据是公开论文和博客（SWE-bench、SWE-agent、SWE-Gym、R2E-Gym、SWE-smith、SWE-RL、DeepSWE、Kimi-Dev、MiMo-V2.6），链接写在正文里；数字都注明出处，不同工作的底座、harness、评测口径不同，横向比较时会单独提醒。贯穿全文的例子（tinycal 仓库）是虚构的，用来把各站串起来。标 <span class="tag c"></span> 的词是本文为讨论方便起的名字；标 <span class="tag d"></span> 的数字是示意。</p>
+<h1>SWE Agent 后训练拆解：先造题，再训练</h1>
+<p class="thesis">一句话版本：<strong>SWE 是 agent RL 里奖励最“硬”的场景：补丁对不对，跑一遍测试就知道。</strong>也正因为这样，功夫大多花在训练之前：<strong>题从哪里挖、环境能不能在别处重建、题面和测试是不是同一份契约、解题时能不能偷看答案</strong>。这些做对了，训练算法反而是公开配方里变化最少的一环。最后还有一件榜单测不出来的事：用户真正会问什么。</p>
+<p class="caveat">说明：SWE Agent 指在真实代码仓库里读代码、跑命令、改文件，最后提交一个补丁的 agent。第 1–5 站的造题流水线、第 10 站的异步采样和第 11 站的封闭域与开放域，主线参考 Xing4.1-Preview 团队负责 Agentic Coding 后训练的作者写的复盘（<a href="https://zhuanlan.zhihu.com/p/2111095034460348849">知乎</a>、<a href="https://mp.weixin.qq.com/s/LufrLlJ-Y4472iacRtAvgw">微信</a>，下文简称“Xing4.1 博文”），原文的图这里没有转载。其余依据是公开论文和博客（SWE-bench、SWE-agent、SWE-Gym、R2E-Gym、SWE-smith、SWE-RL、DeepSWE、Kimi-Dev、Terminal-Bench、MiMo-V2.6 等），链接写在正文里。数字都注明出处；不同工作的底座、harness、评测口径不同，横向比较时会单独提醒。贯穿全文的例子（tinycal 仓库）是虚构的。标 <span class="tag c"></span> 的词是本文为讨论方便起的名字；标 <span class="tag d"></span> 的数字是示意。</p>
 <figure class="metro" aria-label="全文线路图">
 <div class="mbox" id="metro"></div>
-<div class="legend"><span><i style="background:#0a5cff"></i>通用后训练</span><span><i style="background:#e6261f"></i>SWE 场景特有</span><span><i style="background:#ffb400"></i>选型与协同</span><span><i style="background:#00a05a"></i>落地与迭代</span></div>
+<div class="legend"><span><i style="background:#0a5cff"></i>造题</span><span><i style="background:#e6261f"></i>训练</span><span><i style="background:#ffb400"></i>系统</span><span><i style="background:#00a05a"></i>上线与回流</span></div>
 </figure>
 </div>
 </header>
@@ -18,23 +18,49 @@
 
 <!-- ============================ 0 ============================ -->
 <section class="part" id="p0" style="--lc:var(--ink)">
-<h2><span class="dot"></span>0. 先把环境和几个词讲清楚</h2>
-<p class="lede">后训练方案从环境倒推。这一部分先说明 SWE agent 面对的是什么样的环境，再约定后文反复用到的词，最后给出一条贯穿全文的 12 步轨迹：SFT 的 loss mask、测试打分、编辑的功过分配，都在它身上做。</p>
+<h2><span class="dot"></span>0. 先把任务、环境和流水线讲清楚</h2>
+<p class="lede">后训练方案从环境倒推。这一部分先分清 Agentic Coding 的两类任务，再说明 SWE agent 面对的环境，然后把一道题从 GitHub 走到训练的整条流水线画出来，最后给出一条贯穿全文的 12 步轨迹。</p>
 
-<h3 id="p0-env">0.1 SWE agent 所处的环境有五个特点</h3>
+<h3 id="p0-two">0.1 Agentic Coding 的两类任务</h3>
+<p>Xing4.1 博文把 Agentic Coding 的训练数据分成两类，考察的能力不同，造题的方法也很不一样：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%"></th><th>SWE 类软件开发任务</th><th>Terminal 类终端任务</th></tr></thead>
+<tbody>
+<tr><td><strong>给模型什么</strong></td><td>一个真实的代码仓库和一段问题描述</td><td>一段任务说明，加上完成任务需要的文件、数据和运行环境</td></tr>
+<tr><td><strong>要它做什么</strong></td><td>在几十上百个文件里找到真正出问题的地方，改到问题解决；开发新功能、重构模块、从零搭一个仓库也算广义的 SWE</td><td>用终端命令、脚本和程序把事情做完：比如合并几种格式的日志并生成报告，或者让一个出故障的服务恢复运行</td></tr>
+<tr><td><strong>交付物</strong></td><td>一个能应用到仓库上的补丁（patch）</td><td>形式灵活：脚本、结果文件，或者一个恢复了的服务</td></tr>
+<tr><td><strong>怎么判分</strong></td><td>隐藏的 F2P、P2P 测试（见下面的定义块）</td><td>测试检查容器的最终状态（<a href="https://arxiv.org/abs/2601.11868">Terminal-Bench</a> 的做法）</td></tr>
+<tr><td><strong>题从哪来</strong></td><td>GitHub 上的 issue 和已合并的 PR；也可以往仓库里注入 bug（第 1 站）</td><td>按类目体系和难度策略合成，素材从公网取真实的项目和数据（第 5 站）</td></tr>
+<tr><td><strong>造题的难点</strong></td><td>环境能重建、题面和测试对得上、答案藏得住（第 2–4 站）</td><td>题够不够多样、够不够难（第 5 站）</td></tr>
+</tbody></table></div>
+<p>本章以 SWE 为主线，第 5 站单独讲 Terminal。两类任务共用同一套沙箱、harness 和训练设施（第 9、10 站）。</p>
+
+<h3 id="p0-env">0.2 SWE agent 所处的环境有五个特点</h3>
 <div class="def"><span class="t">SWE 任务<small>以 SWE-bench 为原型</small></span><p>给定一个仓库在某次提交时的快照和一段问题描述（通常来自 GitHub issue），agent 要在仓库里改代码。评测时把一组隐藏的测试放进去跑：<strong>FAIL_TO_PASS</strong>（F2P）测试在修复前失败、修复后应通过；<strong>PASS_TO_PASS</strong>（P2P）测试修复前后都应通过。补丁能被应用，且两组测试全部通过，这道题才算 <strong>resolved</strong>。SWE-bench 有 2,294 道题，来自 12 个 Python 仓库（<a href="https://arxiv.org/abs/2310.06770">SWE-bench</a>）。</p></div>
 <div class="tw"><table class="stack">
 <thead><tr><th style="width:22%">环境特点</th><th>具体表现</th><th style="width:34%">对后训练意味着什么</th></tr></thead>
 <tbody>
-<tr><td><strong>状态是一整个仓库</strong></td><td>代码、依赖、构建产物、git 历史。每道题要一个装好依赖、能跑测试的环境；SWE-Gym 的 2,438 个任务镜像约 6 TB（<a href="https://arxiv.org/abs/2412.21139">SWE-Gym</a>）。</td><td>镜像的构建、存储和分发是 Infra 的大头（第 3 站）；同仓库共享镜像能省两个数量级（第 9 站）。</td></tr>
-<tr><td><strong>观测是文本，但很长</strong></td><td>文件内容、搜索结果、测试输出、traceback。SWE-Gym 的教师轨迹平均约 19 轮、约 19,000 token。</td><td>工具要控制输出长度，历史要折叠（第 4 站）；长轨迹带来长尾和截断（第 2、3 站）。</td></tr>
-<tr><td><strong>动作的后果可以回滚</strong></td><td>改文件、跑命令都在容器里，<code>git</code> 能看到全部改动；最终产物就是一个 diff。</td><td>比 CUA 便宜得多：重置就是丢掉容器，评测只看 diff（第 5 站）。但容器里有网络、有 git 历史，答案可能就在里面（第 5 站）。</td></tr>
-<tr><td><strong>结果能执行验证，但测试不完整</strong></td><td>F2P、P2P 测试能自动判分；可测试只覆盖一部分行为。OpenAI 标注 SWE-bench 时，61.1% 的样本被标出 F2P 测试可能错判正确的解法（<a href="https://openai.com/index/introducing-swe-bench-verified/">SWE-bench Verified</a>）。</td><td>奖励以测试为主，但要处理“测试太严”和“测试太松”两类错误（第 5 站）。</td></tr>
-<tr><td><strong>任务可以批量合成</strong></td><td>从 PR 挖、从提交反推、往能跑测试的仓库里注入 bug。SWE-smith 用约 $1,360 的 API 费用合成了 50,137 个任务（<a href="https://arxiv.org/abs/2504.21798">SWE-smith</a>）。</td><td>数据量不再是瓶颈，任务的难度分布和真实性才是（第 1、9 站）。</td></tr>
+<tr><td><strong>状态是一整个仓库</strong></td><td>代码、依赖、构建产物、git 历史。每道题要一个装好依赖、能跑测试的环境；SWE-Gym 的 2,438 个任务镜像约 6 TB（<a href="https://arxiv.org/abs/2412.21139">SWE-Gym</a>）。</td><td>环境要能在别处重建，镜像的存储和分发是 Infra 的大头（第 2、10 站）。</td></tr>
+<tr><td><strong>观测是文本，但很长</strong></td><td>文件内容、搜索结果、测试输出、traceback。SWE-Gym 的教师轨迹平均约 19 轮、约 19,000 token。</td><td>工具要控制输出长度，历史要折叠（第 9 站）；长轨迹带来长尾和截断（第 7、10 站）。</td></tr>
+<tr><td><strong>动作的后果可以回滚</strong></td><td>改文件、跑命令都在容器里，<code>git</code> 能看到全部改动；最终产物就是一个 diff。</td><td>比 CUA 便宜得多：重置就是丢掉容器，评测只看 diff。但容器里有网络、有 git 历史，答案可能就在里面（第 4 站）。</td></tr>
+<tr><td><strong>结果能执行验证，但测试不完整</strong></td><td>F2P、P2P 测试能自动判分；可测试只覆盖一部分行为。OpenAI 标注 SWE-bench 时，61.1% 的样本被标出 F2P 测试可能错判正确的解法（<a href="https://openai.com/index/introducing-swe-bench-verified/">SWE-bench Verified</a>）。</td><td>题面要和测试对得上（第 3 站）；奖励要处理“测试太严”和“测试太松”两类错误（第 4 站）。</td></tr>
+<tr><td><strong>任务可以批量合成</strong></td><td>从 PR 挖、从提交反推、往能跑测试的仓库里注入 bug。SWE-smith 用约 $1,360 的 API 费用合成了 50,137 个任务（<a href="https://arxiv.org/abs/2504.21798">SWE-smith</a>）。</td><td>数据量不再是瓶颈，任务的质量、难度分布和覆盖面才是（第 1、5、11 站）。</td></tr>
 </tbody></table></div>
 <p>和第 13 章的 CUA 比，SWE 把“观测是像素、动作是坐标”这两件最难的事换成了文本和命令，所以 SFT 不需要大规模的感知数据，RL 也不用处理“点偏了”。代价转移到了环境侧：每道题都是一个要装好依赖的仓库，题面和测试都可能出错。</p>
 
-<h3 id="p0-words">0.2 后文反复用到的词</h3>
+<h3 id="p0-pipe">0.3 一道题要过的流水线</h3>
+<p>Xing4.1 博文按“谁来做”把造题拆成几个 Agent：环境构建 Agent、造题 Agent、解题 Agent。把它们和前后两头连起来，就是第 1–5 站的顺序：</p>
+<div class="pipe">
+<div class="pr ph"><span>工序</span><span>输入</span><span></span><span>做什么</span><span></span><span>交付的标准</span></div>
+<div class="pr"><span class="pl"><i style="background:#0a5cff"></i>① 挖题</span><span class="pb">GitHub 仓库的 issue、已合并的 PR、测试</span><span class="pa" aria-hidden="true">→</span><span class="pb">仓库门槛、机械规则、LLM 打分、综合评分，再按难度分级（第 1 站）</span><span class="pa" aria-hidden="true">→</span><span class="pb o">分好级的 issue-PR 候选</span></div>
+<div class="pr"><span class="pl"><i style="background:#0a5cff"></i>② 搭环境</span><span class="pb">候选题和它的仓库</span><span class="pa" aria-hidden="true">→</span><span class="pb">环境构建 Agent 反复“构建 → 诊断 → 修 → 重试”，每一步写进 Dockerfile（第 2 站）</span><span class="pa" aria-hidden="true">→</span><span class="pb o">新沙箱里能从 Dockerfile 重建，测试能跑</span></div>
+<div class="pr"><span class="pl"><i style="background:#0a5cff"></i>③ 出题</span><span class="pb">环境、参考补丁、原始 issue</span><span class="pa" aria-hidden="true">→</span><span class="pb">造题 Agent 分出 F2P 和 P2P，改写题面（第 3 站）</span><span class="pa" aria-hidden="true">→</span><span class="pb o">一个完美的模型读完题面，就有足够的信息通过测试</span></div>
+<div class="pr"><span class="pl"><i style="background:#0a5cff"></i>④ 解题与判分</span><span class="pb">题面和 Dockerfile</span><span class="pa" aria-hidden="true">→</span><span class="pb">新沙箱从零重放；不放评测测试、清掉 git 历史、断网；提交后再注入测试（第 4 站）</span><span class="pa" aria-hidden="true">→</span><span class="pb o">一个可信的 0/1，进入 SFT 的拒绝采样或 RL</span></div>
+<div class="pr"><span class="pl"><i style="background:#00a05a"></i>⑤ 回流</span><span class="pb">训练后的失败、用户的真实请求</span><span class="pa" aria-hidden="true">→</span><span class="pb">分清是模型、题还是环境的问题；重建用户当时的任务环境（第 5、11 站）</span><span class="pa" aria-hidden="true">→</span><span class="pb o">下一轮定向造的题</span></div>
+</div>
+<p>每一道工序的交付标准，都是为了让下一道工序看到的失败是真的失败：环境不能重建，失败可能只是少装了依赖；题面和测试对不上，失败可能只是没猜中函数名；答案藏不住，成功可能只是抄来的。</p>
+
+<h3 id="p0-words">0.4 后文反复用到的词</h3>
 <div class="tw"><table class="stack">
 <thead><tr><th style="width:24%">术语</th><th>含义</th><th style="width:28%">在下面的例子里</th></tr></thead>
 <tbody>
@@ -42,12 +68,13 @@
 <tr><td><strong>Base commit</strong></td><td>题目开始时仓库所在的提交；git 历史只保留到这里</td><td>修复提交的前一个</td></tr>
 <tr><td><strong>Patch / Diff</strong></td><td>agent 的最终产物：相对基准提交的改动</td><td>改 <code>parse.py</code> 的 9 行</td></tr>
 <tr><td><strong>F2P / P2P</strong></td><td>见上面的定义块</td><td>1 个 F2P，31 个 P2P</td></tr>
+<tr><td><strong>三个 Agent</strong></td><td>环境构建 Agent 把仓库的环境试出来、写进 Dockerfile；造题 Agent 改写测试和题面；解题 Agent 在新沙箱里做题</td><td>第 2、3、4 站</td></tr>
 <tr><td><strong>Resolved / Pass@k / Best@k</strong></td><td>是否解决；k 次里至少一次解决；k 次里由 verifier 挑一次，挑中的是否解决</td><td>第 11 站</td></tr>
-<tr><td><strong>Scaffold / Harness</strong></td><td>agent 的工具和循环（第 5 章）；SWE 文献里多叫 scaffold</td><td>SWE-agent 式的 ACI</td></tr>
+<tr><td><strong>Scaffold / Harness</strong></td><td>agent 的工具和循环（第 5 章）；SWE 文献里多叫 scaffold</td><td>SWE-agent 式的 ACI（第 9 站）</td></tr>
 <tr><td><strong>Reproduction script</strong>（复现脚本）</td><td>agent 自己写的、能触发问题的小脚本</td><td>T3 的 <code>repro.py</code></td></tr>
 </tbody></table></div>
 
-<h3 id="p0-ex">0.3 贯穿全文的例子：tinycal 的 2 月 29 日</h3>
+<h3 id="p0-ex">0.5 贯穿全文的例子：tinycal 的 2 月 29 日</h3>
 <p>一个虚构的小日期库 tinycal，issue #42 写道：“<code>parse('2023-02-29')</code> 没有报错，返回了 2023-03-01。”原因是校验日期时用了一张写死的月份天数表，2 月永远是 29 天。下面是一条 12 步的成功轨迹，后文各站都会回到它。</p>
 <ol class="log">
 <li><span class="tn">T1</span><span class="act">找解析函数：<code>search_dir "def parse" tinycal/</code></span><span class="res">命中 <code>tinycal/parse.py:12</code>。</span></li>
@@ -63,7 +90,7 @@
 <li><span class="tn">T11</span><span class="act">删掉复现脚本：<code>rm repro.py</code></span><span class="res">工作区只剩对 <code>parse.py</code> 的改动。</span></li>
 <li><span class="tn">T12</span><span class="act"><code>submit</code></span><span class="res">评测在新容器里应用 diff、注入隐藏测试：F2P 1 个通过，P2P 31 个通过，resolved = 1。</span></li>
 </ol>
-<p>这条轨迹里有三种值得分开看的步：T5 是被守卫拦下的错误，T6 是一次“对了一半”的编辑，T8 是测试发现的回归。轨迹最终成功，奖励是 1；可这三步该不该被奖励，是第 1、5、6 站要回答的问题。</p>
+<p>这条轨迹里有三种值得分开看的步：T5 是被守卫拦下的错误，T6 是一次“对了一半”的编辑，T8 是测试发现的回归。轨迹最终成功，奖励是 1；这三步该不该被奖励，是第 4、6、8 站要回答的问题。而这条轨迹能跑起来，前提是第 2 站的环境里装齐了依赖，第 3 站的题面说清了要修什么。</p>
 
-<blockquote class="take"><p>SWE 的奖励最硬，所以它的问题最容易被误以为已经解决。</p><cite>“跑测试”给出的是一个确定的 0 或 1，看上去比 judge 打分可靠得多。但这个确定性只保证“测试说了什么”，不保证“测试说得对”：测试会漏掉回归（T6 那样只修一半的补丁，如果没有 <code>test_century_leap</code> 就拿满分），也会错判正确的写法，还会被读取 git 历史、安装上游版本这类方式绕过。边界：在测试写得好、环境封得严的仓库里，这些问题确实很小；本文后半篇的很多设计，就是在把一般的仓库变成这样的仓库。</cite></blockquote>
+<blockquote class="take"><p>SWE 的奖励最硬，所以它的问题最容易被误以为已经解决。</p><cite>“跑测试”给出的是一个确定的 0 或 1，看上去比 judge 打分可靠得多。但这个确定性只保证“测试说了什么”，不保证“测试说得对”：环境少装一个依赖，正确的补丁也拿 0 分（第 2 站）；题面没写清接口，合理的写法会被判错（第 3 站）；测试会漏掉回归，T6 那样只修一半的补丁，如果没有 <code>test_century_leap</code> 就拿满分；读取 git 历史、安装上游版本这类方式还能绕过测试（第 4 站）。边界：在环境能重建、测试写得好、环境封得严的仓库里，这些问题确实很小；第 1–4 站做的事，就是把一般的仓库变成这样的仓库。</cite></blockquote>
 </section>

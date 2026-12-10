@@ -1,36 +1,66 @@
 
 <!-- ============================ 9 ============================ -->
 <section class="part" id="p9" style="--lc:#ffb400">
-<h2><span class="dot"></span>9. 协同设计：任务生产线决定上限</h2>
-<p class="lede">结论先行：SWE 后训练里，算法、环境和 infra 的决定互相牵制。最典型的一条链是：Infra 决定镜像能不能按仓库共享 → 共享决定了只能用“往同一个提交里注入 bug”的方式造任务 → 这种造法决定了任务的难度和真实性分布 → 难度分布又决定了 RL 能不能训得动。</p>
+<h2><span class="dot"></span>9. Harness：ACI 与多 harness</h2>
+<p class="lede">结论先行：SWE 的 harness 主要做三件事：给模型一组好用的工具（搜、看、改、跑），控制每次返回多少文本，以及在错误落地之前拦住它。SWE-agent 的消融说明，这几项设计每一项都值几个点。模型上线时还会被放进各种别人的 harness，所以训练时要考虑“在哪套 harness 里训”。第 5 章讲了一般原理，这一站把它落到 SWE 上。</p>
 
-<h3 id="p9-line">9.1 五种造任务的方法</h3>
-<p>SWE-smith 在 128 个仓库上用了五种方法造 bug，只保留“至少让一个原本通过的测试失败”的候选，测试要在 2 分钟内跑完，题面由 LLM 根据补丁和失败的测试写出来：</p>
-<ul>
-<li><strong>LM Modify</strong>：让 LLM 在一个函数里引入一个隐蔽的错误。</li>
-<li><strong>LM Rewrite</strong>：只给函数签名和文档，让 LLM 从头重写实现，自然会写错一些。</li>
-<li><strong>Procedural</strong>：对语法树做确定性的变换（改运算符、删分支等），不调用 LLM。</li>
-<li><strong>Combine</strong>：把同一文件里已经验证过的几个 bug 合在一起。</li>
-<li><strong>PR Mirror</strong>：把一个真实 PR 的改动“反着做”一遍，在当前版本上重现它修过的问题。</li>
-</ul>
+<h3 id="p9-forms">9.1 公开 SWE harness 的几种形态</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:20%">形态</th><th>工具</th><th style="width:30%">代表</th></tr></thead>
+<tbody>
+<tr><td><strong>专用 ACI</strong></td><td>搜索、带窗口的文件查看器、按行号替换的编辑器（带 linter）、提交</td><td><a href="https://arxiv.org/abs/2405.15793">SWE-agent</a></td></tr>
+<tr><td><strong>代码即动作</strong></td><td>模型直接写 bash 或 Python 来执行，外加文件编辑工具</td><td>OpenHands（CodeAct），SWE-Gym 用它采轨迹</td></tr>
+<tr><td><strong>精简工具集</strong></td><td>bash、搜索、文件编辑、结束，四个工具</td><td>DeepSWE 的 R2E-Gym 环境</td></tr>
+<tr><td><strong>只有 bash</strong></td><td>一个 shell，什么都自己来</td><td>mini-swe-agent</td></tr>
+<tr><td><strong>Workflow</strong></td><td>定位 → 生成补丁 → 验证，阶段固定</td><td>Agentless；SWE-RL 用的 Agentless Mini</td></tr>
+</tbody></table></div>
+<p>五种形态都在被用来训练和评测。同一个模型在它们之间换来换去，分数能差很多（9.3）；所以“这个模型多少分”总要带上“在哪个 harness 上”。SWE 特有的守卫（编辑后跑 linter、不许改测试、git 历史截断、断网）在第 4 站讲过：除了 linter，其余几条都是在防模型拿答案，linter 是唯一一条在帮模型少犯错。</p>
+
+<h3 id="p9-aci">9.2 每一项设计值多少分</h3>
 <figure class="fig lab" id="fig-p9">
-<div class="fig-h">每种方法：产出率、成本，和它训出来的模型</div>
-<p class="fig-s">SWE-smith 报告的产出率（候选中被保留的比例）、每个候选的 API 成本，以及每种方法各取 1,000 个实例做 SFT 后在 SWE-bench Verified 上的结果（Table 4，Combine 未单独报告）。“每条有效任务的成本”= 每个候选的成本 ÷ 产出率，是本文算的。</p>
-<div class="ctrl"><span class="lab">看</span><button class="sg" data-sm="y" aria-pressed="true">产出率</button><button class="sg" data-sm="c" aria-pressed="false">每条有效任务的成本</button><button class="sg" data-sm="s" aria-pressed="false">各取 1,000 个做 SFT 的结果</button></div>
+<div class="fig-h">SWE-agent 的 ACI 消融：一次只改一项</div>
+<p class="fig-s">SWE-agent 论文 Table 3：GPT-4 Turbo 在 SWE-bench Lite（300 题）上的解决率，默认配置 18.0%。论文每次只改一项，所以这里也只允许改一项；同时改两项时，组合效果论文没有报告。</p>
+<div class="ctrl"><span class="lab">编辑</span><button class="sg" data-ac="edit:0" aria-pressed="true">带 linter（默认）</button><button class="sg" data-ac="edit:1" aria-pressed="false">不带 linter</button><button class="sg" data-ac="edit:2" aria-pressed="false">没有编辑命令</button></div>
+<div class="ctrl"><span class="lab">搜索</span><button class="sg" data-ac="search:0" aria-pressed="true">汇总式（默认）</button><button class="sg" data-ac="search:1" aria-pressed="false">逐条翻看</button><button class="sg" data-ac="search:2" aria-pressed="false">没有搜索</button></div>
+<div class="ctrl"><span class="lab">查看器</span><button class="sg" data-ac="view:0" aria-pressed="true">100 行窗口（默认）</button><button class="sg" data-ac="view:1" aria-pressed="false">30 行窗口</button><button class="sg" data-ac="view:2" aria-pressed="false">整个文件</button></div>
+<div class="ctrl"><span class="lab">上下文</span><button class="sg" data-ac="ctx:0" aria-pressed="true">只留最近 5 轮观测（默认）</button><button class="sg" data-ac="ctx:1" aria-pressed="false">完整历史</button></div>
+<div class="ctrl"><span class="lab">示范</span><button class="sg" data-ac="demo:0" aria-pressed="true">有一条示范轨迹（默认）</button><button class="sg" data-ac="demo:1" aria-pressed="false">没有</button></div>
 <div class="bars wide" id="p9Bars"></div>
 <div class="out" id="p9Out"></div>
-<figcaption><b>看什么：</b>最便宜的两种（Procedural、Combine）不花 API 费用，LM Modify 每条有效任务不到 1 美分；最贵的 PR Mirror 每条约 16 美分，是 LM Modify 的 24 倍。但训出来的模型恰好反过来：同样 1,000 个实例，PR Mirror 9.2%、LM Rewrite 8.8%、Procedural 8.6%、LM Modify 只有 5.7%。“改一个函数里的一处”造出来的 bug 太像，模型学不到多少东西；越接近真实修复的任务越贵，也越有用。</figcaption>
+<figcaption><b>看什么：</b>最大的一项是编辑命令本身：去掉它掉到 10.3%，比默认少了 43%。其次是整个文件的查看器（12.7%）和逐条翻看的搜索（12.0%）：给模型的信息“更多”反而更差。最反直觉的一项是上下文：保留完整历史（15.0%）不如只留最近 5 轮。Lite 只有 300 题，1 个百分点是 3 道题；几项之间的小差别要谨慎解读。</figcaption>
 </figure>
+<blockquote class="take why"><p>ACI 的本质是给模型做“注意力的外部管理”：一次只给它需要看的那一小块。</p><cite>默认配置里的四个好设计（100 行窗口、汇总式搜索、折叠旧观测、linter）方向一致：减少进入上下文的无关 token，让每一轮的观测都短而相关。这和第 5 章 5.3 的 context rot 是同一件事：窗口装得下不等于看得清。边界：这是在 GPT-4 Turbo、128K 上下文上的结论；更强的长上下文模型、更长的窗口，最佳的窗口大小和保留轮数会变，数字不能照搬，方向大概率还成立。</cite></blockquote>
 
-<h3 id="p9-co">9.2 几条互相牵制的链</h3>
-<div class="tw"><table class="stack">
-<thead><tr><th style="width:26%">一侧的决定</th><th>影响到另一侧</th><th style="width:30%">公开例子</th></tr></thead>
-<tbody>
-<tr><td><strong>Infra</strong>：镜像按仓库共享</td><td>环境侧只能在同一个提交上造任务；任务多样性靠仓库数而不是版本数</td><td>SWE-smith：295 GB 放下 5 万个任务</td></tr>
-<tr><td><strong>环境</strong>：合成任务偏容易或偏难</td><td>算法侧：太难则组组全错，RL 没有信号；太易则组组全对</td><td>DeepSWE 在 SWE-smith、SWE-Gym 上 RL 收效有限，改用 R2E-Gym 的题</td></tr>
-<tr><td><strong>算法</strong>：丢掉截断的轨迹</td><td>Infra 侧：可以放心设较短的时限，提高吞吐；环境侧：长任务得不到负反馈</td><td>DeepSWE 的 compact filtering</td></tr>
-<tr><td><strong>环境</strong>：测试只有 F2P</td><td>奖励侧：改坏别处不受罚；算法侧学到的是“只顾一处”</td><td>F2P 与 P2P 的定义（第 4 章 4.2）</td></tr>
-<tr><td><strong>Harness</strong>：断网、截断 git 历史</td><td>环境侧：依赖要预装、镜像要能离线重建</td><td>MiMo-V2.6 §4.2.6 保留第三方依赖以便离线重建</td></tr>
-</tbody></table></div>
-<blockquote class="take"><p>在 SWE 上，最该优化的指标是“每美元能产出多少道训练得动的题”。</p><cite>原因：题的成本里有 API 费用（造 bug、写题面）、环境构建（装依赖、调测试）和存储；题的价值取决于它的难度是否落在模型有对有错的区间（第 2 站）、是否像真实的 issue。上面的实验说明两者经常反向：便宜的题价值低。所以任务生产线要同时监控这两个量，而不是只看任务数。边界：“训练得动”是相对于当前模型的，模型变强之后同一批题会被做空（第 4 章 4.3），生产线要一直开着。</cite></blockquote>
+<h3 id="p9-multi">9.3 同一个模型，7 个 harness</h3>
+<p>SWE 模型上线时会被放进各种 harness：自家的 IDE 插件、Codex、Claude Code、mini-swe-agent。只在一套 harness 上 RL，模型容易学会这一套的习惯。公开数据里最完整的一张表来自 MiMo-V2.6 的 §7.2：用 Qwen3.5-9B 做实验，底座、用 MiMo-V2.6 的轨迹蒸馏之后（SFT）、再用 4 个精简训练 harness 混合做 RL 之后，分别在 4 个训练 harness（mini-harness 1–4）和 3 个没见过的 harness（codex、claude code、mini-swe-agent）上评测（Table 7）。</p>
+<figure class="fig lab" id="fig-p9h">
+<div class="fig-h">换 harness 掉多少分</div>
+<p class="fig-s">MiMo-V2.6 报告 Table 7。选评测集和阶段，看 7 个 harness 上的分数；灰色是训练用的 harness，蓝色是没见过的 harness。</p>
+<div class="ctrl"><span class="lab">评测</span><button class="sg" data-hb="0" aria-pressed="true">SWE-bench Verified</button><button class="sg" data-hb="1" aria-pressed="false">SWE-bench Pro</button><button class="sg" data-hb="2" aria-pressed="false">MiMo Code Bench mini</button></div>
+<div class="ctrl"><span class="lab">阶段</span><button class="sg" data-hs="0" aria-pressed="false">Qwen3.5-9B 底座</button><button class="sg" data-hs="1" aria-pressed="false">蒸馏 SFT</button><button class="sg" data-hs="2" aria-pressed="true">+ 多 harness RL</button></div>
+<div class="bars wide" id="p9hBars"></div>
+<div class="out" id="p9hOut"></div>
+<figcaption><b>看什么：</b>SWE-bench Verified 上，底座在 7 个 harness 之间的极差是 24.2 分（mini-harness 2 的 36.4 对 mini-swe-agent 的 60.6），蒸馏 SFT 之后缩到 6.8 分，RL 之后仍是 6.8 分，平均分从 53.1 到 62.3 再到 65.7。也就是说，对这个底座，<strong>缩小 harness 差距的主要是 SFT</strong>，RL 在保持差距不变的同时整体抬高了分数。SFT 和 RL 之后，codex 都是 7 个里最低的。</figcaption>
+</figure>
+<p>这张表要谨慎读：底座在 mini-harness 2 上的 36.4 很可能是格式不适应造成的（SFT 之后这一格直接到了 63.9），不全是“能力不能迁移”。没见过的 3 个 harness 上 RL 也有提升，说明多 harness 混训学到的不只是训练 harness 的习惯；但报告没有给出只在单一 harness 上 RL 的对照，所以还不能说“多 harness 比单 harness 好多少”。</p>
+
+<h3 id="p9-how">9.4 训练时怎样安排多个 harness</h3>
+<ul>
+<li><strong>按组分配</strong>：MiMo-V2.6 让同一组的 16 条 rollout 用同一个 harness，组内比较才有意义。可以这样理解：不同 harness 的成功率不同，混在一组里，advantage 就会混进 harness 本身的差别。</li>
+<li><strong>按进程隔离</strong>：一个进程只导入一套 harness 的代码，不同 harness 在不同的资源池里跑；各池的份额在启动时定好，不随数据配比变化（§6.2）。</li>
+<li><strong>精简而不是照搬产品</strong>：训练 harness 来自同一个最小 agent 循环，只在 system prompt、工具和上下文管理上有差别（§4.2.5）；产品 harness 里的额外安全措施和提示，奖励看不到，不适合直接拿来训练（第 5 章 5.6）。</li>
+<li><strong>执行环境只有一套</strong>：Xing4.1 的 TeleGYM 能接入 Claude Code、OpenClaw 这类主流智能体框架和自研的 TeleAgent，数据合成、评测和 RL 复用同一套执行环境（Xing4.1 博文，第 10 站）。harness 可以有很多套，它们底下的沙箱最好只有一套，否则“换了 harness”和“换了环境”的影响分不开。</li>
+</ul>
+<blockquote class="take"><p>Harness 差距是一个 SFT 问题多于 RL 问题。</p><cite>上表里，从底座到 SFT，Verified 的极差从 24.2 缩到 6.8；从 SFT 到 RL，极差没变。格式和工具用法这类和 harness 绑定的东西，正是 SFT 最擅长教的（第 6 章 6.1）。RL 的作用是在每个 harness 上都往上推。边界：这是一个 9B 模型、一组 harness 上的观察；报告没有说明蒸馏数据来自哪几套 harness，如果 SFT 数据只来自一套，结论可能不同。</cite></blockquote>
+
+<h3 id="p9-ctx">9.5 12 步里上下文怎么涨</h3>
+<p>把 0.5 的 tinycal 轨迹放进一套 SWE-agent 式的 harness，从第 1 步走到评测：每一步 harness 给了模型什么、上下文有多长、SFT 和 RL 各怎样对待这一步。</p>
+<figure class="fig lab" id="fig-p9c">
+<div class="fig-h">一步一步看：观测、上下文、loss</div>
+<p class="fig-s">固定开销（system prompt + 工具说明 + 题面）2,700 token，每步模型输出约 120 token，各步观测长度按工具输出估计，全是<span class="tag d"></span>。harness 按 SWE-agent 的默认做法，只保留最近 5 步观测的全文，更早的折叠成一行（约 20 token）。</p>
+<div class="rg"><span>走到第几步</span><b id="p9SV">T8</b><input type="range" id="p9S" min="1" max="12" step="1" value="8" aria-label="步数"></div>
+<div class="sx w640"><svg id="p9cSvg" viewBox="0 0 860 250" role="img" aria-label="12 步轨迹的上下文长度，完整历史与折叠对比"></svg></div>
+<div class="out" id="p9cOut"></div>
+<figcaption><b>看什么：</b>到 T12，完整历史 7,190 token，折叠后 5,370 token；差的 1,820 token 主要是 T2 打开的文件（1,400 token）和 T5 的 linter 报错（300 token）被折叠，T8 的测试失败输出（900 token）还在最近 5 步里。每一步的说明里写了这一步在 SFT 和 RL 里的待遇：T5 在 SFT 里掩掉、在 RL 里最好单独给负分；T8 是整条轨迹的转折点，它的观测（测试失败）决定了后面的修正。真实任务常常长到几十上百步，长度本身又会带来截断和长尾（第 7、10 站）。</figcaption>
+</figure>
 </section>

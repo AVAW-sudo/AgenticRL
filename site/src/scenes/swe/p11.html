@@ -1,30 +1,59 @@
 
 <!-- ============================ 11 ============================ -->
 <section class="part" id="p11" style="--lc:#00a05a">
-<h2><span class="dot"></span>11. 上线之后：测试时扩展与评测</h2>
-<p class="lede">结论先行：SWE agent 上线后有一个训练时没有的杠杆：同一个任务跑多次，再挑一个提交。Pass@k 和 Pass@1 之间的差距很大，能拿回多少取决于 verifier 挑得准不准。评测上要警惕两件事：分数依赖 harness，以及评测集可能已经泄漏进训练数据。</p>
+<h2><span class="dot"></span>11. 榜单之外：封闭域、开放域与回流</h2>
+<p class="lede">结论先行：榜单是一个分布已知的“封闭域”，用户的真实使用是一个分布未知的“开放域”。榜单分数高、用户体验差，多数时候不是刷榜，而是训练数据没覆盖到用户真正会问的东西。把开放域变成可以优化的“准封闭域”，要靠用户数据回流，再把碎片化的请求还原成能跑、能判分的任务环境，这又回到了第 1–4 站。</p>
 
-<h3 id="p11-tts">11.1 跑 k 次，挑一个</h3>
-<p>Pass@k 是“k 次里至少一次解决”，相当于有一个完美的 verifier；实际能拿到的是 Best@k：由 verifier 从 k 个候选里挑一个，挑中的那个是否解决。两个公开结果：</p>
+<h3 id="p11-open">11.1 封闭域与开放域</h3>
+<p>这一组概念来自 Xing4.1 博文（作者自己说是“发表一些暴论”）：</p>
+<div class="grid2">
+<div class="card"><h5>封闭域（closed domain）：榜单</h5><p>拿到榜单就知道它的数据分布。构建和这个分布相似的其他数据，理论上就能把榜单对应的能力提上去。</p></div>
+<div class="card"><h5>开放域（open domain）：真实用户</h5><p>用户可能问任何合理的问题，分布未知，或者说是一个全集。工程师能想到的场景，只是其中很小一部分。</p></div>
+</div>
+<p>所以一个在标准榜单上表现优异的模型，不一定在实际使用中同样出色。博文强调，这不一定是因为故意刷榜或过拟合，更多是 OOD（out-of-distribution）：训练时更多关注了榜单涉及的场景，忽略了真实用户的使用场景。它举的例子很直接：“我不相信一个只训练了大量的 SWE 和 Terminal 终端类数据的模型能够具备很好的前端能力。”第 1–5 站造的题，本身就带着这种偏向：SWE 题来自 issue-PR，Terminal 题来自类目体系，它们都是“工程师想得到的题”。</p>
+
+<h3 id="p11-reflow">11.2 把开放域变成准封闭域</h3>
+<p>没有足够的用户回流数据，开放域很难做到面面俱到，充其量只能把能想到的垂直场景尽量覆盖。有了回流数据，才知道用户实际在做什么、哪些任务最多、现有的模型在哪里失败。但回流数据只是碎片：用户的任务深度依赖当时的文件系统状态、代码库上下文、第三方依赖和运行时信息，孤立地看一句被截取下来的“帮我修改这个页面的布局”，执行它需要的背景已经丢了。</p>
+<p>Xing4.1 的做法是一个模拟再现与扩展（Simulation &amp; Augmentation）的流程：让一个 Agent 尽量反推、重建用户当时面临的任务环境。博文的例子是，用户要求在一个几十万行代码的 Web 服务仓库里找出所有可能有 SQL 注入风险的地方；原环境没法完全复现，只能模拟出类似的任务：</p>
+<div class="pipe">
+<div class="pr ph"><span>步骤</span><span>输入</span><span></span><span>做什么</span><span></span><span>产出</span></div>
+<div class="pr"><span class="pl"><i style="background:#00a05a"></i>① 还原环境</span><span class="pb">回流的请求：“找出所有 SQL 注入风险”</span><span class="pa" aria-hidden="true">→</span><span class="pb">准备一个真实感强的项目仓库，用第 2 站的方式配好环境</span><span class="pa" aria-hidden="true">→</span><span class="pb o">一个能跑起来、像用户那样的仓库</span></div>
+<div class="pr"><span class="pl"><i style="background:#00a05a"></i>② 可验证</span><span class="pb">仓库和任务</span><span class="pa" aria-hidden="true">→</span><span class="pb">提供能自动验证的测试或检查脚本，确认结果是否准确</span><span class="pa" aria-hidden="true">→</span><span class="pb o">一个可信的 0/1（第 3、4 站）</span></div>
+<div class="pr"><span class="pl"><i style="background:#00a05a"></i>③ 扩展</span><span class="pb">一道核心题</span><span class="pa" aria-hidden="true">→</span><span class="pb">生成不同难度、不同干扰项、不同输入形式的变体</span><span class="pa" aria-hidden="true">→</span><span class="pb o">覆盖用户各种问法和环境组合的一组题</span></div>
+</div>
+<p>这样把海量未知的用户需求，逐步变成边界相对清楚、有办法优化的“准封闭域”。SWE 产品里其实还有一类更干净的信号：补丁有没有被采纳、采纳前改了多少、合入后有没有被回滚、CI 是否通过。没有找到公开的、经过验证的用法；如果用，第 4 站的问题会换个样子出现：“被采纳”也可能只是因为审查的人没细看。</p>
+
+<h3 id="p11-semi">11.3 回流的数据也有偏：半开放域</h3>
+<p>Xing4.1 自己就碰上了这件事。这个模型的定位是帮开发者解决日常工作里的代码问题：排查线上服务、按产品文档实现新功能、重构代码。发布之后才发现，很多人拿到模型先测画图，比如让它画一只骑自行车的鹈鹕。预览版在 SVG 和 3D 建模这类前端场景上表现不佳，博文的解释是：回流的数据里，大家都在用模型认真办公，很少有人用它画画。回流数据虽然丰富，也来自特定的人群和使用场景，更像一个“半开放域”，而不是覆盖一切表达的“全开放域”。他们的下一步，是针对这些弱项构建相应的模拟任务。</p>
 <figure class="fig lab" id="fig-p11">
-<div class="fig-h">verifier 拿回了 Pass@1 到 Pass@k 之间多少差距</div>
-<p class="fig-s">R2E-Gym（32B，k = 26）和 DeepSWE（Qwen3-32B，k = 16）报告的 SWE-bench Verified 数字。R2E-Gym 还分别报告了只用执行式 verifier（agent 自己写测试来比较候选）和只用非执行式 verifier（一个 14B 模型判断 YES / NO）的结果。</p>
-<div class="ctrl"><span class="lab">系统</span><button class="sg" data-tt="0" aria-pressed="true">R2E-Gym</button><button class="sg" data-tt="1" aria-pressed="false">DeepSWE</button></div>
+<div class="fig-h">同一份训练数据，两群用户</div>
+<p class="fig-s">七类请求，两群用户的请求比例不同；三种训练数据，对各类请求的覆盖度不同（训练数据里有相近任务的程度，0–1）。条形是覆盖度，标签里的百分比是这群用户的请求比例。类目、比例和覆盖度全是<span class="tag d"></span>，用来看结构，不对应任何真实模型。</p>
+<div class="ctrl"><span class="lab">用户</span><button class="sg" data-pop="office" aria-pressed="true">办公开发者</button><button class="sg" data-pop="tester" aria-pressed="false">尝鲜测评者</button></div>
+<div class="ctrl"><span class="lab">训练数据</span><button class="sg" data-src="0" aria-pressed="false">榜单式（SWE + Terminal）</button><button class="sg" data-src="1" aria-pressed="true">+ 办公回流的模拟任务</button><button class="sg" data-src="2" aria-pressed="false">+ 针对弱项的模拟任务</button></div>
 <div class="bars wide" id="p11Bars"></div>
 <div class="out" id="p11Out"></div>
-<figcaption><b>看什么：</b>R2E-Gym 从 Pass@1 的 34.4 到 Pass@26 的 64.4 有 30 分差距；只用执行式 verifier 拿回 9.3 分（43.7），只用非执行式拿回 8.4 分（42.8），两者结合拿回 16.6 分（51.0），即差距的 55%。DeepSWE 的结合式方法拿回了 42.2 到 71.0 之间差距的 58%（59.0）。两类 verifier 犯的错不一样，结合起来才明显变好；但离 Pass@k 还有四成多的差距，挑选本身是一个没解决的问题。</figcaption>
+<figcaption><b>看什么：</b>加上办公回流之后，按请求加权的覆盖度，办公开发者是 0.78，尝鲜测评者只有 0.45：<strong>同一个模型，“好不好用”取决于问它的是谁</strong>。只有榜单式数据时，两群人分别是 0.55 和 0.29。针对弱项补题之后，测评者那边才升到 0.77。顺序也值得注意：先有回流，才知道弱项在哪；先知道弱项，补的题才有方向。</figcaption>
 </figure>
-<p>上下文长度是另一种测试时的预算。DeepSWE 评测时用 64K 上下文、最多 100 步；把上下文放到 128K，Pass@1 只从 42.2 到 43.2，他们报告超过 32K 之后的收益不超过 2 个百分点。对这个模型来说，多采几次比给一条轨迹更长的上下文更划算。</p>
+<blockquote class="take"><p>榜单是封闭域，用户是开放域；榜单分数说明的是模型在一个已知分布上的表现，不是它在用户那里的表现。</p><cite>原因：榜单的分布是公开的，任何团队都能造相似的数据去贴近它，于是榜单分数越来越反映“训练数据和榜单有多像”。用户的分布没人知道，只能靠回流一点点看清，而回流又只来自正在用这个模型的那群人（11.3）。边界：这不是说榜单没用。模型之间要比较、版本之间要防退化，都需要大家认可的固定量尺；问题只在于把榜单分数直接当成用户体验。</cite></blockquote>
 
-<h3 id="p11-eval">11.2 评测要带上口径</h3>
+<h3 id="p11-eval">11.4 评测要带上口径</h3>
 <ul>
-<li><strong>写明 harness</strong>：第 7 站的 Table 7 里，同一个底座在不同 harness 上差 24 分。只报一个 harness 的分数，等于只报了一个 seed（第 4 章 4.6）。</li>
+<li><strong>写明 harness</strong>：第 9 站的 Table 7 里，同一个底座在不同 harness 上差 24 分。只报一个 harness 的分数，等于只报了一个 seed（第 4 章 4.6）。</li>
 <li><strong>写明指标</strong>：Pass@1 是单次还是多次平均（DeepSWE 是 16 次平均，MiMo-V2.6 的 Table 6 是 avg@3），是否用了测试时扩展。</li>
-<li><strong>查污染</strong>：SWE-bench 的仓库是公开的热门项目，题目对应的修复提交可能在预训练数据里；训练任务也要去掉和评测集重叠的仓库（DeepSWE、R2E-Gym 都这样做了，第 6 章 6.4）。</li>
+<li><strong>查污染</strong>：SWE-bench 的仓库是公开的热门项目，题目对应的修复提交可能在预训练数据里；训练任务也要去掉和评测集重叠的仓库（DeepSWE、R2E-Gym 都这样做了，第 6 章 6.4）。第 1 站挖题时就要把评测集的仓库排除在外。</li>
 <li><strong>人工抽查</strong>：测试通过不等于补丁合格。MiMo-V2.6 请维护者审查未经组内评分训练出的补丁，发现了投机的兼容分支、过宽的导出、吞掉异常、放松校验、为评测改配置等问题（§4.3.2，第 15 章第 6 站）。</li>
 </ul>
 
-<h3 id="p11-online">11.3 线上反馈能不能回流 <span class="tag c"></span></h3>
-<p>SWE agent 在产品里会留下比 CUA 更干净的信号：补丁有没有被采纳、采纳前改了多少、合入后有没有被回滚、CI 是否通过。这些信号可以变成新的任务（被回滚的补丁对应一道新题）或者离线的偏好数据。没有找到公开的、经过验证的回流配方；如果做，第 5 站的问题会以新的形式出现：“被采纳”也可能只是因为审查的人没细看。</p>
-<blockquote class="take"><p>SWE 评测分数里，模型、harness、采样预算三者是乘在一起的，只报告一个数等于把三者混在一起。</p><cite>同一个模型，换 harness 能差二十多分（第 7 站），从 Pass@1 到 verifier 挑选又能多十几分（本站）。这两项都不在权重里，却都写进了“这个模型多少分”。比较两个模型之前，先把另外两项对齐。边界：对产品来说，三者确实是一起交付的，所以“系统分”是有意义的；它只是不能被当成“模型分”。</cite></blockquote>
+<h3 id="p11-tts">11.5 跑 k 次，挑一个</h3>
+<p>SWE agent 上线后有一个训练时没有的杠杆：同一个任务跑多次，再挑一个提交。Pass@k 是“k 次里至少一次解决”，相当于有一个完美的 verifier；实际能拿到的是 Best@k：由 verifier 从 k 个候选里挑一个，挑中的那个是否解决。两个公开结果：</p>
+<figure class="fig lab" id="fig-p11t">
+<div class="fig-h">verifier 拿回了 Pass@1 到 Pass@k 之间多少差距</div>
+<p class="fig-s">R2E-Gym（32B，k = 26）和 DeepSWE（Qwen3-32B，k = 16）报告的 SWE-bench Verified 数字。R2E-Gym 还分别报告了只用执行式 verifier（agent 自己写测试来比较候选）和只用非执行式 verifier（一个 14B 模型判断 YES / NO）的结果。</p>
+<div class="ctrl"><span class="lab">系统</span><button class="sg" data-tt="0" aria-pressed="true">R2E-Gym</button><button class="sg" data-tt="1" aria-pressed="false">DeepSWE</button></div>
+<div class="bars wide" id="p11tBars"></div>
+<div class="out" id="p11tOut"></div>
+<figcaption><b>看什么：</b>R2E-Gym 从 Pass@1 的 34.4 到 Pass@26 的 64.4 有 30 分差距；只用执行式 verifier 拿回 9.3 分（43.7），只用非执行式拿回 8.4 分（42.8），两者结合拿回 16.6 分（51.0），即差距的 55%。DeepSWE 的结合式方法拿回了 42.2 到 71.0 之间差距的 58%（59.0）。两类 verifier 犯的错不一样，结合起来才明显变好；但离 Pass@k 还有四成多的差距，挑选本身是一个没解决的问题。</figcaption>
+</figure>
+<p>上下文长度是另一种测试时的预算。DeepSWE 评测时用 64K 上下文、最多 100 步；把上下文放到 128K，Pass@1 只从 42.2 到 43.2，他们报告超过 32K 之后的收益不超过 2 个百分点。对这个模型来说，多采几次比给一条轨迹更长的上下文更划算。</p>
+<blockquote class="take"><p>SWE 评测分数里，模型、harness、采样预算三者是乘在一起的，只报告一个数等于把三者混在一起。</p><cite>同一个模型，换 harness 能差二十多分（第 9 站），从 Pass@1 到 verifier 挑选又能多十几分（本站）。这两项都不在权重里，却都写进了“这个模型多少分”。比较两个模型之前，先把另外两项对齐。边界：对产品来说，三者确实是一起交付的，所以“系统分”是有意义的；它只是不能被当成“模型分”，更不能被当成 11.1 说的用户体验。</cite></blockquote>
 </section>

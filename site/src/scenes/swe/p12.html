@@ -6,16 +6,20 @@
 <div class="tw"><table class="stack">
 <thead><tr><th style="width:26%">材料</th><th>用到的内容</th><th style="width:16%">出现在</th></tr></thead>
 <tbody>
-<tr><td><a href="https://arxiv.org/abs/2310.06770">SWE-bench</a>（Jimenez 等，2023）</td><td>任务定义、F2P / P2P、2,294 道题</td><td><a href="#p0">0</a></td></tr>
-<tr><td><a href="https://openai.com/index/introducing-swe-bench-verified/">Introducing SWE-bench Verified</a>（OpenAI，2024-08-13）</td><td>1,699 道题的人工标注、500 道 Verified</td><td><a href="#p0">0</a>、<a href="#p5">5</a></td></tr>
-<tr><td><a href="https://arxiv.org/abs/2405.15793">SWE-agent</a>（Yang 等，2024）</td><td>ACI 四原则、Table 3 消融</td><td><a href="#p4">4</a>、<a href="#p10">10</a></td></tr>
-<tr><td><a href="https://arxiv.org/abs/2412.21139">SWE-Gym</a>（Pan 等，2024）</td><td>2,438 个实例、6 TB、491 条轨迹、每题封顶 2 条</td><td><a href="#p0">0</a>、<a href="#p1">1</a>、<a href="#p3">3</a></td></tr>
-<tr><td><a href="https://arxiv.org/abs/2504.07164">R2E-Gym</a>（Jain 等，2025）</td><td>SWE-Gen、3,321 条轨迹、三个尺寸的对比、思考过程的消融、混合 verifier</td><td><a href="#p1">1</a>、<a href="#p5">5</a>、<a href="#p11">11</a></td></tr>
-<tr><td><a href="https://arxiv.org/abs/2504.21798">SWE-smith</a>（Yang 等，2025）</td><td>五种造 bug 方法、按仓库建镜像、Table 2 / 4、每题封顶 3 条</td><td><a href="#p0">0</a>、<a href="#p1">1</a>、<a href="#p3">3</a>、<a href="#p9">9</a></td></tr>
-<tr><td><a href="https://www.together.ai/blog/deepswe">DeepSWE</a>（Together AI 与 Agentica，2025-07-02）</td><td>GRPO++、512 个容器、23% → 42.2%、失败的尝试、测试时扩展</td><td><a href="#p2">2</a>、<a href="#p3">3</a>、<a href="#p8">8</a>、<a href="#p11">11</a></td></tr>
-<tr><td><a href="https://arxiv.org/abs/2502.18449">SWE-RL</a>（Wei 等，2025）</td><td>相似度奖励、27.3 万个 PR、41.0%</td><td><a href="#p2">2</a>、<a href="#p8">8</a></td></tr>
-<tr><td><a href="https://arxiv.org/abs/2509.23045">Kimi-Dev</a>（2025）</td><td>workflow 训练作为技能先验、60.4% 与 48.6%</td><td><a href="#p8">8</a></td></tr>
-<tr><td><a href="https://arxiv.org/abs/2610.11959">MiMo-V2.6 技术报告</a>（Xiaomi，2026-10-08）</td><td>代码任务的构造与防 hack（§4.2.1、§4.2.6）、Table 6 / 7、组内评分</td><td><a href="#p3">3</a>、<a href="#p5">5</a>、<a href="#p7">7</a>、<a href="#p11">11</a>；详见第 15 章</td></tr>
+<tr><td>Xing4.1-Preview 的 Agentic Coding 后训练复盘（<a href="https://zhuanlan.zhihu.com/p/2111095034460348849">知乎</a>、<a href="https://mp.weixin.qq.com/s/LufrLlJ-Y4472iacRtAvgw">微信</a>）</td><td>SWE 与 Terminal 两类任务；issue-PR 的筛选与分级；环境构建 Agent 与 Dockerfile；F2P、P2P 与题面改写（快排的例子）；三种作弊与对应的规则；Terminal 的类目体系、12 种难度策略与真实素材；失败归因；封闭域与开放域、模拟再现与扩展；TeleGYM 的三层解耦、有界超额采样与 partial rollout</td><td><a href="#p0">0</a>–<a href="#p5">5</a>、<a href="#p9">9</a>、<a href="#p10">10</a>、<a href="#p11">11</a></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2310.06770">SWE-bench</a>（Jimenez 等，2023）</td><td>任务定义、F2P / P2P、约 9 万个 PR 到 2,294 道题的筛选、排除“测试调用新函数”的题（附录 A.1）</td><td><a href="#p0">0</a>、<a href="#p1">1</a>、<a href="#p3">3</a></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2601.11868">Terminal-Bench</a>（Merrill 等，2026）</td><td>Terminal 任务的组成、测试检查最终状态、2.0 版的 89 道题与审核</td><td><a href="#p0">0</a>、<a href="#p5">5</a></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2412.21139">SWE-Gym</a>（Pan 等，2024）</td><td>2,438 个实例、6 TB、约 200 小时人工、491 条轨迹、每题封顶 2 条</td><td><a href="#p0">0</a>、<a href="#p2">2</a>、<a href="#p6">6</a></td></tr>
+<tr><td><a href="https://openai.com/index/introducing-swe-bench-verified/">Introducing SWE-bench Verified</a>（OpenAI，2024-08-13）</td><td>1,699 道题的人工标注、38.3% 与 61.1%、500 道 Verified</td><td><a href="#p0">0</a>、<a href="#p3">3</a>、<a href="#p4">4</a></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2504.21798">SWE-smith</a>（Yang 等，2025）</td><td>五种造 bug 方法、按仓库建镜像、Table 2 / 4、题面附测试对复现习惯的影响、每题封顶 3 条</td><td><a href="#p0">0</a>、<a href="#p1">1</a>、<a href="#p2">2</a>、<a href="#p3">3</a>、<a href="#p6">6</a></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2504.07164">R2E-Gym</a>（Jain 等，2025）</td><td>SWE-Gen、3,321 条轨迹、三个尺寸的对比、思考过程的消融、测试的区分度、混合 verifier</td><td><a href="#p1">1</a>、<a href="#p4">4</a>、<a href="#p6">6</a>、<a href="#p11">11</a></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2502.18449">SWE-RL</a>（Wei 等，2025）</td><td>相似度奖励、27.3 万个 PR、41.0%</td><td><a href="#p1">1</a>、<a href="#p7">7</a></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2610.11959">MiMo-V2.6 技术报告</a>（Xiaomi，2026-10-08）</td><td>四次试做与审计、8 次重跑、防 hack（§4.2.1、§4.2.6）、Table 6 / 7、组内评分</td><td><a href="#p2">2</a>、<a href="#p3">3</a>、<a href="#p4">4</a>、<a href="#p9">9</a>、<a href="#p10">10</a>、<a href="#p11">11</a>；详见第 15 章</td></tr>
+<tr><td><a href="https://arxiv.org/abs/2602.21193">On Data Engineering for Scaling LLM Terminal Capabilities</a>（NVIDIA，Pi 等，2026）</td><td>Terminal-Task-Gen 的两种造题方式、9 个领域、每题 3–5 种技能、Nemotron-Terminal 的结果</td><td><a href="#p5">5</a></td></tr>
+<tr><td><a href="https://www.together.ai/blog/deepswe">DeepSWE</a>（Together AI 与 Agentica，2025-07-02）</td><td>GRPO++、512 个容器、23% → 42.2%、失败的尝试、测试时扩展</td><td><a href="#p7">7</a>、<a href="#p10">10</a>、<a href="#p11">11</a></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2509.23045">Kimi-Dev</a>（2025）</td><td>workflow 训练作为技能先验、60.4% 与 48.6%</td><td><a href="#p7">7</a></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2405.15793">SWE-agent</a>（Yang 等，2024）</td><td>ACI 的设计、Table 3 消融</td><td><a href="#p9">9</a></td></tr>
+<tr><td><a href="https://arxiv.org/abs/2611.22115">TeleChat to Xing4</a>（中国电信星辰团队，2026）</td><td>TeleGym 作为统一的 agent 执行平台；任务合成与验证复用同一套执行接口</td><td><a href="#p10">10</a></td></tr>
 </tbody></table></div>
 </section>
 </article>

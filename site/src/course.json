@@ -42,7 +42,7 @@
       "chapters": [
         { "kind": "scene", "file": "scene-dreamina.html", "src": "scenes/dreamina", "title": "即梦：创作 Agent", "sub": "没有标准答案的 50 轮创作", "standalone": "dreamina_agent.html" },
         { "kind": "scene", "file": "scene-cua.html", "src": "scenes/cua", "title": "CUA：操作电脑的 Agent", "sub": "截图、点击与验证脚本", "standalone": "cua_agent.html" },
-        { "kind": "scene", "file": "scene-swe.html", "src": "scenes/swe", "title": "SWE Agent：写代码的 Agent", "sub": "仓库、测试与一个补丁" },
+        { "kind": "scene", "file": "scene-swe.html", "src": "scenes/swe", "title": "SWE Agent：写代码的 Agent", "sub": "先造题，再训练" },
         { "kind": "scene", "file": "scene-mimo.html", "src": "scenes/mimo", "title": "MiMo-V2.6 RL 全解析", "sub": "一次公开大规模 Agentic RL 的数据工程" }
       ]
     }

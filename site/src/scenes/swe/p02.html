@@ -1,36 +1,46 @@
 
 <!-- ============================ 2 ============================ -->
 <section class="part" id="p2" style="--lc:#0a5cff">
-<h2><span class="dot"></span>2. RL 算法：一组里有对有错才有梯度</h2>
-<p class="lede">结论先行：SWE 上的 RL 大多是 GRPO 家族加一组针对长轨迹的修补。奖励是 0/1，一组 8 到 16 条；算法上真正要操心的是三件事：组内全对全错时没有信号、被截断的轨迹怎么算、长轨迹在 loss 里的权重。</p>
+<h2><span class="dot"></span>2. 搭环境：能重建才算建好</h2>
+<p class="lede">结论先行：真实仓库要特定版本的语言运行时、系统库和构建工具，依赖声明还经常不全，所以环境要由一个专门的 Agent 反复试出来。交付的标准不是“在我这个沙箱里能跑”，而是“在一个新沙箱里只按 Dockerfile 重建也能跑”。做不到这一点，后面看到的一部分失败只是环境缺了东西，不是模型不会做。</p>
 
-<h3 id="p2-recipe">2.1 一份公开配方：DeepSWE 的 GRPO++</h3>
-<p>Together AI 与 Agentica 的 <a href="https://www.together.ai/blog/deepswe">DeepSWE</a>（2025-07-02）从 Qwen3-32B 出发，<strong>不做 SFT，直接 RL</strong>，用 R2E-Gym 的 4.5K 个任务（去掉了与 SWE-bench 重叠的仓库）。奖励：选定的 F2P 和 P2P 测试在 5 分钟内全部通过记 1（官方评测的时限是 30 分钟），否则 0。他们在 GRPO 上做了七处改动，每一处都能对回课程里的某一节：</p>
-<div class="tw"><table class="stack">
-<thead><tr><th style="width:28%">改动</th><th>做什么</th><th style="width:26%">对应课程</th></tr></thead>
-<tbody>
-<tr><td><strong>Clip higher</strong></td><td>放宽 PPO 裁剪的上界，给低概率 token 更多上升空间</td><td>第 2 章 2.5（DAPO）</td></tr>
-<tr><td><strong>去掉 KL</strong></td><td>不再约束和参考模型的距离</td><td>第 2 章 2.5</td></tr>
-<tr><td><strong>不除以标准差</strong></td><td>避免难度偏置</td><td>第 2 章 2.4</td></tr>
-<tr><td><strong>按最大上下文长度归一化</strong></td><td>Dr.GRPO 的做法，消除长度偏置</td><td>第 2 章 2.4</td></tr>
-<tr><td><strong>Leave-one-out 基线</strong></td><td>用其余 G − 1 条的均值做基线（RLOO）</td><td>第 2 章 2.4</td></tr>
-<tr><td><strong>Compact filtering</strong></td><td>撞上最大上下文、超过 20 分钟生成时限、或用完最大步数的轨迹，整条不算 loss</td><td>第 3 章 3.5，第 5 章 5.4</td></tr>
-<tr><td><strong>环境观测不算 loss，不加熵正则</strong></td><td>工具返回 mask 掉；去掉 entropy loss 以免训练不稳</td><td>第 3 章 3.3</td></tr>
-</tbody></table></div>
-<p>训练用 64 张 H100 跑了 6 天，Pass@1 从 23% 升到 42.2%（16 次平均），Pass@16 为 71.0%。他们也报告了没走通的路：先用 Claude 轨迹做 SFT 冷启动再 RL，100 次迭代没有提升；在 SWE-smith、SWE-Gym 的任务上 RL 收效有限，因为太多题一次都做不出来。</p>
-
-<h3 id="p2-group">2.2 截断的轨迹该怎么算</h3>
-<p>SWE 轨迹长度的分布是重尾的：大多数几十步内结束，少数在仓库里兜圈子，直到撞上步数或上下文上限。把它们记成 0 分，模型学到的是“快点交”；整条丢掉（compact filtering），模型在长任务上就没有负反馈。两种做法都有公开先例：DeepSWE 丢掉，MiMo-V2.6 的提前终止规则把结果奖励置 0（§6.1）。下面的实验比较三种算法在同一组上的 advantage。</p>
+<h3 id="p2-loop">2.1 环境构建 Agent 的循环</h3>
+<p>Xing4.1 博文的做法：让环境构建 Agent 在沙箱里循环执行“构建 → 诊断报错 → 安装依赖或修改配置 → 重试”，逐步补齐基础镜像缺的东西，直到构建和相关测试都能正常执行。这一步的交付要求是<strong>环境必须可以重新构建</strong>：必要的依赖安装、环境变量和配置步骤，全部记进 Dockerfile。</p>
+<p>原因在下一道工序。造题时如果手动装过某个依赖、生成过某个文件，却没有写进环境配置，就会出现“造题沙箱里测试能跑，换到新的解题沙箱就失败”。这时看到的失败是<strong>假阴性</strong>：题有解，模型也许也解对了，但环境先坏了。</p>
 <figure class="fig lab" id="fig-p2">
-<div class="fig-h">一组 8 条轨迹：点一下切换成功、失败、截断</div>
-<p class="fig-s">每个格子是一条轨迹。点击在“成功 → 失败 → 截断”之间切换。下面三行分别是三种算法给每条轨迹的 advantage。“丢掉截断”这一行把截断的轨迹从 loss 和基线里都拿掉；DeepSWE 的博客只说 mask 掉它们的 loss，基线怎么算没有写，这里是一种实现选择。</p>
-<div class="gpc" id="p2Grid"></div>
-<div class="tw"><table id="p2Tab"><thead><tr><th style="width:30%">算法</th><th>每条轨迹的 advantage</th></tr></thead><tbody></tbody></table></div>
+<div class="fig-h">一次环境构建：少写进 Dockerfile 的那一步</div>
+<p class="fig-s">tinycal 的环境构建日志。拖动看每一次构建遇到的报错和修复；切换第 2 个修复的记录方式，看它在解题沙箱里的后果。报错、修复和“6 个测试用到时区”都是<span class="tag d"></span>。</p>
+<div class="rg"><span>构建到第几次</span><b id="p2SV">第 4 次</b><input type="range" id="p2S" min="1" max="4" step="1" value="4" aria-label="构建次数"></div>
+<div class="ctrl"><span class="lab">第 2 个修复（tzdata）</span><button class="sg" data-tz="1" aria-pressed="true">写进 Dockerfile</button><button class="sg" data-tz="0" aria-pressed="false">只在终端里装了一次</button></div>
+<div class="grid2">
+<div class="card"><h5>Dockerfile（这一次构建用的）</h5><pre><code id="p2Dock"></code></pre></div>
+<div class="card"><h5>构建日志</h5><pre style="white-space:pre-wrap"><code id="p2Log"></code></pre></div>
+</div>
 <div class="out" id="p2Out"></div>
-<figcaption><b>看什么：</b>默认是 3 成功、3 失败、2 截断。GRPO（截断记 0、除以样本标准差）给成功的 +1.21、其余 −0.72；RLOO（截断记 0、不除标准差）给成功的 +0.71、其余 −0.43；RLOO 再丢掉截断（DeepSWE 式）之后只剩 6 条参与，成功的 +0.60、失败的 −0.60，两条截断的不产生梯度。把 8 条全改成成功或全改成失败，三行都变成 0：这道题这一步不贡献任何梯度。</figcaption>
+<figcaption><b>看什么：</b>两种记录方式，在构建沙箱里的日志一模一样，第 4 次都是 31 个测试通过；区别只在 Dockerfile 里少了一行。这个差别只有<strong>在新沙箱里只按 Dockerfile 重建、再跑一遍参考补丁</strong>才看得出来，所以这一步应该作为每道题的验收。参考补丁在新沙箱里都过不了的题，不能进训练集。</figcaption>
 </figure>
+<p>环境构建的成本，公开数字差别很大。SWE-Gym 为 2,438 个实例花了约 200 小时人工和 1 万 CPU 核时（<a href="https://arxiv.org/abs/2412.21139">SWE-Gym</a>）；SWE-smith 和 R2E-Gym 把环境构建和造题的大部分环节自动化，才把规模做到几千、几万道题。MiMo-V2.6 在入库前还让编程 agent 把每道题先做 4 次，再由一个审计 agent 专门找假阳性和假阴性（第 15 章第 2 站），这是在环境验收之上再加的一层。</p>
 
-<h3 id="p2-swerl">2.3 另一条路：不跑测试的 SWE-RL</h3>
-<p>Meta 的 <a href="https://arxiv.org/abs/2502.18449">SWE-RL</a> 走了一条完全不同的路：从 GitHub 挖出 27.3 万个 PR 的（issue、相关代码、参考补丁）三元组，奖励是生成补丁和参考补丁的文本相似度（<code>difflib.SequenceMatcher</code>，0 到 1），格式不对记 −1。<strong>不需要任何可执行环境</strong>。用 GRPO 训 Llama-3.3-70B-Instruct，在 Agentless Mini 这个 workflow 式的 scaffold 上 SWE-bench Verified 达到 41.0%。代价是奖励只奖励“像参考答案”，写法不同但正确的补丁会被低估（第 5 站的实验里能看到）；它适合在环境建不起来的仓库上大规模地做，和基于执行的 RL 互补。</p>
-<blockquote class="take why"><p>SWE 上的 RL 算法几乎没有新东西，新的是“哪些轨迹算数”。</p><cite>GRPO++ 的七处改动里，五处是 LLM RL 里已有的修正（第 2 章），真正针对 agent 的是 compact filtering 和观测 mask：一个回答“哪条轨迹的结果该进梯度”，一个回答“哪些 token 是模型的”。这和第 3 章的判断一致：数学形式没变，变的是样本的边界。边界：这是对公开配方的归纳，不排除未公开的工作在优化器层面有新东西；MiMo-V2.6 的四界裁剪、按熵调节的裁剪区间（第 15 章第 9 站）就是一个算法层面的改动。</cite></blockquote>
+<h3 id="p2-image">2.2 镜像：按实例还是按仓库</h3>
+<p>环境建好之后要存下来。最直接的做法是每个任务实例一个镜像：仓库停在基准提交，依赖装好。实例一多，存储就爆了。SWE-smith 换了一个思路：<strong>每个仓库只建一个镜像</strong>，所有 bug 都在同一个能跑测试的仓库状态上注入，任务之间只差一个补丁。它报告的存储对比（Table 2）：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:24%">数据集</th><th class="n">实例</th><th class="n">仓库</th><th class="n">镜像存储</th></tr></thead>
+<tbody>
+<tr><td>SWE-Gym</td><td class="n">2.4k</td><td class="n">11</td><td class="n">6 TB</td></tr>
+<tr><td>R2E-Gym（子集）</td><td class="n">4.6k</td><td class="n">10</td><td class="n">4 TB</td></tr>
+<tr><td>SWE-smith</td><td class="n">50k</td><td class="n">128</td><td class="n">295 GB</td></tr>
+</tbody></table></div>
+<p class="src">出处：<a href="https://arxiv.org/abs/2504.21798">SWE-smith</a> Table 2；SWE-smith 估计，如果按实例建镜像，5 万个实例需要 50–150 TB。</p>
+<figure class="fig lab" id="fig-p2i">
+<div class="fig-h">镜像存储：按实例 vs 按仓库</div>
+<p class="fig-s">按实例的单镜像大小取 SWE-Gym 的平均（6 TB / 2,438 ≈ 2.46 GB），按仓库的取 SWE-smith 的平均（295 GB / 128 ≈ 2.30 GB）。拖动滑块改变实例数和仓库数；同时运行的容器数 = 每步题数 × 每题轨迹数。</p>
+<div class="rg"><span>任务实例数</span><b id="p2NV">50,137</b><input type="range" id="p2N" min="1000" max="200000" step="1000" value="50137" aria-label="任务实例数"></div>
+<div class="rg"><span>涉及的仓库数</span><b id="p2RV">128</b><input type="range" id="p2R" min="10" max="2000" step="1" value="128" aria-label="仓库数"></div>
+<div class="rg"><span>每步题数 × 每题轨迹数</span><b id="p2BV">64 × 8</b><input type="range" id="p2B" min="0" max="5" step="1" value="0" aria-label="批大小"></div>
+<div class="bars wide" id="p2iBars"></div>
+<div class="out" id="p2iOut"></div>
+<figcaption><b>看什么：</b>默认的 50,137 个实例按实例建镜像约 123 TB，落在 SWE-smith 估计的 50–150 TB 区间里；按仓库只要约 295 GB，差了 400 多倍。代价是所有实例共用一个仓库状态，只能做“在同一个提交上注入 bug”这类任务，真实 PR 的历史版本差异覆盖不到。并发容器数的那一行提醒另一件事：存储省下来了，同时运行的容器数并不会少。</figcaption>
+</figure>
+<p>这里有一个取舍：第 1 站挖出来的真实 issue-PR 停在各自的历史版本上，镜像没法简单共享，只能靠分层存储和懒加载（第 4 章 4.5、<a href="env-sandbox-slime.html#s5">环境与沙箱精读 §5</a>）；注入式的合成题共享镜像，但离真实工作远一些。很多团队两种都用。</p>
+<blockquote class="take"><p>环境构建的验收标准是“别人能重建”，不是“我这里能跑”。</p><cite>原因：造题、解题、评测、RL 采样都在不同的沙箱里进行，它们之间唯一共享的是 Dockerfile 和镜像。没写进去的一步，会在下游变成一个找不到原因的 0 分：RL 里这道题每一组都是全 0，不产生梯度；拒绝采样永远采不到它；评测时被算成模型能力差。更糟的是，这类失败和真实失败混在一起，第 5 站的失败分析会把它误判成“模型在这个框架上不行”，再去定向造更多同类的题。边界：有些依赖本身不稳定（要联网下载的数据、会变的上游版本），写进 Dockerfile 也不能保证每次重建都一样；这时要么把它们烘焙进镜像（占存储，见 2.2），要么在验收时多跑几次（第 3 站的重跑）。</cite></blockquote>
 </section>

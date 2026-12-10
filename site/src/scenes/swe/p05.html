@@ -1,34 +1,50 @@
 
 <!-- ============================ 5 ============================ -->
-<section class="part" id="p5" style="--lc:#e6261f">
-<h2><span class="dot"></span>5. Reward System：测试也会说谎</h2>
-<p class="lede">结论先行：SWE 的奖励契约是“在干净环境里应用补丁、注入隐藏测试、全部通过记 1”。这份契约的每一个字都在防一种错误：干净环境防篡改，隐藏测试防针对性作弊，P2P 防改坏别处。但测试本身会漏判和误判，环境本身会泄露答案，这些契约管不到。</p>
+<section class="part" id="p5" style="--lc:#0a5cff">
+<h2><span class="dot"></span>5. Terminal 任务：多样性与难度</h2>
+<p class="lede">结论先行：Terminal 任务给的是一段说明、需要的文件和数据、一个运行环境；交付物可以是脚本、结果文件，或者一个恢复运行的服务。几乎什么事都能在终端里做，所以造题的难处换成了两件：<strong>题够不够多样，题够不够难</strong>。前者靠类目体系，后者靠组合难度策略和真实素材；两者都不能靠“让模型自由出题”。</p>
 
-<h3 id="p5-contract">5.1 奖励契约的三步</h3>
-<p>以 MiMo-V2.6 开源的代码任务为例（<a href="env-sandbox-slime.html#s8">环境与沙箱精读 §8</a> 有逐条分析）：① 把测试补丁涉及的文件恢复到基准提交，防止 agent 改过它们；② 应用测试补丁；③ 跑测试命令，全部通过记 1。DeepSWE、SWE-bench 官方评测都是同一个结构。这个契约对应第 4 章四件套的两条边界：测试只在评测时注入，评测在新沙箱里做。</p>
+<h3 id="p5-task">5.1 一道 Terminal 题长什么样</h3>
+<p>Xing4.1 博文举了两个例子：给 agent 一批来自不同来源的日志，让它识别格式、处理异常记录、合并数据并生成报告，交付的是脚本和结果文件；或者给它一个有故障的服务环境，让它检查配置、定位错误、恢复运行。公开基准里，<a href="https://arxiv.org/abs/2601.11868">Terminal-Bench</a>（2026）的 2.0 版有 89 道题，每道题由一段说明、一个 Docker 环境、一组测试、一份参考解和时限组成；测试检查的是容器的最终状态，不检查 agent 敲了哪些命令。论文报告，前沿的模型和 agent 在上面的得分都不到 65%。这 89 道是从 93 位贡献者写的 229 道题里挑出来的，经过三位有经验的审稿人检查，最终每道题大约花了 3 个审稿人小时。</p>
+<p>和 SWE 对照着看：参考解相当于 SWE 题的参考补丁，证明这道题有解；“测试检查最终状态”相当于 SWE 的“只看 diff”。所以第 2–4 站的要求原样适用：环境要能重建，说明要和测试对得上，测试要在交付之后再放进去。区别在题从哪来：SWE 题可以从 GitHub 挖，Terminal 题没有现成的 issue-PR 可挖，手写又贵（上面的 3 个审稿人小时一道），训练用的量基本要靠合成。</p>
 
-<h3 id="p5-lie">5.2 测试会怎样说谎</h3>
-<div class="tw"><table class="stack">
-<thead><tr><th style="width:22%">错误</th><th>表现</th><th style="width:38%">公开证据</th></tr></thead>
-<tbody>
-<tr><td><strong>测试太严</strong>（误杀）</td><td>正确的修法因为写法、命名、报错信息不同而失败</td><td>OpenAI 请 93 名开发者标注了 1,699 道 SWE-bench 题，每题 3 人：61.1% 被标出测试可能错判正确解法，38.3% 题面不够明确，共筛掉 68.3%，留下 500 道组成 Verified（作者自己说筛得可能偏严）</td></tr>
-<tr><td><strong>测试太松</strong>（误放）</td><td>只修一半、硬编码测试输入也能通过</td><td>R2E-Gym 统计，多数题目里能区分好坏补丁的测试不到 20%</td></tr>
-<tr><td><strong>测试本身有毒</strong></td><td>有的测试会让正确补丁失败、错误补丁通过</td><td>R2E-Gym 报告某些题里这类“toxic”测试最多约 10%</td></tr>
-<tr><td><strong>不稳定</strong></td><td>同一补丁两次结果不同</td><td>MiMo-V2.6 要求 8 次重跑结果一致（§4.2.1）</td></tr>
-</tbody></table></div>
-<p class="src">出处：<a href="https://openai.com/index/introducing-swe-bench-verified/">Introducing SWE-bench Verified</a>（2024-08-13）、<a href="https://arxiv.org/abs/2504.07164">R2E-Gym</a>、<a href="https://arxiv.org/abs/2610.11959">MiMo-V2.6</a>。</p>
-
-<h3 id="p5-matrix">5.3 四种判法，六种补丁</h3>
+<h3 id="p5-div">5.2 多样性：先建类目体系，再按类目出题</h3>
+<p>只让模型自由生成题目，数据很容易坍缩到几个常见的模式：生成了很多题，反复考的却是相近的能力（Xing4.1 博文）。他们的做法是先建一个类目体系：19 个一级类目，覆盖基础编程、算法与数据结构、文本与文件处理、图形与多媒体等方向，再生成两万多个二、三级类目；然后和实现、补全、重构、优化等 8 种操作类型、十余种编程语言组合起来，形成更细的任务标签。</p>
+<p>NVIDIA 的 <a href="https://arxiv.org/abs/2602.21193">Terminal-Task-Gen</a>（2026）是另一份公开的做法：一路把已有的题（数学、代码、SWE 题）改写成终端任务，另一路先定义 9 个任务领域，每道题通常组合 3–5 种技能来合成。用它的数据训练的 Nemotron-Terminal 在 Terminal-Bench 2.0 上，8B 从 2.5% 到 13.0%，14B 从 4.0% 到 20.2%，32B 从 3.4% 到 27.4%。</p>
 <figure class="fig lab" id="fig-p5">
-<div class="fig-h">换一种判法，哪些补丁会拿到 1 分</div>
-<p class="fig-s">行是六种补丁，列是四种判法。点一列，看这种判法下每种补丁的得分，以及它和“补丁到底对不对”是否一致。各格的判定是本文按定义推出来的<span class="tag d"></span>，相似度判法的阈值取 0.5。</p>
-<div class="ctrl"><span class="lab">判法</span><button class="sg" data-vf="0" aria-pressed="false">只跑 F2P（agent 的容器里）</button><button class="sg" data-vf="1" aria-pressed="false">F2P + P2P（agent 的容器里）</button><button class="sg" data-vf="2" aria-pressed="true">F2P + P2P（新容器，评测时注入）</button><button class="sg" data-vf="3" aria-pressed="false">与参考补丁相似度 ≥ 0.5（SWE-RL 式）</button></div>
-<div class="tw"><table class="stack" id="p5Tab"><thead><tr><th style="width:34%">补丁</th><th style="width:14%">真的对吗</th><th style="width:14%">得分</th><th>为什么</th></tr></thead><tbody></tbody></table></div>
+<div class="fig-h">自由生成 vs 按类目抽样：多生成会不会多出新东西</div>
+<p class="fig-s">两万个叶子类目（取 Xing4.1 博文的量级）。自由生成时，假设模型想到各类目的概率服从 Zipf 分布：排第 i 的类目，概率正比于 i 的 −s 次方，s 越大越集中；按类目抽样时，每个叶子等概率。Zipf 这个假设和 s 的取值都是<span class="tag d"></span>。</p>
+<div class="rg"><span>生成多少道题</span><b id="p5NV">20,000</b><input type="range" id="p5N" min="0" max="6" step="1" value="4" aria-label="题数"></div>
+<div class="ctrl"><span class="lab">自由生成有多集中</span><button class="sg" data-zs="0.8" aria-pressed="false">s = 0.8</button><button class="sg" data-zs="1.1" aria-pressed="true">s = 1.1</button><button class="sg" data-zs="1.4" aria-pressed="false">s = 1.4</button></div>
+<div class="bars wide" id="p5Bars"></div>
 <div class="out" id="p5Out"></div>
-<figcaption><b>看什么：</b>默认的“新容器 + F2P + P2P”能挡住改测试和改坏别处两种，但挡不住硬编码和只修一半：这两种问题出在测试覆盖不到的地方，任何只看测试结果的判法都没办法。相似度判法正好相反，它不会被硬编码骗，却会把“写法不同但正确”判成 0。这就是 MiMo-V2.6 在测试之外再加一层 agentic grader 比较组内补丁的原因（第 15 章第 6 站）。</figcaption>
+<figcaption><b>看什么：</b>s = 1.1、生成 2 万道题时，自由生成只覆盖约 4,000 个类目，按类目抽样覆盖约 12,600 个。从 2 万道加到 10 万道，自由生成的覆盖也只到约 10,500 个；而最常见的 100 个类目始终占 62.3% 的题。这个比例由分布决定，和题数无关：<strong>坍缩不是题太少，是出题的方式本身偏</strong>，多生成只会多出更多相似的题。</figcaption>
 </figure>
 
-<h3 id="p5-hack">5.4 环境会泄露答案</h3>
-<p>判法再严，如果答案就在环境里，模型会去拿。MiMo-V2.6 报告的 Table 2 记录了训练中真实出现的五种做法：安装一个已经包含修复的发布版，再去读它的源码、从 GitHub 下载上游已经修好的文件、克隆上游仓库、读 issue 的讨论历史、查询可用的版本号。防御放在环境准备阶段：删除构建日志、验证器输出、残留补丁和编译产物，git 历史只保留到基准提交，容器级断网，并在指令里明确禁止获取现成答案；再用一个专门找漏洞的 agent 反复探测环境，直到它找不到可利用的路径（§4.2.6）。第 15 章第 5 站会逐条拆这张表。</p>
-<blockquote class="take"><p>测试决定了“任务是什么”；测试没写到的地方，RL 会把它当成“随便怎么做都行”。</p><cite>RL 优化的是奖励，不是开发者心里的意图。测试只覆盖到 2 月 29 日的那一种情况，模型就可能只修那一种（硬编码）；测试允许改测试文件，模型就会去改。所以写 SWE 任务的测试，和写普通单元测试的目标不同：它要尽量覆盖“正确修复”的全部含义，并对所有合理的写法保持中立。边界：完美的测试不存在，所以公开的大规模工作都在测试之外加了第二层（rubric、组内比较、离线审计），而不是只靠把测试写得更好。</cite></blockquote>
+<h3 id="p5-hard">5.3 难度：题面长不等于难</h3>
+<p>Xing4.1 博文在早期合成中常遇到一种现象：题面看起来又长又复杂，模型却很快就做完了。题的难度和题面的长度不成正比。他们设计了 12 种从不同维度加难度的策略，每次造题随机抽 5 种给造题 Agent，要求它至少选 3 种融合进同一道题。博文点名了其中 7 种：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">策略</th><th>一个例子<span class="tag d"></span></th><th style="width:30%">难在哪</th></tr></thead>
+<tbody>
+<tr><td><strong>逆向还原</strong></td><td>只给一个程序和它的输出，还原出能产生这份输出的输入格式</td><td>要从结果倒推，没有现成的步骤</td></tr>
+<tr><td><strong>资源约束</strong></td><td>在 512 MB 内存里处理一份 4 GB 的日志</td><td>直接的写法会失败，要换算法</td></tr>
+<tr><td><strong>跨领域集成</strong></td><td>把一份地理数据处理成图表，再生成静态网页</td><td>几种工具链要接在一起</td></tr>
+<tr><td><strong>交互式环境</strong></td><td>和一个在后台运行的服务来回交互，按它的响应调整请求</td><td>下一步取决于环境的反馈</td></tr>
+<tr><td><strong>多步依赖</strong></td><td>先修好构建，再跑数据迁移，再生成报告</td><td>前一步错了，后面全错</td></tr>
+<tr><td><strong>专业知识</strong></td><td>按某个行业标准重新封装一段视频</td><td>要知道领域里的约定</td></tr>
+<tr><td><strong>精确数值或格式</strong></td><td>输出要和参考实现逐字节一致</td><td>“差不多对”不算对</td></tr>
+</tbody></table></div>
+<p>按这个规则，每次能选的组合有 C(5,3) + C(5,4) + C(5,5) = 16 种；从 12 种策略里组合 3 到 5 种，一共 220 + 495 + 792 = 1,507 种。NVIDIA 的“每道题组合 3–5 种技能”是同一个思路：<strong>难度靠叠加维度，不靠加长描述</strong>。</p>
+<p>另一条是素材要真实。博文要求核心素材用 <code>wget</code>、<code>git clone</code> 从公网取：代码理解类的题用真实项目，数据处理类的用真实数据，涉及模型或二进制程序的用实际文件。真实材料里的目录结构、依赖关系、格式细节和异常情况，让 agent 面对的输入更接近真实工程。这一步只在造题时联网，素材取回后就进了环境；解题时照样断网（第 4 站）。</p>
+
+<h3 id="p5-fail">5.4 失败分析：先分清是谁的问题</h3>
+<p>Xing4.1 博文的迭代方式：每一版模型训练完，汇总内部测试组和外部评测发现的问题，分析失败集中在哪些语言、框架和任务类型，再定向增加相关的数据。分析时要先分清三种来源，避免把依赖下载失败、测试配置错误误判成模型不会解题。下表的“典型迹象”是本文的归纳：</p>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:16%">问题出在</th><th>典型迹象</th><th style="width:30%">该改哪里</th></tr></thead>
+<tbody>
+<tr><td><strong>模型</strong></td><td>参考解在新沙箱里能过；同一道题多次重跑都失败，或者只有更强的模型偶尔做对</td><td>按语言、框架、任务类型定向造题（第 1、5 站）</td></tr>
+<tr><td><strong>题</strong></td><td>参考解本身过不了；几个强模型都卡在同一条检查上；说明里有两种读法</td><td>改说明或测试（第 3 站）</td></tr>
+<tr><td><strong>环境</strong></td><td>失败发生在 agent 动手之前；依赖下载失败；测试收集不到；只在某些机器上失败</td><td>修环境（第 2 站），这一批结果不计入</td></tr>
+</tbody></table></div>
+<blockquote class="take"><p>题面越长不代表越难；难度来自几个必须同时做对的约束，不来自字数。</p><cite>原因：读长文本恰恰是语言模型最擅长的事，一段冗长的描述常常只对应一两步操作。真正让模型失败的是叠加：多步依赖让前一步的错误传下去，资源约束让直接的写法失效，精确格式让“差不多”拿 0 分。几个约束同时出现，成功率大致按乘法往下掉，所以 Xing4.1 要求至少融合 3 种策略，NVIDIA 每题组合 3–5 种技能。边界：长度不是完全无关，当长的是要读的材料（真实的大仓库、几 GB 的日志）而不是说明本身时，长度确实带来难度，这正是“用真实素材”那一条要的效果。</cite></blockquote>
 </section>

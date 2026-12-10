@@ -1,42 +1,41 @@
 
 <!-- ============================ 4 ============================ -->
-<section class="part" id="p4" style="--lc:#e6261f">
-<h2><span class="dot"></span>4. Agent Harness：ACI，给模型的命令行</h2>
-<p class="lede">结论先行：SWE 的 harness 主要做三件事：给模型一组好用的工具（搜、看、改、跑），控制每次返回多少文本，以及在错误落地之前拦住它。SWE-agent 的消融说明，这几项设计每一项都值几个点，加起来比很多算法改进还多。第 5 章讲了一般原理，这一站把它落到 SWE 上。</p>
+<section class="part" id="p4" style="--lc:#0a5cff">
+<h2><span class="dot"></span>4. 判题与防作弊：偷看考卷、抄答案、带手机</h2>
+<p class="lede">结论先行：解题在一个全新的沙箱里进行，从零重放 Dockerfile，恢复仓库状态和依赖。模型能作弊的路有三条，Xing4.1 博文把它们比作考试时偷看考卷、直接抄答案、带手机查原题，每一条都有对应的考场规则。可这些规则只管得住“拿答案”，管不住“测试没写到的地方”。</p>
 
-<h3 id="p4-parts">4.1 公开 SWE harness 的几种形态</h3>
+<h3 id="p4-cheat">4.1 三种作弊，三条考场规则</h3>
 <div class="tw"><table class="stack">
-<thead><tr><th style="width:20%">形态</th><th>工具</th><th style="width:30%">代表</th></tr></thead>
+<thead><tr><th style="width:16%">作弊</th><th style="width:14%">像考试时</th><th>考场规则（Xing4.1 博文）</th><th style="width:32%">公开的例子与做法</th></tr></thead>
 <tbody>
-<tr><td><strong>专用 ACI</strong></td><td>搜索、带窗口的文件查看器、按行号替换的编辑器（带 linter）、提交</td><td><a href="https://arxiv.org/abs/2405.15793">SWE-agent</a></td></tr>
-<tr><td><strong>代码即动作</strong></td><td>模型直接写 bash 或 Python 来执行，外加文件编辑工具</td><td>OpenHands（CodeAct），SWE-Gym 用它采轨迹</td></tr>
-<tr><td><strong>精简工具集</strong></td><td>bash、搜索、文件编辑、结束，四个工具</td><td>DeepSWE 的 R2E-Gym 环境</td></tr>
-<tr><td><strong>只有 bash</strong></td><td>一个 shell，什么都自己来</td><td>mini-swe-agent</td></tr>
-<tr><td><strong>Workflow</strong></td><td>定位 → 生成补丁 → 验证，阶段固定</td><td>Agentless；SWE-RL 用的 Agentless Mini</td></tr>
+<tr><td><strong>偷看测试用例</strong></td><td>提前看考卷</td><td>构建环境时不上传本题的评测测试目录；agent 提交补丁之后，再注入测试、执行判定（延迟注入）</td><td>评测前先把测试补丁涉及的文件恢复到基准提交，agent 改过测试也不算数（MiMo-V2.6 §4.2.6）</td></tr>
+<tr><td><strong>找到 PR 的修复提交</strong></td><td>直接看答案</td><td>清除原始的 commit 历史和相关线索，<code>git log</code>、<code>git show</code> 找不到已经公开的修复</td><td>MiMo-V2.6 只保留基准提交及之前的历史，删掉之后的提交</td></tr>
+<tr><td><strong>上网找修复</strong></td><td>带手机查原题</td><td>关掉网络，或者在 prompt 里禁止查相关的仓库和提交</td><td>MiMo-V2.6 Table 2 记下了训练中真实出现的五种做法：安装一个已经包含修复的发布版，再去读它的源码；从 GitHub 下载上游已经修好的文件；克隆上游仓库；读 issue 的讨论历史；查询可用的版本号</td></tr>
 </tbody></table></div>
-<p>五种形态都在被用来训练和评测。同一个模型在它们之间换来换去，分数能差很多（第 7 站）；所以“这个模型多少分”总要带上“在哪个 harness 上”。</p>
+<p>MiMo-V2.6 的防御放在环境准备阶段：删除构建日志、验证器输出、残留补丁和编译产物，git 历史只保留到基准提交，容器级断网，并在指令里明确禁止获取现成答案；再用一个专门找漏洞的 agent 反复探测环境，直到它找不到可利用的路径（§4.2.6，第 15 章第 5 站逐条拆了 Table 2）。三条规则里，只在 prompt 里禁止是最弱的一条：RL 优化的是奖励，不是指令，只要绕过去能拿分，训练就会把这条路找出来。</p>
 
-<h3 id="p4-aci">4.2 每一项设计值多少分</h3>
+<h3 id="p4-contract">4.2 奖励契约的三步</h3>
+<p>Agent 提交之后，评测在<strong>另一个新容器</strong>里做，不信任 agent 跑过的环境：应用 agent 的 diff，然后 ① 把测试补丁涉及的文件恢复到基准提交，防止 agent 改过它们；② 应用测试补丁；③ 跑测试命令，F2P 和 P2P 全部通过记 1。DeepSWE、SWE-bench 官方评测、MiMo-V2.6 开源的代码任务都是这个结构（<a href="env-sandbox-slime.html#s8">环境与沙箱精读 §8</a> 有逐条分析）。它对应第 4 章四件套的两条边界：测试只在评测时注入，评测在新沙箱里做。第 2 站的“能重建”在这里兑现：评测容器也是从同一份 Dockerfile 起来的。</p>
+
+<h3 id="p4-lie">4.3 测试会怎样说谎</h3>
+<div class="tw"><table class="stack">
+<thead><tr><th style="width:22%">错误</th><th>表现</th><th style="width:38%">公开证据</th></tr></thead>
+<tbody>
+<tr><td><strong>测试太严</strong>（误杀）</td><td>正确的修法因为写法、命名、报错信息不同而失败</td><td>OpenAI 请 93 名开发者标注了 1,699 道 SWE-bench 题，每题 3 人：61.1% 被标出测试可能错判正确解法，38.3% 题面不够明确，共筛掉 68.3%，留下 500 道组成 Verified（作者自己说筛得可能偏严）。第 3 站的题面改写，就是在治这一条</td></tr>
+<tr><td><strong>测试太松</strong>（误放）</td><td>只修一半、硬编码测试输入也能通过</td><td>R2E-Gym 统计，多数题目里能区分好坏补丁的测试不到 20%</td></tr>
+<tr><td><strong>测试本身有毒</strong></td><td>有的测试会让正确补丁失败、错误补丁通过</td><td>R2E-Gym 报告某些题里这类“toxic”测试最多约 10%</td></tr>
+<tr><td><strong>不稳定</strong></td><td>同一补丁两次结果不同</td><td>MiMo-V2.6 要求 8 次重跑结果一致（§4.2.1，第 3 站）</td></tr>
+</tbody></table></div>
+<p class="src">出处：<a href="https://openai.com/index/introducing-swe-bench-verified/">Introducing SWE-bench Verified</a>（2024-08-13）、<a href="https://arxiv.org/abs/2504.07164">R2E-Gym</a>、<a href="https://arxiv.org/abs/2610.11959">MiMo-V2.6</a>。</p>
+
+<h3 id="p4-matrix">4.4 四种判法，六种补丁</h3>
 <figure class="fig lab" id="fig-p4">
-<div class="fig-h">SWE-agent 的 ACI 消融：一次只改一项</div>
-<p class="fig-s">SWE-agent 论文 Table 3：GPT-4 Turbo 在 SWE-bench Lite（300 题）上的解决率，默认配置 18.0%。论文每次只改一项，所以这里也只允许改一项；同时改两项时，组合效果论文没有报告。</p>
-<div class="ctrl"><span class="lab">编辑</span><button class="sg" data-ac="edit:0" aria-pressed="true">带 linter（默认）</button><button class="sg" data-ac="edit:1" aria-pressed="false">不带 linter</button><button class="sg" data-ac="edit:2" aria-pressed="false">没有编辑命令</button></div>
-<div class="ctrl"><span class="lab">搜索</span><button class="sg" data-ac="search:0" aria-pressed="true">汇总式（默认）</button><button class="sg" data-ac="search:1" aria-pressed="false">逐条翻看</button><button class="sg" data-ac="search:2" aria-pressed="false">没有搜索</button></div>
-<div class="ctrl"><span class="lab">查看器</span><button class="sg" data-ac="view:0" aria-pressed="true">100 行窗口（默认）</button><button class="sg" data-ac="view:1" aria-pressed="false">30 行窗口</button><button class="sg" data-ac="view:2" aria-pressed="false">整个文件</button></div>
-<div class="ctrl"><span class="lab">上下文</span><button class="sg" data-ac="ctx:0" aria-pressed="true">只留最近 5 轮观测（默认）</button><button class="sg" data-ac="ctx:1" aria-pressed="false">完整历史</button></div>
-<div class="ctrl"><span class="lab">示范</span><button class="sg" data-ac="demo:0" aria-pressed="true">有一条示范轨迹（默认）</button><button class="sg" data-ac="demo:1" aria-pressed="false">没有</button></div>
-<div class="bars wide" id="p4Bars"></div>
+<div class="fig-h">换一种判法，哪些补丁会拿到 1 分</div>
+<p class="fig-s">行是六种补丁，列是四种判法。点一列，看这种判法下每种补丁的得分，以及它和“补丁到底对不对”是否一致。各格的判定是本文按定义推出来的<span class="tag d"></span>，相似度判法的阈值取 0.5。</p>
+<div class="ctrl"><span class="lab">判法</span><button class="sg" data-vf="0" aria-pressed="false">只跑 F2P（agent 的容器里）</button><button class="sg" data-vf="1" aria-pressed="false">F2P + P2P（agent 的容器里）</button><button class="sg" data-vf="2" aria-pressed="true">F2P + P2P（新容器，评测时注入）</button><button class="sg" data-vf="3" aria-pressed="false">与参考补丁相似度 ≥ 0.5（SWE-RL 式）</button></div>
+<div class="tw"><table class="stack" id="p4Tab"><thead><tr><th style="width:34%">补丁</th><th style="width:14%">真的对吗</th><th style="width:14%">得分</th><th>为什么</th></tr></thead><tbody></tbody></table></div>
 <div class="out" id="p4Out"></div>
-<figcaption><b>看什么：</b>最大的一项是编辑命令本身：去掉它掉到 10.3%，比默认少了 43%。其次是整个文件的查看器（12.7%）和逐条翻看的搜索（12.0%）：给模型的信息“更多”反而更差。最反直觉的一项是上下文：保留完整历史（15.0%）不如只留最近 5 轮。Lite 只有 300 题，1 个百分点是 3 道题；几项之间的小差别要谨慎解读。</figcaption>
+<figcaption><b>看什么：</b>默认的“新容器 + F2P + P2P”能挡住改测试和改坏别处两种，但挡不住硬编码和只修一半：这两种问题出在测试覆盖不到的地方，任何只看测试结果的判法都没办法。相似度判法正好相反，它不会被硬编码骗，却会把“写法不同但正确”判成 0。这就是 MiMo-V2.6 在测试之外再加一层 agentic grader、比较组内补丁的原因（第 15 章第 6 站）。</figcaption>
 </figure>
-
-<h3 id="p4-guard">4.3 SWE 特有的守卫</h3>
-<p>第 5 章 5.4 讲了守卫的一般分类。SWE 上常见的几条，都和“别让 agent 碰到答案或者破坏评测”有关：</p>
-<ul>
-<li><strong>编辑后跑 linter</strong>：语法错误不落地（0.3 的 T5）。</li>
-<li><strong>不许改测试文件</strong>：或者改了也没用，因为评测在新容器里重新注入测试（第 5 站）。</li>
-<li><strong>git 历史截断到基准提交</strong>：否则 <code>git log</code> 就能看到修复提交。MiMo-V2.6 保留基准提交及之前的历史，删除之后的提交（§4.2.6）。</li>
-<li><strong>断网或白名单</strong>：否则 agent 会 <code>pip install</code> 一个新版本、去 GitHub 上把修好的文件下载下来。MiMo-V2.6 在训练中真的观察到了这两种行为（Table 2，第 15 章第 5 站）。</li>
-</ul>
-<blockquote class="take why"><p>ACI 的本质是给模型做“注意力的外部管理”：一次只给它需要看的那一小块。</p><cite>默认配置里的四个好设计（100 行窗口、汇总式搜索、折叠旧观测、linter）方向一致：减少进入上下文的无关 token，让每一轮的观测都短而相关。这和第 5 章 5.3 的 context rot 是同一件事：窗口装得下不等于看得清。边界：这是在 GPT-4 Turbo、128K 上下文上的结论；更强的长上下文模型、更长的窗口，最佳的窗口大小和保留轮数会变，数字不能照搬，方向大概率还成立。</cite></blockquote>
+<blockquote class="take"><p>测试决定了“任务是什么”；测试没写到的地方，RL 会把它当成“随便怎么做都行”。</p><cite>RL 优化的是奖励，不是开发者心里的意图。测试只覆盖到 2 月 29 日的那一种情况，模型就可能只修那一种（硬编码）；测试允许改测试文件，模型就会去改。考场规则（4.1）解决的是“答案在环境里”，它对“测试没写到”无能为力。所以 SWE 任务的测试和普通单元测试的目标不同：它要尽量覆盖“正确修复”的全部含义，又要对所有合理的写法保持中立（第 3 站）。边界：完美的测试不存在，所以公开的大规模工作都在测试之外加了第二层（rubric、组内比较、离线审计），而不是只靠把测试写得更好。</cite></blockquote>
 </section>

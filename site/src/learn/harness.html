@@ -55,7 +55,7 @@
 <tr><td><strong>反馈充分但简洁</strong></td><td>文件查看器一次显示 100 行；搜索最多返回 50 条，超出就让模型缩小范围；命令没有输出时明确告诉它“运行成功，没有输出”</td><td>查看器改成 30 行：14.3%；一次显示整个文件：12.7%；逐条翻看的迭代式搜索：12.0%</td></tr>
 <tr><td><strong>守卫阻止错误扩散</strong></td><td>编辑后自动跑 linter，有语法错误就拒绝这次编辑并要求重试</td><td>去掉 linter：15.0%（5.4 节）</td></tr>
 </tbody></table></div>
-<p class="src">除 shell-only 一项来自论文的主结果表，其余数字是 Table 3 的消融，每次只改一处，其余保持默认。第 14 章第 4 站把这张表做成了可以切换的实验。</p>
+<p class="src">除 shell-only 一项来自论文的主结果表，其余数字是 Table 3 的消融，每次只改一处，其余保持默认。第 14 章第 9 站把这张表做成了可以切换的实验。</p>
 <p>Anthropic 在 <a href="https://www.anthropic.com/engineering/writing-tools-for-agents">Writing effective tools for agents</a>（2025-09-11）里给出的建议和这四条一脉相承：工具宁少勿多，把常连用的几步合成一个（用一个 <code>schedule_event</code> 代替“列出用户、列出日程、创建日程”三个工具）；用前缀给工具分命名空间；返回有意义的名字而不是 uuid；参数名不留歧义（<code>user_id</code> 而不是 <code>user</code>）；报错要告诉模型下一步该怎么改。他们在 <a href="https://www.anthropic.com/engineering/building-effective-agents">Building effective agents</a> 里还记了一个例子：做 SWE-bench agent 时，模型在切换目录后用错相对路径，把工具改成只接受绝对路径之后，这类错误就没有了；他们花在优化工具上的时间比优化整体 prompt 还多。</p>
 <figure class="fig lab" id="fig-tok">
 <div class="fig-h">工具输出决定了上下文能装下多少轮</div>
@@ -120,7 +120,7 @@
 <thead><tr><th style="width:24%">问题</th><th>为什么</th><th style="width:36%">常见处理</th></tr></thead>
 <tbody>
 <tr><td><strong>被拦下的动作算不算</strong></td><td>它是模型生成的 token，只是没有生效。SFT 不该学它；RL 里如果把它 mask 掉，模型永远不知道这样做不好</td><td>SFT 掩码为 0；RL 保留并给负的 advantage 或格式惩罚（第 13 章 7.3）</td></tr>
-<tr><td><strong>预算截断的轨迹怎么算</strong></td><td>没做完不等于做错了，算 0 分会惩罚“慢而对”的路线</td><td>DeepSWE 对撞上下文上限、超时、超步数的轨迹整条不算 loss；MiMo-V2.6 的提前终止规则把结果奖励置 0（3.5，第 14 章第 2 站）</td></tr>
+<tr><td><strong>预算截断的轨迹怎么算</strong></td><td>没做完不等于做错了，算 0 分会惩罚“慢而对”的路线</td><td>DeepSWE 对撞上下文上限、超时、超步数的轨迹整条不算 loss；MiMo-V2.6 的提前终止规则把结果奖励置 0（3.5，第 14 章第 7 站）</td></tr>
 <tr><td><strong>守卫替模型兜了底</strong></td><td>守卫拦得越多，模型越不需要自己小心；上线换一套守卫不同的 harness，问题会暴露</td><td>训练和上线的守卫保持一致（5.6）；评测时换 harness（4.6）</td></tr>
 </tbody></table></div>
 </section>

@@ -1,29 +1,24 @@
 
 <!-- ============================ 8 ============================ -->
-<section class="part" id="p8" style="--lc:#ffb400">
-<h2><span class="dot"></span>8. 路线选择：SFT、RL 还是 workflow</h2>
-<p class="lede">结论先行：公开的 SWE 后训练大致有四条路线：只做 SFT、只做 RL、SFT 再 RL、先训 workflow 再适配 agent。它们报告的分数放在一张表里很诱人，但底座、尺寸、harness、评测口径几乎都不同。能比较的是“每条路线在自己的设置里解决了什么问题”，而不是分数的排名。</p>
+<section class="part" id="p8" style="--lc:#e6261f">
+<h2><span class="dot"></span>8. Credit Assignment：哪一次编辑起了作用</h2>
+<p class="lede">结论先行：公开的 SWE RL 配方几乎都把一个 0/1 广播给整条轨迹（第 10 章 10.1）。SWE 有一个别的场景没有的便利：最终产物是一个 diff，可以逐行追溯到是哪一步写的。这一站讨论能不能利用这一点；需要说明，下面的“写入归因”是本文的设想，没有找到公开的 SWE 训练配方这样做。</p>
 
-<h3 id="p8-table">8.1 公开结果，以及它们为什么不能直接比</h3>
+<h3 id="p8-why">8.1 广播在 SWE 上冤枉了谁</h3>
+<p>0.5 的 12 步轨迹最终成功，广播让 12 步拿到同一个正 advantage。其中至少三步不该被奖励：T5 写了语法错误（被 linter 拦下），T6 的闰年规则写错了一半，T11 只是清理文件。反过来，如果这条轨迹在 T8 之后就提交了（P2P 失败，奖励 0），正确定位问题的 T1、T2 和正确复现的 T3、T4 会一起被罚。</p>
+<p>第 10 章讲过四条路线：更细的结果奖励、过程奖励、在相同状态上比较、学一个价值函数。SWE 上在相同状态上比较相对容易：容器可以快照，从同一个中间状态分叉出多条续写的成本远低于 CUA 的虚拟机；但仍然没有公开配方在 SWE 上大规模这样做。</p>
+
+<h3 id="p8-write">8.2 写入归因 <span class="tag c"></span></h3>
+<p>思路：最终 diff 里的每一行都能追溯到某一次编辑。设想一种分配：留在最终 diff 里的编辑拿全部的 advantage；被后来的编辑覆盖或撤销的编辑拿相反的符号；被守卫拦下的编辑（没有生效）拿一个固定的负值；探索步（搜、看、跑）拿一个打折后的份额 β。它的假设很强：修改留下来就是功劳，被覆盖就是过错。T6 恰好是反例：它被 T9 部分改写，可是它写下的主体逻辑留在了最终 diff 里。</p>
 <figure class="fig lab" id="fig-p8">
-<div class="fig-h">SWE-bench Verified 上的公开结果</div>
-<p class="fig-s">每一行都是作者报告的数，口径写在右边。按钮按路线筛选；“只看 32B”只留底座是 32B 的几行。</p>
-<div class="ctrl"><span class="lab">路线</span><button class="sg" data-rt="all" aria-pressed="true">全部</button><button class="sg" data-rt="sft" aria-pressed="false">只 SFT</button><button class="sg" data-rt="rl" aria-pressed="false">只 RL</button><button class="sg" data-rt="sftrl" aria-pressed="false">SFT + RL</button><button class="sg" data-rt="wf" aria-pressed="false">workflow 先行</button><button class="sg" data-rt="32" aria-pressed="false">只看 32B</button></div>
-<div class="bars wide" id="p8Bars"></div>
+<div class="fig-h">同一条轨迹，两种分配</div>
+<p class="fig-s">0.5 的 12 步。灰色是广播：每一步拿同一个 A。蓝色是写入归因<span class="tag c"></span>：参数 β 和守卫惩罚是<span class="tag d"></span>。切换轨迹的结果，看两种分配怎样变化。</p>
+<div class="ctrl"><span class="lab">结果</span><button class="sg" data-cr="1" aria-pressed="true">成功（A = +1）</button><button class="sg" data-cr="0" aria-pressed="false">失败（A = −1）</button></div>
+<div class="rg"><span>探索步拿到的份额 β</span><b id="p8BV">0.3</b><input type="range" id="p8B" min="0" max="1" step="0.1" value="0.3" aria-label="探索步份额"></div>
+<div class="sx w640"><svg id="p8Svg" viewBox="0 0 860 300" role="img" aria-label="12 步轨迹在广播与写入归因下的 advantage"></svg></div>
 <div class="out" id="p8Out"></div>
-<figcaption><b>看什么：</b>只看 32B 的四行，SFT 的三份数据（20.6、34.4、40.2）和纯 RL 的 DeepSWE（42.2）相差不大，但 DeepSWE 的底座是更新的 Qwen3-32B，SFT 的三行是 Qwen2.5-Coder-32B。MiMo 那一行分数最高，可它的底座 Qwen3.5-9B 在 SFT 之前就有 60.0。表里没有一对“只差路线、其他都相同”的对照，所以这张表回答不了“SFT 和 RL 哪个好”，只能回答“各家在自己的条件下走到了哪里”。</figcaption>
+<figcaption><b>看什么：</b>成功时，广播给 T5（被拦下的语法错误）+1，写入归因给它 −0.5；T6 在写入归因下是 +1（它的主体留在了 diff 里），不会因为 T9 改了一行而被罚。失败时（设想在 T8 发现回归后放弃、直接提交），广播把正确的定位和复现一起罚掉；写入归因只把 −1 记在留在 diff 里的 T6 上，探索步只分到 −β。两种分配都不知道“T6 的闰年规则写错了一半”：这需要比“行有没有留下来”更细的信号，比如逐行跑测试的覆盖信息。</figcaption>
 </figure>
-
-<h3 id="p8-guide">8.2 怎样选</h3>
-<div class="tw"><table class="stack">
-<thead><tr><th style="width:24%">你的条件</th><th>倾向的路线</th><th style="width:36%">依据</th></tr></thead>
-<tbody>
-<tr><td>有强教师、环境少、算力少</td><td>SFT（蒸馏 + 封顶）</td><td>SWE-smith：5,016 条轨迹把 32B 拉到 40.2；成本主要在环境构建（第 1、9 站）</td></tr>
-<tr><td>环境多、能大批量跑测试，底座已经会用工具</td><td>直接 RL</td><td>DeepSWE：Qwen3-32B 不做 SFT，6 天 64 张 H100，23% → 42.2%</td></tr>
-<tr><td>底座不熟悉目标 harness，且有强教师</td><td>少量 SFT 再 RL</td><td>MiMo-V2.6 的 9B：SFT 统一格式、缩小 harness 差距，RL 再整体上推（第 7 站）</td></tr>
-<tr><td>只有 PR 数据、建不起可执行环境</td><td>相似度奖励的 RL，或 workflow 式训练</td><td>SWE-RL：27.3 万个 PR，不跑测试，41.0%（Agentless Mini）</td></tr>
-<tr><td>希望模型在 agent 和 workflow 两种用法下都能用</td><td>先训分阶段的技能，再适配 agent</td><td>Kimi-Dev：workflow 下 60.4%，再用 5k 条轨迹 SFT 适配 SWE-agent，48.6%</td></tr>
-</tbody></table></div>
-<p>两条在公开报告里都出现过的经验值得记住：一是 SFT 之后 RL 可能训不动（DeepSWE 用 Claude 轨迹冷启动后 100 次迭代没有提升，第 6 章 6.5 讨论了原因）；二是 RL 的题目难度要和模型匹配（DeepSWE 在 SWE-smith、SWE-Gym 的题上收效有限，因为太多题一次都做不出来）。</p>
-<blockquote class="take"><p>选路线之前，先问“我的瓶颈是格式、是能力，还是数据”。</p><cite>格式不对（工具调用写不对、harness 不熟）是 SFT 一两千条轨迹就能解决的问题；能力不够（定位不准、修不对）需要 RL 在大量可验证的任务上反复比较；数据不够（环境建不起来）则任何算法都救不了，要先解决任务生产（第 9 站）。公开工作的路线差别，大多能从它们当时的瓶颈解释。边界：三者常常同时存在，这个问题只是帮你决定先花钱在哪里。</cite></blockquote>
+<p>如果真要做，有三个更稳的起点，都不需要新的 RL 算法：一是把守卫拦下的动作单独给负奖励（第 5 章 5.4）；二是对“提交之前没跑过测试”这类可以规则检测的行为单独计分，作为辅助奖励；三是在容器快照上做同状态分叉，估计关键编辑步的 advantage（第 10 章 10.3）。三者的代价依次升高。</p>
+<blockquote class="take why"><p>SWE 的信用分配之所以没人做细，不是因为不需要，而是因为结果奖励已经够用到让人不急着做。</p><cite>原因：在 DeepSWE、MiMo-V2.6 的规模上，一道题采 8 到 16 条，组内比较已经能把“好的做法”和“坏的做法”在统计上分开；广播的噪声靠样本量摊平。轨迹越长、编辑越多，摊平需要的样本就越多（第 10 章 10.1 的实验）。边界：这是对公开工作现状的描述，不是对“该不该做”的判断；当任务长到上百步、一条轨迹的成本高到不能多采时，这个平衡就会变。</cite></blockquote>
 </section>

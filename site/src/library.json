@@ -138,6 +138,7 @@
       ["env-sandbox", "s8", "§8 三个场景的细看（SWE 的奖励契约）"],
       ["env-sandbox", "s9", "§9 agent 攻击环境"],
       ["env-sandbox", "s10", "§10 环境噪声与 flaky"],
+      ["rl-infra", "s12", "§12 同步与异步、partial rollout 与长尾"],
       ["agentic-rl", "s4", "§4 粒度与信用分配"]
     ],
     "scene-mimo.html": [

@@ -1,47 +1,60 @@
 
 <!-- ============================ 1 ============================ -->
 <section class="part" id="p1" style="--lc:#0a5cff">
-<h2><span class="dot"></span>1. Agentic SFT：轨迹从哪来、学多少</h2>
-<p class="lede">结论先行：SWE 的 SFT 不需要教“看懂屏幕”，要教的是一套工作习惯：先定位、再复现、改完跑测试、发现回归再修。这些习惯来自强模型在同一套 harness 里的成功轨迹。公开结果显示，轨迹的数量和任务的多样性比精挑细选更重要；但 SFT 做到多少，要看后面打不打算接 RL（第 6 章 6.5）。</p>
+<h2><span class="dot"></span>1. 挖题：issue-PR 的爬取、过滤与分级</h2>
+<p class="lede">结论先行：GitHub 上的 issue、已合并的 PR 和测试，天然是一道题的三个部件。但“维护者认为值得合并”和“适合拿来训练”是两回事，挖题要过好几道筛子。筛的时候，质量和难度要分开打分：只有分开，后面才调得了难度配比。</p>
 
-<h3 id="p1-what">1.1 SWE 的 SFT 要教什么</h3>
+<h3 id="p1-why">1.1 一道题的三个部件</h3>
 <div class="tw"><table class="stack">
-<thead><tr><th style="width:26%">能力</th><th style="width:16%">主要靠</th><th>原因</th></tr></thead>
+<thead><tr><th style="width:22%">GitHub 上的材料</th><th>它记录了什么</th><th style="width:30%">在一道题里变成</th></tr></thead>
 <tbody>
-<tr><td><strong>harness 的格式与工具</strong></td><td>SFT</td><td>工具名、参数、调用格式是教一次就会的知识；RL 从零学格式太浪费（第 6 章 6.1）。</td></tr>
-<tr><td><strong>仓库导航</strong>（搜、开、跳转）</td><td>SFT 为主</td><td>示范轨迹里有大量现成的模式；RL 只在已有模式之间挑更省步数的。</td></tr>
-<tr><td><strong>复现与自测的习惯</strong></td><td>SFT 起头，RL 巩固</td><td>示范能教会“先写复现脚本”；能不能坚持做、什么时候值得做，要靠结果奖励来校准。</td></tr>
-<tr><td><strong>改对</strong>（定位根因、写出通过测试的补丁）</td><td>RL</td><td>示范只给出一条路；同一道题多次尝试、按测试结果比较，才学得到“哪种改法更稳”。</td></tr>
-<tr><td><strong>何时提交</strong></td><td>RL</td><td>示范轨迹几乎都以成功提交结尾，教不会“还没验证完，不该交”。</td></tr>
+<tr><td><strong>issue</strong></td><td>问题，或者想要的功能</td><td>题面（第 3 站还要改写）</td></tr>
+<tr><td><strong>关联的已合并 PR</strong></td><td>工程师是怎样处理的</td><td>参考补丁：证明这道题有解</td></tr>
+<tr><td><strong>测试</strong></td><td>代码的行为怎样被验证</td><td>判分用的 F2P 和 P2P（第 3 站）</td></tr>
 </tbody></table></div>
+<p>这些材料经过了社区协作和代码审查，所以比较适合作为起点（Xing4.1 博文）。可三元组之间的质量差别很大：有的 issue 说不清要什么，有的 PR 只是升级依赖，有的测试和 issue 毫无关系。</p>
 
-<h3 id="p1-data">1.2 三份公开数据，同一个底座</h3>
-<p>SWE-Gym、R2E-Gym、SWE-smith 都发布了环境和蒸馏轨迹，并且都用 Qwen2.5-Coder-Instruct 做底座，可以拿来比较“数据多一点”值多少：</p>
+<h3 id="p1-filter">1.2 两条公开的筛选流程</h3>
 <div class="tw"><table class="stack">
-<thead><tr><th style="width:16%">数据</th><th>环境从哪来</th><th style="width:26%">SFT 轨迹</th><th style="width:22%">32B，SWE-bench Verified</th></tr></thead>
+<thead><tr><th style="width:18%">阶段</th><th>Xing4.1 博文</th><th style="width:38%">SWE-bench（2023）</th></tr></thead>
 <tbody>
-<tr><td><a href="https://arxiv.org/abs/2412.21139">SWE-Gym</a></td><td>真实 PR，2,438 个可执行实例，11 个仓库，约 200 小时人工标注、1 万 CPU 核时</td><td>491 条（gpt-4o 与 claude-3.5-sonnet，OpenHands）</td><td>7.0 → 20.6</td></tr>
-<tr><td><a href="https://arxiv.org/abs/2504.07164">R2E-Gym</a></td><td>从提交反推题面、自动补测试（SWE-Gen），去污染子集 4,578 个</td><td>3,321 条（claude-3.5-sonnet，2,048 个环境）</td><td>7.0 → 34.4</td></tr>
-<tr><td><a href="https://arxiv.org/abs/2504.21798">SWE-smith</a></td><td>往 128 个能跑测试的仓库里注入 bug，50,137 个实例</td><td>5,016 条（claude-3.7-sonnet，SWE-agent）</td><td>SWE-agent-LM-32B：40.2</td></tr>
+<tr><td><strong>选仓库</strong></td><td>star 数大于 1,000，PR 数和 issue 数都大于 100：用热度和活跃度做初筛</td><td>从 PyPI 下载量靠前的包里挑出 12 个热门 Python 仓库，收集到约 9 万个 PR</td></tr>
+<tr><td><strong>结构检查</strong></td><td>12 条启发式的机械规则，检查样本是否满足基本的结构和信息要求</td><td>PR 已合并、解决了至少一个 issue、改动了测试文件</td></tr>
+<tr><td><strong>价值与难度</strong></td><td>LLM 给任务价值和难度打分，剔除只改构建（build-only）、自动生成（auto-generated）这类低价值 PR</td><td>无此步</td></tr>
+<tr><td><strong>综合评分</strong></td><td>仓库热度、issue 描述质量、patch 质量、社区参与度一起打分，再分成 easy、medium、hard</td><td>无此步</td></tr>
+<tr><td><strong>执行验证</strong></td><td>交给环境构建 Agent 和造题 Agent（第 2、3 站）</td><td>至少一个测试从失败变成通过；安装或运行出错的整道题去掉</td></tr>
+<tr><td><strong>结果</strong></td><td>未报告数量</td><td>约 9 万个 PR 留下 2,294 道题</td></tr>
 </tbody></table></div>
+<p class="src">出处：Xing4.1 博文 2.1 节；<a href="https://arxiv.org/abs/2310.06770">SWE-bench</a> §2.1 与附录 A.1。</p>
+<p>综合评分里的每一项各看一件事：issue 描述质量看需求是否清楚，patch 质量看改动范围和问题是否对应，讨论和审查记录补充工程背景。博文的原话是：“单看 star 数或者改动行数，都不足以判断一条任务的训练价值。”star 衡量的是仓库，不是这个 issue 写得好不好；改动行数衡量的是补丁大小，不是难度：三行的修复可能要读懂半个仓库才找得到，五百行的自动生成代码则什么也教不了。</p>
+
+<h3 id="p1-grade">1.3 质量和难度是两个维度</h3>
+<p>简单的题也可以需求清楚、测试可靠；难题也可能因为信息缺失而根本没法用。所以 Xing4.1 博文把两者分开评估：质量决定一道题能不能进池子，难度决定它进哪个桶。分开之后，训练时才能按需要调配比（第 7 站会看到，题太难或太容易，RL 都拿不到信号）。</p>
 <figure class="fig lab" id="fig-p1">
-<div class="fig-h">同一个底座，换一份 SFT 数据</div>
-<p class="fig-s">R2E-Gym 论文在 7B、14B、32B 三个尺寸上并排报告了底座、用 SWE-Gym 轨迹微调、用 R2E-Gym 轨迹微调的 SWE-bench Verified pass@1。</p>
-<div class="ctrl"><span class="lab">模型尺寸</span><button class="sg" data-sz="0" aria-pressed="false">7B</button><button class="sg" data-sz="1" aria-pressed="false">14B</button><button class="sg" data-sz="2" aria-pressed="true">32B</button></div>
+<div class="fig-h">质量门槛 × 难度配比：池子里能组出多少道题</div>
+<p class="fig-s">机械过滤之后有 10,000 道候选题：easy 4,500、medium 3,500、hard 2,000。难题更常信息不全，所以它的质量分更多落在低处。拖动质量门槛，选一种难度配比，看能组成多大的训练集。池子的规模和各档的质量分布都是<span class="tag d"></span>。</p>
+<div class="rg"><span>质量门槛（只留质量分不低于它的题）</span><b id="p1TV">0.50</b><input type="range" id="p1T" min="0" max="0.8" step="0.05" value="0.5" aria-label="质量门槛"></div>
+<div class="ctrl"><span class="lab">难度配比</span><button class="sg" data-mix="even" aria-pressed="true">均匀 1 : 1 : 1</button><button class="sg" data-mix="easy" aria-pressed="false">偏易 50 : 35 : 15</button><button class="sg" data-mix="hard" aria-pressed="false">偏难 20 : 40 : 40</button></div>
 <div class="bars wide" id="p1Bars"></div>
 <div class="out" id="p1Out"></div>
-<figcaption><b>看什么：</b>三个尺寸上，R2E-Gym 的轨迹都比 SWE-Gym 多带来一截：32B 上 20.6 对 34.4，7B 上 10.6 对 19.0。两份数据的差别同时有好几处（轨迹数 491 对 3,321，环境数，教师模型，harness），这张图说明不了是哪一处起的作用。R2E-Gym 自己做的一个单项对比更干净：同一批轨迹，保留思考过程训出 34.4，去掉思考只有 30.4。</figcaption>
+<figcaption><b>看什么：</b>门槛从 0.5 提到 0.7，easy 从 2,250 道降到 1,350 道（少 40%），hard 从 500 道降到 180 道（少 64%）：<strong>提高质量要求，难题掉得最快</strong>。三种配比下，瓶颈几乎都是 hard：均匀配比在门槛 0.5 时最多 1,500 道，hard 用完了，easy 还剩一大半用不上。如果只用一个混在一起的分数排序，你看不到这件事，只会发现训练集里的难题越来越少。</figcaption>
 </figure>
 
-<h3 id="p1-mask">1.3 轨迹里学哪些 token</h3>
-<p>第 6 章 6.3 讲过一般规则：只对 assistant 轮算 loss。放到 0.3 的例子上：</p>
+<h3 id="p1-synth">1.4 PR 不够用时：合成任务</h3>
+<p>真实的 issue-PR 有两个限制：数量受仓库的历史约束，而且每道题停在不同的历史版本上，镜像很难共享（第 2 站）。公开工作里有三种补充的办法：</p>
 <ul>
-<li><strong>T5（被 linter 拒绝的编辑）</strong>：留在上下文里，loss 掩掉。它让 T6 的重写有据可依，但模型不该学“少写一个括号”。</li>
-<li><strong>T6（只修对一半的编辑）</strong>：这是一个判断题。它不是错误，是不完整：轨迹靠 T8 的测试发现了问题。常见做法是保留它的 loss，因为“先修主要问题、再用测试兜底”正是想教的工作方式。</li>
-<li><strong>T3、T4、T11（复现与清理）</strong>：一定要学。SWE-smith 观察到，题面里直接附上失败测试时，训出的模型自己写复现脚本的次数从 379 降到 127；复现习惯是会被数据改变的。</li>
+<li><strong>从提交反推</strong>：R2E-Gym 的 SWE-Gen 不要求有 issue，从提交历史里找改动，由 LLM 反推题面、自动补测试（<a href="https://arxiv.org/abs/2504.07164">R2E-Gym</a>）。</li>
+<li><strong>往仓库里注入 bug</strong>：SWE-smith 在 128 个能跑测试的仓库上用五种方法造 bug，只保留“至少让一个原本通过的测试失败”的候选，测试要在 2 分钟内跑完，题面由 LLM 根据补丁和失败的测试写出来（<a href="https://arxiv.org/abs/2504.21798">SWE-smith</a>）。</li>
+<li><strong>不跑测试</strong>：SWE-RL 直接用 27.3 万个 PR 的文本做 RL，奖励是和参考补丁的相似度，不需要任何可执行环境（第 7 站）。</li>
 </ul>
-
-<h3 id="p1-cap">1.4 封顶与难度</h3>
-<p>拒绝采样留下的轨迹偏向简单题（第 6 章 6.2 有可以拖的实验）。SWE-Gym 每题最多留 2 条，SWE-smith 每题最多留 3 条，理由是反复被解出的简单题会让效果变差。另一方面，SWE-smith 按难度分桶各训一份，没有看到难度和效果之间的明显相关。可以落地的结论是：<strong>先保证题量和仓库的多样性，再按题封顶</strong>；“只挑难题”目前没有公开证据支持。</p>
-<blockquote class="take"><p>SWE 的 SFT 数据，贵的不是轨迹，是能跑起来的环境。</p><cite>一条教师轨迹的 API 成本是几美元（SWE-smith 给每次尝试的预算是 $2），而让一个仓库在容器里装好依赖、跑通测试，需要人工或 agent 反复调试：SWE-Gym 为 2,438 个实例花了约 200 小时人工和 1 万 CPU 核时。所以三份数据的规模差别，首先是环境构建方式的差别（第 9 站）。边界：环境足够多之后，瓶颈会转到教师能解出的题的范围上，教师解不出的题不会出现在 SFT 数据里。</cite></blockquote>
+<p>SWE-smith 的五种方法是：<strong>LM Modify</strong>（让 LLM 在一个函数里引入一个隐蔽的错误）、<strong>LM Rewrite</strong>（只给签名和文档，让 LLM 从头重写实现，自然会写错一些）、<strong>Procedural</strong>（对语法树做确定性的变换，不调用 LLM）、<strong>Combine</strong>（把同一文件里已经验证过的几个 bug 合在一起）、<strong>PR Mirror</strong>（把一个真实 PR 的改动反着做一遍，在当前版本上重现它修过的问题）。</p>
+<figure class="fig lab" id="fig-p1s">
+<div class="fig-h">每种方法：产出率、成本，和它训出来的模型</div>
+<p class="fig-s">SWE-smith 报告的产出率（候选中被保留的比例）、每个候选的 API 成本，以及每种方法各取 1,000 个实例做 SFT 后在 SWE-bench Verified 上的结果（Table 4，Combine 未单独报告）。“每条有效任务的成本”= 每个候选的成本 ÷ 产出率，是本文算的。</p>
+<div class="ctrl"><span class="lab">看</span><button class="sg" data-sm="y" aria-pressed="true">产出率</button><button class="sg" data-sm="c" aria-pressed="false">每条有效任务的成本</button><button class="sg" data-sm="s" aria-pressed="false">各取 1,000 个做 SFT 的结果</button></div>
+<div class="bars wide" id="p1sBars"></div>
+<div class="out" id="p1sOut"></div>
+<figcaption><b>看什么：</b>最便宜的两种（Procedural、Combine）不花 API 费用，LM Modify 每条有效任务不到 1 美分；最贵的 PR Mirror 每条约 16 美分，是 LM Modify 的 24 倍。但训出来的模型恰好反过来：同样 1,000 个实例，PR Mirror 9.2%、LM Rewrite 8.8%、Procedural 8.6%、LM Modify 只有 5.7%。“改一个函数里的一处”造出来的 bug 太像，模型学不到多少东西；越接近真实修复的任务越贵，也越有用。这和 1.2 的方向一致：真实的 issue-PR 贵在筛选，但筛出来的题最像真实工作。</figcaption>
+</figure>
+<blockquote class="take"><p>挖题阶段最该盯的指标，是“每美元能产出多少道训练得动的题”，不是候选有多少条。</p><cite>原因：一道题的成本里有 API 费用（打分、造 bug、写题面）、环境构建和存储；它的价值取决于质量过没过线、难度是否落在模型有对有错的区间、是否像真实的工作。上面两个实验说明，这几项经常反向：便宜的题价值低，提高质量门槛又先砍掉难题。所以挖题要同时看两个量，而且要按难度分桶看。边界：“训练得动”是相对于当前模型的，模型变强之后同一批题会被做空（第 4 章 4.3），筛选和分级要一直跑，不是一次性的工作。</cite></blockquote>
 </section>
